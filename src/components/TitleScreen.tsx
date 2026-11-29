@@ -185,7 +185,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
         {!showPlaySetup ? (
           <>
-          <section className="rounded-2xl bg-[#27201B] border border-[#D9C7A3]/20 p-6 shadow-2xl space-y-3">
+          <section className="relative rounded-2xl bg-[#27201B] border border-[#D9C7A3]/20 p-6 shadow-2xl space-y-3">
             <button
               type="button"
               onClick={() => setShowPlaySetup(true)}
@@ -271,6 +271,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 </button>
               </div>
             )}
+            <span className="pointer-events-none select-none absolute bottom-1.5 right-4 text-xs leading-none text-[#9E8F7E] font-mono-num">
+              1.8.1
+            </span>
           </section>
           <footer className="text-center text-xs text-[#9E8F7E]">
             Innovation is a trademark of Asmadi Games.

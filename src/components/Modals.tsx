@@ -2023,9 +2023,6 @@ export const AboutModal: React.FC<{
                     AI
                   </button>
                 </div>
-                <div className="text-right">
-                  <span className="font-mono-num text-[11px] text-[#9E8F7E]">v1.8</span>
-                </div>
               </div>
             </>
           )}
