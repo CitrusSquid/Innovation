@@ -8,7 +8,7 @@ import type {
   PlayerView,
   PublicPlayerView,
 } from './types';
-import { ALL_AGES } from './constants';
+import { ALL_AGES, ALL_COLORS } from './constants';
 
 function toBack(card: CardInstance): CardBack {
   return {
@@ -84,6 +84,86 @@ export function projectPlayerView(
   const pendingPromptForViewer =
     topPrompt && topPrompt.playerId === viewerId ? topPrompt : null;
 
+  let activeDogmaForViewer: PlayerView['activeDogmaForViewer'] = null;
+  if (pendingPromptForViewer && state.activeDogma) {
+    const d = state.activeDogma;
+    const visibleIds = new Set<string>(state.revealedCardIds);
+    for (const c of viewer.hand) visibleIds.add(c.instanceId);
+    for (const c of viewer.scorePile) visibleIds.add(c.instanceId);
+    for (const p of state.players) {
+      for (const col of ALL_COLORS) {
+        for (const c of p.board[col].cards) {
+          visibleIds.add(c.instanceId);
+        }
+      }
+    }
+    if (pendingPromptForViewer.kind === 'choose_cards') {
+      for (const c of pendingPromptForViewer.candidates) visibleIds.add(c.instanceId);
+    } else if (pendingPromptForViewer.kind === 'choose_order') {
+      for (const c of pendingPromptForViewer.cards) visibleIds.add(c.instanceId);
+    } else if (pendingPromptForViewer.kind === 'setup_meld') {
+      for (const c of pendingPromptForViewer.options) visibleIds.add(c.instanceId);
+    }
+
+    activeDogmaForViewer = {
+      activatingPlayerId: d.activatingPlayerId,
+      sourceCardDefId: d.sourceCardDefId,
+      sourceCardName: d.sourceCardName,
+      featuredIcon: d.featuredIcon,
+      lockedAbilities: d.lockedAbilities.map((a) => ({ ...a })),
+      eligibleToShareIds: [...d.eligibleToShareIds],
+      vulnerableToDemandIds: [...d.vulnerableToDemandIds],
+      ...(d.teammateIds ? { teammateIds: [...d.teammateIds] } : {}),
+      steps: d.steps.map((s) => ({
+        ...s,
+        ...(s.sourceAbility ? { sourceAbility: { ...s.sourceAbility } } : {}),
+      })),
+      currentStepIndex: d.currentStepIndex,
+      anyOpponentSharedCardChange: d.anyOpponentSharedCardChange,
+      ...(d.demandTransferredByAbility
+        ? { demandTransferredByAbility: { ...d.demandTransferredByAbility } }
+        : {}),
+      ...(d.demandReturnedByAbility
+        ? { demandReturnedByAbility: { ...d.demandReturnedByAbility } }
+        : {}),
+      ...(d.returnedByPlayer ? { returnedByPlayer: { ...d.returnedByPlayer } } : {}),
+      ...(d.subState
+        ? {
+            subState: {
+              ...d.subState,
+              ...(d.subState.chosenColors ? { chosenColors: [...d.subState.chosenColors] } : {}),
+              ...(d.subState.tempCards
+                ? {
+                    tempCards: d.subState.tempCards.map((c) =>
+                      visibleIds.has(c.instanceId)
+                        ? { ...c }
+                        : {
+                            instanceId: c.instanceId,
+                            defId: `HIDDEN_${c.age}`,
+                            age: c.age,
+                            set: c.set,
+                            name: `Card [${c.age}]`,
+                            color: 'red',
+                            icons: {
+                              tl: 'hexagon',
+                              bl: 'hexagon',
+                              bc: 'hexagon',
+                              br: 'hexagon',
+                            },
+                            featuredIcon: 'tower',
+                            abilities: [],
+                            isPlaceholder: true,
+                          }
+                    ),
+                  }
+                : {}),
+            },
+          }
+        : {}),
+      selfExecuteDepth: d.selfExecuteDepth,
+    };
+  }
+
   const currentPlayer = state.players[state.currentPlayerIndex];
 
   const lastTurnActionsByPlayer: PlayerView['lastTurnActionsByPlayer'] = {};
@@ -132,6 +212,7 @@ export function projectPlayerView(
     junkBacks: state.junk.map(toBack),
     junkedStandardAges: state.junkedStandardAges ? [...state.junkedStandardAges] : [],
     pendingPromptForViewer,
+    activeDogmaForViewer,
     waitingOnPlayerId: topPrompt ? topPrompt.playerId : null,
     lastTurnActionsByPlayer,
     log: state.fastSimulation ? [] : [...state.log],

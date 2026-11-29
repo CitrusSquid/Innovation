@@ -4,7 +4,7 @@ import { computeScoreTotal } from './keywords';
 import { projectPlayerView } from './playerView';
 import { generateRandomSeed } from './rng';
 import { getHighestTopCardAge } from './splay';
-import { TD_INPUT_SIZE } from './tdFeatures';
+import { getTDInputSize } from './tdFeatures';
 import { createForwardWorkspace, type TDFunnelModel } from './tdNetwork';
 import {
   chooseActionForBackend,
@@ -147,8 +147,9 @@ export function runHeadlessBenchmarkMatch(
     fastSimulation: true,
   });
 
-  const featBuf = new Float32Array(TD_INPUT_SIZE);
-  const ws = createForwardWorkspace(opts.variant === '1v1v1' ? 3 : 2);
+  const inputSize = getTDInputSize(opts.variant);
+  const featBuf = new Float32Array(inputSize);
+  const ws = createForwardWorkspace(opts.variant === '1v1v1' ? 3 : 2, inputSize);
   const rng = makeSeededRng(seed + 7919);
 
   let steps = 0;

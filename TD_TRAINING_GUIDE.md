@@ -1,6 +1,6 @@
-# TD(λ) Neural Network Training & Benchmarking Guide (v1.8)
+# TD(λ) Neural Network Training & Benchmarking Guide (v1.9 — Phase 2 / v4)
 
-This project includes a custom TypeScript Temporal-Difference (`TD(λ)`) neural evaluator (`1,229 -> 192 -> 80 -> 2/3` funnel MLP, `featureVersion: 3`) trained with mini-batch Adam (`batchSize = 32`), Heuristic value distillation during warm-start, 100% unpruned weights, and TD-native prompt + 1-ply / two-step expectiminimax lookahead.
+This project includes a custom TypeScript Temporal-Difference (`TD(λ)`) neural evaluator (`featureVersion: 4`, compact per-variant inputs `855 / 1,028 -> 192 -> 80 -> 2/3` for `1v1`/`1v1v1` and `1,221 -> 256 -> 80 -> 2` for `2v2`) trained with mini-batch Adam (`batchSize = 32`), cosine learning-rate decay with warmup, simplex-preserving discounting (`γ = 0.995`), EMA target bootstrapping, fresh-target trajectory replay buffer, automatic best-checkpoint selection, mixed historical checkpoint + Heuristic self-play, no-op Dogma trajectory filtering, and 3–4 action-ply beam expectiminimax lookahead.
 
 You can also launch the standalone web GUI (`trainer.html`) in development mode with `npm run train:gui`.
 
@@ -10,22 +10,22 @@ You can also launch the standalone web GUI (`trainer.html`) in development mode 
 
 By default, training writes **one unpruned weight file per game mode** (each saved immediately as soon as that mode finishes) plus a timestamped log file:
 
-* `src/data/tdWeights.1v1.json` — `1v1` weights (`~2.0 MB` once trained)
-* `src/data/tdWeights.1v1v1.json` — `1v1v1` weights (`~2.0 MB` once trained)
-* `src/data/tdWeights.2v2.json` — `2v2` weights (`~2.0 MB` once trained)
+* `src/data/tdWeights.1v1.json` — `1v1` weights (`inputSize: 855`, `192 → 80 → 2`, `~1.3 MB`)
+* `src/data/tdWeights.1v1v1.json` — `1v1v1` weights (`inputSize: 1,028`, `192 → 80 → 3`, `~1.6 MB`)
+* `src/data/tdWeights.2v2.json` — `2v2` weights (`inputSize: 1,221`, `256 → 80 → 2`, `~2.5 MB`)
 * `src/data/tdTraining.log` — Persistent timestamped log of every 100-game checkpoint, Arena result, and file save
 
-Each file uses the exact same bundle schema (`schemaVersion: 1`, `featureVersion: 3`) and is automatically bundled when building the app, or can be hot-loaded in the UI under **About → AI → TD AI Weights → Import Weights JSON** (multi-select is supported to load all 3 files at once).
+Each file uses the exact same bundle schema (`schemaVersion: 1`, `featureVersion: 4`) and is automatically bundled when building the app, or can be hot-loaded in the UI under **About → AI → TD AI Weights → Import Weights JSON** (multi-select is supported to load all 3 files at once).
 
 ---
 
 ## 2. Common CLI Commands
 
-### Full Maximum-Strength Overnight Run (All 3 Modes)
-Trains `1v1`, `1v1v1`, and `2v2` from scratch, saving each file as soon as its mode completes, using worker threads (e.g., `14` on a 16-core CPU) and benchmarking 200 paired Arena games per mode:
+### Phase 2 Full Fresh Retrain (All 3 Modes, Recommended for v4)
+Trains `1v1`, `1v1v1`, and `2v2` from scratch (automatically skipping incompatible v3 files), using cosine LR + warmup, `γ = 0.995`, replay buffer, EMA target network, mixed checkpoint + Heuristic league play, and benchmarking 200 paired Arena games per mode:
 
 ```powershell
-npm run train:td -- --variant all --warmstart-games 10000 --games 6000 --lambda 0.7 --eval-games 200 --workers 14
+npm run train:td -- --variant all --warmstart-games 8000 --games 8000 --lambda 0.7 --gamma 0.995 --eval-games 200 --workers 14
 ```
 
 > **Tip:** Disable Windows Sleep/Hibernate before leaving an unattended multi-hour run. Even if interrupted during `1v1v1` or `2v2`, any already-completed mode is already saved to its own JSON file.
@@ -64,12 +64,21 @@ npm run train:td -- --variant 1v1 --warmstart-games 0 --games 3000 --alpha 0.000
 | :--- | :--- | :--- |
 | `--variant` | `all` | Mode to train or evaluate: `1v1`, `1v1v1`, `2v2`, or `all`. |
 | `--warmstart-games` | `5000` | Full-strength Heuristic games used to pretrain the value network before self-play. Set `0` when continuing TD self-play. |
-| `--games` | `2000` | Number of TD(λ) self-play games (includes 30% alternating full-Heuristic league games). |
+| `--games` | `2000` | Number of TD(λ) self-play games (50% self-play, 30% frozen historical checkpoint, 20% Heuristic AI). |
 | `--lambda` | `0.7` | TD(λ) trace parameter (`0.0` = pure 1-step bootstrap, `1.0` = pure game outcome Monte-Carlo). |
-| `--alpha` | `0.0003` | Peak mini-batch Adam learning rate for TD self-play (anneals down to `15%` over the run). |
-| `--warmstart-alpha` | `0.0008` | Peak mini-batch Adam learning rate during Heuristic warm-start. |
+| `--gamma` | `0.995` | Simplex-preserving temporal discount factor per step (toward uniform `1/K` prior). |
+| `--alpha` | `0.0003` | Peak mini-batch Adam learning rate for TD self-play (5% linear warmup + cosine decay to 5%). |
+| `--warmstart-alpha` | `0.0008` | Peak mini-batch Adam learning rate during Heuristic warm-start (cosine schedule). |
 | `--batch-size` | `32` | Mini-batch size for gradient averaging before each Adam optimizer step. |
 | `--distill` | `0.55` | Heuristic value distillation blend (`0..1`) during warm-start (`(1-w)*TD + w*softmax(H/40)`). |
+| `--replay-size` | `24000` | Scales the fresh-target trajectory replay ring-buffer (`replay-size / 25` trajectories recomputed against the current EMA target network). |
+| `--ema-tau` | `0.05` | EMA target-network blend rate after each self-play chunk. |
+| `--checkpoint-every` | `auto` | Save a frozen opponent checkpoint every `N` self-play games (up to 8 rolling checkpoints). |
+| `--best-eval-every` | `5000` *(if `>=4000`)* | Run late-stage head-to-head TD Champion Gating every `N` self-play games (`0` disables). If an earlier champion beats the final weights, the final weights are also backed up to `<out>.final.json`. |
+| `--best-eval-start` | `50%` of `--games` | First self-play game at which TD Champion / Anchor Gating activates (skips the noisy early half of training). |
+| `--best-eval-games` | `180` | Symmetric mirror-seed `td_full` head-to-head games per gating check (exact `50%` parity across `1v1`, `1v1v1`, `2v2`). |
+| `--best-anchor` | *(champion)* | Optional path to a v4 TD weights JSON bundle; gates each late checkpoint against that fixed anchor instead of rolling champion self-gating. |
+| `--fresh` | `false` | Ignore existing weight files on disk and start fresh from random initialization. |
 | `--activation` | `tanh` | Hidden-layer activation (`tanh` or `leaky_relu`). |
 | `--eval-games` | `40` | Number of paired mirror-seed Arena games vs. Heuristic AI (`0` skips evaluation). |
 | `--workers` | `min(4, CPUs)` | Number of Node worker threads. Match your PC's CPU threads minus 1–2 (e.g., `14` on 16 cores) for maximum throughput. |
@@ -127,11 +136,11 @@ The Arena swaps seats on identical paired seeds so deck shuffles cancel out, and
 
 In addition to the in-app **About → AI → AI Arena** runner, you can run fast, multi-threaded CLI benchmarks across any of the 5 AI difficulty tiers:
 
-* **`heuristic`** *(aliases: `heur`, `h`)* — Rule-based Heuristic AI
-* **`td_easy`** *(aliases: `easy`, `easy_td`)* — Softmax TD sampling (`T = 1.65`, `8%` exploration), no lookahead
-* **`td_medium`** *(aliases: `medium`, `med`, `medium_td`)* — Softmax TD sampling (`T = 0.7`), no lookahead
-* **`td_hard`** *(aliases: `hard`, `hard_td`)* — Mild Softmax TD sampling (`T = 0.22`) with expectiminimax lookahead
-* **`td_full`** *(aliases: `full`, `full_td`, `td`)* — Completely greedy TD selection (`T = 0`) with full expectiminimax lookahead
+* **`heuristic`** *(aliases: `heur`, `h`)* — Rule-based Heuristic AI (between Medium and Hard TD)
+* **`td_easy`** *(aliases: `easy`, `easy_td`)* — Softmax TD sampling (`T = 1.85`, prompt `T = 0.60`, `4%` exploration), no lookahead
+* **`td_medium`** *(aliases: `medium`, `med`, `medium_td`)* — Softmax TD sampling (`T = 1.05`, prompt `T = 0.25`, `2` draw samples), no lookahead
+* **`td_hard`** *(aliases: `hard`, `hard_td`)* — Mild Softmax TD sampling (`T = 0.08`, greedy prompts) with 2-candidate Action-2 beam lookahead
+* **`td_full`** *(aliases: `full`, `full_td`, `td`)* — Completely greedy TD selection (`T = 0`) with 4-candidate Action-2 beam search & 2-action opponent counter-play
 
 ### Benchmark Modes
 

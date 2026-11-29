@@ -650,6 +650,68 @@ export function buildFairPlaySimState(view: PlayerView, sampleIndex = 0): GameSt
 
   const currentIdx = Math.max(0, players.findIndex((p) => p.id === view.currentPlayerId));
 
+  let activeDogma: GameState['activeDogma'] = null;
+  if (view.activeDogmaForViewer) {
+    const d = view.activeDogmaForViewer;
+    const findSimCardByInstanceId = (instanceId: string): CardInstance | undefined => {
+      for (const p of players) {
+        const h = p.hand.find((c) => c.instanceId === instanceId);
+        if (h) return h;
+        const sc = p.scorePile.find((c) => c.instanceId === instanceId);
+        if (sc) return sc;
+        for (const col of ALL_COLORS) {
+          const b = p.board[col].cards.find((c) => c.instanceId === instanceId);
+          if (b) return b;
+        }
+      }
+      return undefined;
+    };
+
+    activeDogma = {
+      activatingPlayerId: d.activatingPlayerId,
+      sourceCardDefId: d.sourceCardDefId,
+      sourceCardName: d.sourceCardName,
+      featuredIcon: d.featuredIcon,
+      lockedAbilities: d.lockedAbilities.map((a) => ({ ...a })),
+      eligibleToShareIds: [...d.eligibleToShareIds],
+      vulnerableToDemandIds: [...d.vulnerableToDemandIds],
+      ...(d.teammateIds ? { teammateIds: [...d.teammateIds] } : {}),
+      steps: d.steps.map((s) => ({
+        ...s,
+        ...(s.sourceAbility ? { sourceAbility: { ...s.sourceAbility } } : {}),
+      })),
+      currentStepIndex: d.currentStepIndex,
+      anyOpponentSharedCardChange: d.anyOpponentSharedCardChange,
+      ...(d.demandTransferredByAbility
+        ? { demandTransferredByAbility: { ...d.demandTransferredByAbility } }
+        : {}),
+      ...(d.demandReturnedByAbility
+        ? { demandReturnedByAbility: { ...d.demandReturnedByAbility } }
+        : {}),
+      ...(d.returnedByPlayer ? { returnedByPlayer: { ...d.returnedByPlayer } } : {}),
+      ...(d.subState
+        ? {
+            subState: {
+              ...d.subState,
+              ...(d.subState.chosenColors ? { chosenColors: [...d.subState.chosenColors] } : {}),
+              ...(d.subState.tempCards
+                ? {
+                    tempCards: d.subState.tempCards.map((c) => {
+                      if (!c.defId.startsWith('HIDDEN_')) return { ...c };
+                      return (
+                        findSimCardByInstanceId(c.instanceId) ??
+                        pickUnseenByAgeAndSet(c.age, c.set, c.instanceId)
+                      );
+                    }),
+                  }
+                : {}),
+            },
+          }
+        : {}),
+      selfExecuteDepth: d.selfExecuteDepth,
+    };
+  }
+
   return {
     version: 1,
     seed: (baseSeed + sampleIndex) >>> 0,
@@ -672,7 +734,7 @@ export function buildFairPlaySimState(view: PlayerView, sampleIndex = 0): GameSt
     revealedCardIds: [],
     setupSelections: {},
     pendingPrompts: [],
-    activeDogma: null,
+    activeDogma,
     actionStats: { tuckedOrScoredCount: 0 },
     log: [],
     victory: view.victory,
@@ -1095,7 +1157,7 @@ function buildChooseCardsSubsets(
 
   // Single-card subsets when max === 1 or small pool
   if (prompt.max === 1) {
-    const limit = Math.max(maxBranches, Math.min(12, prompt.candidates.length));
+    const limit = Math.max(maxBranches, Math.min(16, prompt.candidates.length));
     for (const c of sortedHigh.slice(0, limit)) addSubset([c]);
     for (const c of sortedLow.slice(0, limit)) addSubset([c]);
     return subsets.slice(0, Math.max(maxBranches, limit));
@@ -1441,6 +1503,104 @@ export function hasMaterialStateChange(before: GameState, after: GameState): boo
       }
     }
   }
+  return false;
+}
+
+/**
+ * Checks whether an action or Dogma resolution produced genuine progress for `actorId`
+ * (self zone changes, achievement/junk pool changes, ally changes in 2v2, or opponent losses).
+ * Notably returns `false` when the actor declined and only an opponent gained from sharing.
+ */
+export function hasSelfMaterialProgress(
+  before: GameState,
+  after: GameState,
+  actorId: string
+): boolean {
+  if (after.phase === 'gameover') return true;
+  if (
+    before.standardAchievements.length !== after.standardAchievements.length ||
+    before.availableSpecialAchievements.length !== after.availableSpecialAchievements.length ||
+    before.junk.length !== after.junk.length
+  ) {
+    return true;
+  }
+
+  const bSelf = before.players.find((p) => p.id === actorId);
+  const aSelf = after.players.find((p) => p.id === actorId);
+  if (!bSelf || !aSelf) return true;
+
+  if (
+    bSelf.hand.length !== aSelf.hand.length ||
+    bSelf.scorePile.length !== aSelf.scorePile.length ||
+    bSelf.achievements.length !== aSelf.achievements.length ||
+    bSelf.eliminated !== aSelf.eliminated
+  ) {
+    return true;
+  }
+  for (let i = 0; i < bSelf.hand.length; i++) {
+    if (bSelf.hand[i].instanceId !== aSelf.hand[i].instanceId) return true;
+  }
+  for (let i = 0; i < bSelf.scorePile.length; i++) {
+    if (bSelf.scorePile[i].instanceId !== aSelf.scorePile[i].instanceId) return true;
+  }
+  for (const col of ALL_COLORS) {
+    const bs = bSelf.board[col];
+    const as = aSelf.board[col];
+    if (bs.splay !== as.splay || bs.cards.length !== as.cards.length) return true;
+    for (let i = 0; i < bs.cards.length; i++) {
+      if (bs.cards[i].instanceId !== as.cards[i].instanceId) return true;
+    }
+  }
+
+  const anyCardMissing = (prev: readonly CardInstance[], next: readonly CardInstance[]): boolean => {
+    const nextIds = new Set(next.map((c) => c.instanceId));
+    return prev.some((c) => !nextIds.has(c.instanceId));
+  };
+
+  for (let i = 0; i < before.players.length; i++) {
+    const bp = before.players[i];
+    const ap = after.players[i];
+    if (!ap || bp.id === actorId) continue;
+    if (before.variant === '2v2' && bp.teamId === bSelf.teamId) {
+      if (
+        bp.hand.length !== ap.hand.length ||
+        bp.scorePile.length !== ap.scorePile.length ||
+        bp.achievements.length !== ap.achievements.length
+      ) {
+        return true;
+      }
+      for (const col of ALL_COLORS) {
+        if (
+          bp.board[col].cards.length !== ap.board[col].cards.length ||
+          bp.board[col].splay !== ap.board[col].splay
+        ) {
+          return true;
+        }
+      }
+      continue;
+    }
+
+    if (
+      ap.eliminated !== bp.eliminated ||
+      ap.hand.length < bp.hand.length ||
+      ap.scorePile.length < bp.scorePile.length ||
+      ap.achievements.length < bp.achievements.length ||
+      anyCardMissing(bp.hand, ap.hand) ||
+      anyCardMissing(bp.scorePile, ap.scorePile)
+    ) {
+      return true;
+    }
+    for (const col of ALL_COLORS) {
+      if (
+        ap.board[col].cards.length < bp.board[col].cards.length ||
+        SPLAY_RANK[ap.board[col].splay] < SPLAY_RANK[bp.board[col].splay] ||
+        anyCardMissing(bp.board[col].cards, ap.board[col].cards)
+      ) {
+        return true;
+      }
+    }
+  }
+
   return false;
 }
 

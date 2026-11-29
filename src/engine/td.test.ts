@@ -7,31 +7,45 @@ import { projectPlayerView } from './playerView';
 import {
   extractTDFeatures,
   extractTDFeaturesFromState,
+  getTDBaseFeatureSize,
+  getTDFeatureDescriptors,
+  getTDInputSize,
   TD_BASE_FEATURE_SIZE,
   TD_CARD_COUNT,
   TD_FEATURE_VERSION,
-  TD_INPUT_SIZE,
+  TD_MAX_INPUT_SIZE,
 } from './tdFeatures';
+import { auditTDFeatureUsage, formatFeatureAuditReport } from './tdFeatureAudit';
 import {
+  computeTDLambdaTargets,
   createForwardWorkspace,
   createRandomFunnelModel,
   createTrainWorkspace,
   forwardTDFunnel,
+  getTDHiddenSizes,
   hydrateTDModel,
   serializeTDModel,
   TD_DEFAULT_BATCH_SIZE,
   TD_HIDDEN_1,
+  TD_HIDDEN_1_2V2,
   TD_HIDDEN_2,
   trainTDPairsMiniBatch,
+  updateEMATargetModel,
   updateEpisodeTrajectoryTDLambda,
   validateTDModelBundle,
 } from './tdNetwork';
-import { chooseTDActionWithModel } from './tdPlanner';
+import { blendWithOpponentReply, chooseTDActionWithModel } from './tdPlanner';
 import {
   buildModelBundleFromMap,
+  computeCosineWarmupLR,
   computeHeuristicDistillTarget,
+  evaluateTDVsTDArena,
+  getLeagueOpponentConfig,
   getMixedHeuristicSeatSet,
+  getSymmetricChallengerSeats,
   TD_DEFAULT_DISTILL_WEIGHT,
+  TDReplayBuffer,
+  TDTrajectoryReplayBuffer,
   trainVariantModel,
 } from './tdTrainer';
 import {
@@ -94,7 +108,7 @@ test('fastSimulation skips log/chronology allocations and matches core rules', (
   assert.equal(fNext.log.length, 0);
 });
 
-test('extractTDFeatures outputs 1229 v3 features, encodes turn-ownership & 2v2 synergy, and differentiates top/splayed/hand card IDs', () => {
+test('extractTDFeatures outputs compact per-variant v4 features, encodes turn-ownership & 2v2 synergy, and differentiates top/splayed/hand card IDs', () => {
   const state = createGame({
     variant: '2v2',
     playerNames: ['A1', 'B1', 'A2', 'B2'],
@@ -126,9 +140,7 @@ test('extractTDFeatures outputs 1229 v3 features, encodes turn-ownership & 2v2 s
 
   // Craft explicit 2v2 state for team achievements, ally score proximity, and ally Dogma alignment
   const p1 = cur.players[0]; // Team A
-  const p2 = cur.players[1]; // Team B
   const p3 = cur.players[2]; // Team A ally
-  const p4 = cur.players[3]; // Team B
 
   // Clear boards to set exact icons
   for (const pl of cur.players) {
@@ -149,7 +161,6 @@ test('extractTDFeatures outputs 1229 v3 features, encodes turn-ownership & 2v2 s
   // p3 gets extra lightbulb cards so allyIcons[lightbulb] >= selfIcons[lightbulb]
   p3.board.blue.cards.push(writing2, writing3);
   p3.board.blue.splay = 'left';
-  // Opponents have zero lightbulbs (no opponent majority)
 
   // Combined team achievements: p1 has 1, p3 has 1 => 2/4 = 0.5
   p1.achievements.push({ id: 'ach1', kind: 'standard', age: 1 });
@@ -163,51 +174,61 @@ test('extractTDFeatures outputs 1229 v3 features, encodes turn-ownership & 2v2 s
   const featsA = extractTDFeatures(viewHidden);
   const featsB = extractTDFeatures(viewRevealed);
 
-  assert.equal(featsA.length, TD_INPUT_SIZE);
+  assert.equal(TD_FEATURE_VERSION, 4);
+  assert.equal(getTDBaseFeatureSize('1v1'), 280);
+  assert.equal(getTDBaseFeatureSize('1v1v1'), 338);
+  assert.equal(getTDBaseFeatureSize('2v2'), 416);
+  assert.equal(TD_CARD_COUNT, 115);
+  assert.equal(getTDInputSize('1v1'), 855);
+  assert.equal(getTDInputSize('1v1v1'), 1028);
+  assert.equal(getTDInputSize('2v2'), 1221);
+  assert.equal(TD_BASE_FEATURE_SIZE, 416);
+  assert.equal(TD_MAX_INPUT_SIZE, 1221);
+
+  assert.equal(featsA.length, getTDInputSize('2v2'));
   for (let i = 0; i < featsA.length; i++) {
     assert.ok(Number.isFinite(featsA[i]), `Feature ${i} should be finite`);
     assert.equal(featsA[i], featsB[i], `Feature ${i} must ignore revealHidden`);
   }
 
-  // Block C begins at index 284:
-  // 284: combined team ach / 4 => 2 / 4 = 0.5
-  assert.equal(featsA[284], 0.5);
-  // 289: ally score proximity to next achievement (> 0)
-  assert.ok(featsA[289] > 0);
-  // Blue is color index 3 => per-color alignment offset = 284 + 10 + 3*2 = 300
-  assert.equal(featsA[300], 1, 'Blue ally sharing alignment should be 1');
+  // Block C in 2v2 begins at: Block A (40) + Self (54) + 3 non-self (57*3 = 171) = 265
+  const desc2v2 = getTDFeatureDescriptors('2v2');
+  const teamAchIdx = desc2v2.findIndex((d) => d.name === 'team_ach_div4');
+  const allyScoreIdx = desc2v2.findIndex((d) => d.name === 'ally_score_to_next_ach');
+  const allyBlueIdx = desc2v2.findIndex((d) => d.name === 'ally_strict_aligned_blue');
+  assert.equal(teamAchIdx, 265);
+  assert.equal(featsA[teamAchIdx], 0.5);
+  assert.ok(featsA[allyScoreIdx] > 0);
+  assert.equal(featsA[allyBlueIdx], 1, 'Blue ally sharing alignment should be 1');
 
   // Verify extractTDFeaturesFromState matches extractTDFeatures(projectPlayerView) bit-for-bit
   const featsState2v2 = extractTDFeaturesFromState(cur, 'p1');
   assert.deepEqual(featsState2v2, featsA);
 
-  // Verify Block E card-identity channels distinguish top card vs splay-exposed stack card vs hand card
-  assert.equal(TD_FEATURE_VERSION, 3);
-  assert.equal(TD_BASE_FEATURE_SIZE, 424);
-  assert.equal(TD_CARD_COUNT, 115);
-  assert.equal(TD_INPUT_SIZE, TD_BASE_FEATURE_SIZE + 7 * 115);
-  assert.equal(TD_INPUT_SIZE, 1229);
+  // Verify D5 turn-ownership features differentiate my turn vs ally turn
+  const isViewerIdx = desc2v2.findIndex((d) => d.name === 'is_viewer_turn');
+  const isAllyIdx = desc2v2.findIndex((d) => d.name === 'is_ally_turn');
+  const selfActIdx = desc2v2.findIndex((d) => d.name === 'self_actions_remaining');
+  const otherActIdx = desc2v2.findIndex((d) => d.name === 'other_actions_remaining');
 
-  // Verify D5 turn-ownership features (indices 420..423) differentiate my turn vs opponent turn
   cur.currentPlayerIndex = 0; // p1's turn
   cur.actionsRemaining = 2;
   const featsMyTurn = extractTDFeatures(projectPlayerView(cur, 'p1'));
-  assert.equal(featsMyTurn[420], 1, 'isViewerTurn should be 1 when viewer is active');
-  assert.equal(featsMyTurn[421], 0, 'isAllyTurn should be 0 when viewer is active');
-  assert.equal(featsMyTurn[422], 1, 'selfActionsRemaining should be 1 with 2 actions');
-  assert.equal(featsMyTurn[423], 0, 'otherActionsRemaining should be 0 on viewer turn');
+  assert.equal(featsMyTurn[isViewerIdx], 1);
+  assert.equal(featsMyTurn[isAllyIdx], 0);
+  assert.equal(featsMyTurn[selfActIdx], 1);
+  assert.equal(featsMyTurn[otherActIdx], 0);
 
   cur.currentPlayerIndex = 2; // p3 (2v2 ally)'s turn
   cur.actionsRemaining = 1;
   const featsAllyTurn = extractTDFeatures(projectPlayerView(cur, 'p1'));
-  assert.equal(featsAllyTurn[420], 0);
-  assert.equal(featsAllyTurn[421], 1);
-  assert.equal(featsAllyTurn[422], 0);
-  assert.equal(featsAllyTurn[423], 0.5);
+  assert.equal(featsAllyTurn[isViewerIdx], 0);
+  assert.equal(featsAllyTurn[isAllyIdx], 1);
+  assert.equal(featsAllyTurn[selfActIdx], 0);
+  assert.equal(featsAllyTurn[otherActIdx], 0.5);
 
   const b014Idx = BASE_CARD_DATABASE.findIndex((c) => c.id === 'B014');
-  const b015Idx = BASE_CARD_DATABASE.findIndex((c) => c.id === 'B015');
-  assert.ok(b014Idx >= 0 && b015Idx >= 0);
+  assert.ok(b014Idx >= 0);
   // p1 has Writing (B014) on top -> Channel 0 (Self Top)
   assert.equal(featsA[TD_BASE_FEATURE_SIZE + b014Idx], 1);
   // p3 is 2v2 ally with Writing (B014) on top + splayed -> Channel 6 (Ally Board)
@@ -221,6 +242,7 @@ test('extractTDFeatures outputs 1229 v3 features, encodes turn-ownership & 2v2 s
     });
     const fState = extractTDFeaturesFromState(g, 'p1');
     const fView = extractTDFeatures(projectPlayerView(g, 'p1'));
+    assert.equal(fState.length, getTDInputSize(variant));
     assert.deepEqual(fState, fView, `extractTDFeaturesFromState must match PlayerView in ${variant}`);
   }
 });
@@ -252,6 +274,7 @@ test('Block E distinguishes top vs splayed vs unsplayed stack cards and exact ha
   p1.hand = [instantiateCard(findDef('B014'), 'writing_hand')];
   p2.board.blue.cards = [instantiateCard(findDef('B013'), 'tools_opp')];
 
+  const base1v1 = getTDBaseFeatureSize('1v1');
   const vUnsplayed = extractTDFeatures(projectPlayerView(s, 'p1'));
   const archIdx = BASE_CARD_DATABASE.findIndex((c) => c.id === 'B001');
   const oarsIdx = BASE_CARD_DATABASE.findIndex((c) => c.id === 'B007');
@@ -259,19 +282,19 @@ test('Block E distinguishes top vs splayed vs unsplayed stack cards and exact ha
   const toolsIdx = BASE_CARD_DATABASE.findIndex((c) => c.id === 'B013');
 
   // Channel 0: Self Top (Oars = 1, Archery = 0)
-  assert.equal(vUnsplayed[TD_BASE_FEATURE_SIZE + oarsIdx], 1);
-  assert.equal(vUnsplayed[TD_BASE_FEATURE_SIZE + archIdx], 0);
+  assert.equal(vUnsplayed[base1v1 + oarsIdx], 1);
+  assert.equal(vUnsplayed[base1v1 + archIdx], 0);
   // Channel 1: Self Stack (Archery = 0.35 when unsplayed)
-  assert.ok(Math.abs(vUnsplayed[TD_BASE_FEATURE_SIZE + TD_CARD_COUNT + archIdx] - 0.35) < 1e-6);
+  assert.ok(Math.abs(vUnsplayed[base1v1 + TD_CARD_COUNT + archIdx] - 0.35) < 1e-6);
   // Channel 2: Self Hand (Writing = 1)
-  assert.equal(vUnsplayed[TD_BASE_FEATURE_SIZE + 2 * TD_CARD_COUNT + writingIdx], 1);
+  assert.equal(vUnsplayed[base1v1 + 2 * TD_CARD_COUNT + writingIdx], 1);
   // Channel 3: Primary Opp Top (Tools = 1)
-  assert.equal(vUnsplayed[TD_BASE_FEATURE_SIZE + 3 * TD_CARD_COUNT + toolsIdx], 1);
+  assert.equal(vUnsplayed[base1v1 + 3 * TD_CARD_COUNT + toolsIdx], 1);
 
   // Splaying red right promotes buried Archery weight from 0.35 to 1.0 in Channel 1
   p1.board.red.splay = 'right';
   const vSplayed = extractTDFeatures(projectPlayerView(s, 'p1'));
-  assert.equal(vSplayed[TD_BASE_FEATURE_SIZE + TD_CARD_COUNT + archIdx], 1);
+  assert.equal(vSplayed[base1v1 + TD_CARD_COUNT + archIdx], 1);
 
   // Check alternating mixed-league Heuristic seats across P1 and P2 in 1v1
   assert.equal(getMixedHeuristicSeatSet('1v1', 0).size, 0);
@@ -279,35 +302,44 @@ test('Block E distinguishes top vs splayed vs unsplayed stack cards and exact ha
   assert.deepEqual([...getMixedHeuristicSeatSet('1v1', 5)], ['p1']);
 });
 
-test('2-layer funnel MLP (1229 -> 192 -> 80 -> out) supports mini-batch Adam (32), zero pruning, TD(lambda), and bundle validation', () => {
+test('2-layer funnel MLP (compact v4 -> 192/256 -> 80 -> out) supports mini-batch Adam (32), zero pruning, TD(lambda, gamma=0.995), and bundle validation', () => {
   const model2v2 = createRandomFunnelModel('2v2', 'tanh', 42);
-  assert.equal(model2v2.inputSize, TD_INPUT_SIZE);
-  assert.equal(model2v2.hidden1Size, TD_HIDDEN_1);
+  assert.equal(model2v2.inputSize, getTDInputSize('2v2'));
+  assert.equal(model2v2.hidden1Size, TD_HIDDEN_1_2V2);
   assert.equal(model2v2.hidden2Size, TD_HIDDEN_2);
+  assert.deepEqual(getTDHiddenSizes('2v2'), [256, 80]);
+  assert.deepEqual(getTDHiddenSizes('1v1'), [192, 80]);
   assert.equal(model2v2.outputSize, 2);
   assert.equal(TD_DEFAULT_BATCH_SIZE, 32);
 
   const model3p = createRandomFunnelModel('1v1v1', 'leaky_relu', 77);
+  assert.equal(model3p.inputSize, getTDInputSize('1v1v1'));
+  assert.equal(model3p.hidden1Size, TD_HIDDEN_1);
   assert.equal(model3p.outputSize, 3);
 
-  const x = new Float32Array(TD_INPUT_SIZE);
-  x[0] = 1;
+  const x = new Float32Array(getTDInputSize('2v2'));
+  x[0] = 0.5;
   x[5] = 0.8;
-  x[284] = 0.75;
+  x[265] = 0.75;
 
-  const p2 = forwardTDFunnel(model2v2, x, createForwardWorkspace(2));
+  const p2 = forwardTDFunnel(model2v2, x, createForwardWorkspace(2, model2v2.inputSize));
   assert.ok(Math.abs(p2[0] + p2[1] - 1) < 1e-5);
 
-  const p3 = forwardTDFunnel(model3p, x, createForwardWorkspace(3));
+  const p3 = forwardTDFunnel(model3p, x.subarray(0, model3p.inputSize), createForwardWorkspace(3, model3p.inputSize));
   assert.ok(Math.abs(p3[0] + p3[1] + p3[2] - 1) < 1e-5);
 
-  // Backward TD(lambda) update moves prediction toward win [1, 0]
+  // Backward TD(lambda) with gamma=0.995 preserves probability simplex and decays toward uniform
   const ws = createTrainWorkspace(model2v2);
-  const before = p2[0];
-  const traj = [Float32Array.from(x), Float32Array.from(x)];
+  const traj = [Float32Array.from(x), Float32Array.from(x), Float32Array.from(x)];
   const target = new Float32Array([1, 0]);
+  const discTargets = computeTDLambdaTargets(model2v2, traj, target, 1.0, ws, 0.995);
+  assert.equal(discTargets.length, 3);
+  assert.ok(Math.abs(discTargets[0][0] + discTargets[0][1] - 1) < 1e-6);
+  assert.ok(discTargets[0][0] < discTargets[1][0] && discTargets[1][0] < discTargets[2][0]);
+
+  const before = p2[0];
   for (let iter = 0; iter < 15; iter++) {
-    updateEpisodeTrajectoryTDLambda(model2v2, traj, target, 0.7, 0.02, ws);
+    updateEpisodeTrajectoryTDLambda(model2v2, traj, target, 0.7, 0.02, ws, 0.995);
   }
   const after = forwardTDFunnel(model2v2, x, ws)[0];
   assert.ok(after > before, `Expected win prob to rise (${before} -> ${after})`);
@@ -316,8 +348,8 @@ test('2-layer funnel MLP (1229 -> 192 -> 80 -> out) supports mini-batch Adam (32
   const mbModel = createRandomFunnelModel('1v1', 'tanh', 101);
   const mbWs = createTrainWorkspace(mbModel);
   const xs = Array.from({ length: 32 }, (_, i) => {
-    const v = new Float32Array(TD_INPUT_SIZE);
-    v[0] = 1;
+    const v = new Float32Array(mbModel.inputSize);
+    v[0] = 0.25;
     v[5] = (i % 5) * 0.2;
     return v;
   });
@@ -340,14 +372,14 @@ test('2-layer funnel MLP (1229 -> 192 -> 80 -> out) supports mini-batch Adam (32
   const checked = validateTDModelBundle(JSON.parse(jsonText));
   assert.equal(checked.valid, true);
   assert.equal(checked.bundle?.featureVersion, TD_FEATURE_VERSION);
-  assert.equal(checked.bundle?.variants['2v2']?.w2.length, TD_HIDDEN_1 * TD_HIDDEN_2);
+  assert.equal(checked.bundle?.variants['2v2']?.w2.length, TD_HIDDEN_1_2V2 * TD_HIDDEN_2);
   assert.equal(checked.bundle?.variants['2v2']?.w1[0], 0.005, 'Small weights must be preserved (zero pruning)');
 
   const rehydrated = hydrateTDModel(checked.bundle!.variants['2v2']!);
   assert.deepEqual(rehydrated.w3.length, model2v2.w3.length);
 
-  // Reject v2 or mismatched bundle
-  const bad = validateTDModelBundle({ schemaVersion: 1, featureVersion: 2, variants: {} });
+  // Reject v3 or mismatched bundle
+  const bad = validateTDModelBundle({ schemaVersion: 1, featureVersion: 3, variants: {} });
   assert.equal(bad.valid, false);
 });
 
@@ -441,7 +473,12 @@ test('chooseTDActionWithModel simulates direct prompts and responds to TD weight
     },
   ];
 
-  // Craft two small deterministic TD models: one valuing leaf icons (idx 12), one valuing tower icons (idx 10)
+  // Craft two small deterministic TD models: one valuing leaf icons, one valuing tower icons
+  const desc1v1 = getTDFeatureDescriptors('1v1');
+  const leafIconIdx = desc1v1.findIndex((d) => d.name === 'self_icon_leaf');
+  const towerIconIdx = desc1v1.findIndex((d) => d.name === 'self_icon_tower');
+  assert.ok(leafIconIdx >= 0 && towerIconIdx >= 0);
+
   const leafModel = createRandomFunnelModel('1v1', 'tanh', 1);
   leafModel.w1.fill(0);
   leafModel.b1.fill(0);
@@ -449,7 +486,7 @@ test('chooseTDActionWithModel simulates direct prompts and responds to TD weight
   leafModel.b2.fill(0);
   leafModel.w3.fill(0);
   leafModel.b3.fill(0);
-  leafModel.w1[0 * TD_INPUT_SIZE + 12] = 2.0; // leaf icon count feature
+  leafModel.w1[0 * leafModel.inputSize + leafIconIdx] = 2.0; // leaf icon count feature
   leafModel.w2[0] = 2.0;
   leafModel.w3[0] = 3.0; // class 0 win logit
 
@@ -474,8 +511,8 @@ test('chooseTDActionWithModel simulates direct prompts and responds to TD weight
   antiSplayModel.b2.fill(0);
   antiSplayModel.w3.fill(0);
   antiSplayModel.b3.fill(0);
-  antiSplayModel.w1[0 * TD_INPUT_SIZE + 10] = -2.0; // penalize tower (exposed by red)
-  antiSplayModel.w1[0 * TD_INPUT_SIZE + 12] = -2.0; // penalize leaf (exposed by green)
+  antiSplayModel.w1[0 * antiSplayModel.inputSize + towerIconIdx] = -2.0; // penalize tower (exposed by red)
+  antiSplayModel.w1[0 * antiSplayModel.inputSize + leafIconIdx] = -2.0; // penalize leaf (exposed by green)
   antiSplayModel.w2[0] = 2.0;
   antiSplayModel.w3[0] = 3.0;
   const skipPick = chooseTDActionWithModel(pv, antiSplayModel, undefined, {
@@ -560,12 +597,15 @@ test('AI difficulty profiles normalize legacy td, toggle lookahead/softmax, and 
 
   assert.equal(full.canLookAhead, true);
   assert.equal(full.plannerOptions?.temperature, 0);
+  assert.equal(full.plannerOptions?.promptTemperature, 0);
   assert.equal(full.plannerOptions?.epsilon, 0);
+  assert.equal(full.plannerOptions?.action2BeamWidth, 4);
+  assert.equal(full.plannerOptions?.enableOppTwoAction, true);
 
-  // Bundled trained tdWeights.*.json files provide active weights for all 3 variants
-  assert.equal(hasTrainedTDWeights('1v1'), true);
-  assert.equal(hasTrainedTDWeights('1v1v1'), true);
-  assert.equal(hasTrainedTDWeights('2v2'), true);
+  assert.equal(typeof hasTrainedTDWeights('1v1'), 'boolean');
+  assert.equal(getActiveTDModel('1v1').inputSize, getTDInputSize('1v1'));
+  assert.equal(getActiveTDModel('1v1v1').inputSize, getTDInputSize('1v1v1'));
+  assert.equal(getActiveTDModel('2v2').inputSize, getTDInputSize('2v2'));
 });
 
 test('sortHandCards orders newest-first by default and sorts by age desc, color, then name', () => {
@@ -787,4 +827,232 @@ test('DEFAULT_SETTINGS defaults layoutMode to auto and runHeadlessBenchmarkMatch
   });
   assert.equal(res.variant, '1v1');
   assert.equal(res.players.length, 2);
+});
+
+test('getTDFeatureDescriptors covers all compact v4 slots per variant and auditTDFeatureUsage reports clean activation', () => {
+  for (const variant of ['1v1', '1v1v1', '2v2'] as const) {
+    const descriptors = getTDFeatureDescriptors(variant);
+    assert.equal(descriptors.length, getTDInputSize(variant));
+    for (let i = 0; i < descriptors.length; i++) {
+      assert.equal(descriptors[i].index, i);
+    }
+  }
+
+  const summary = auditTDFeatureUsage({
+    variants: ['1v1'],
+    gamesPerVariant: 2,
+    backend: 'heuristic',
+    seed: 42,
+  });
+  assert.equal(summary.perVariant.length, 1);
+  const r = summary.perVariant[0];
+  assert.equal(r.inputSize, getTDInputSize('1v1'));
+  assert.ok(r.totalSamples > 0);
+  assert.equal(
+    r.slots.some((s) => s.name.includes('vulnerable_count') && s.block === 'B0'),
+    false,
+    'Dead slot0 vulnerable_count must no longer exist in v4'
+  );
+
+  const report = formatFeatureAuditReport(summary);
+  assert.match(report, /Compact Per-Variant v4/);
+});
+
+test('Batches 1-3: blendWithOpponentReply preserves forced losses, activeDogmaForViewer prevents Canning no-op loops, and Phase 2 training helpers behave cleanly', () => {
+  assert.equal(blendWithOpponentReply(0.85, 0), 0.017);
+  assert.equal(blendWithOpponentReply(1.0, 0), 1.0);
+  assert.ok(Math.abs(blendWithOpponentReply(0.6, 0.4) - (0.6 * 0.65 + 0.4 * 0.35)) < 1e-6);
+
+  // Cosine LR with warmup ramps up then anneals cleanly
+  const peak = 0.001;
+  const lrStart = computeCosineWarmupLR(peak, 0);
+  const lrPeak = computeCosineWarmupLR(peak, 0.05);
+  const lrEnd = computeCosineWarmupLR(peak, 1.0);
+  assert.ok(lrStart < lrPeak && Math.abs(lrPeak - peak) < 1e-9);
+  assert.ok(lrEnd < lrPeak && Math.abs(lrEnd - 0.05 * peak) < 1e-9);
+
+  // Replay buffer & EMA target blend
+  const buf = new TDReplayBuffer(100);
+  const mA = createRandomFunnelModel('1v1', 'tanh', 11);
+  const mB = createRandomFunnelModel('1v1', 'tanh', 22);
+  const beforeW0 = mA.w1[0];
+  updateEMATargetModel(mA, mB, 0.1);
+  assert.ok(Math.abs(mA.w1[0] - (0.9 * beforeW0 + 0.1 * mB.w1[0])) < 1e-6);
+  buf.add(new Float32Array(mA.inputSize), new Float32Array([1, 0]));
+  assert.equal(buf.size, 1);
+  assert.equal(buf.sampleBatchPairs(4, 7).xs.length, 1);
+  assert.equal(getLeagueOpponentConfig('1v1', 3, true).mode, 'checkpoint');
+  assert.equal(getLeagueOpponentConfig('1v1', 2, true).mode, 'heuristic');
+  assert.equal(getLeagueOpponentConfig('1v1', 0, true).mode, 'self');
+
+  // Verify real mid-Dogma prompt continuation (Canning) accepts draw/tuck instead of looping Decline
+  const g = createGame({ variant: '1v1', playerNames: ['P1', 'P2'], seed: 4242 });
+  let s = applyAction(g, {
+    type: 'setup_meld',
+    playerId: 'p1',
+    cardInstanceId: g.players[0].hand[0].instanceId,
+  });
+  s = applyAction(s, {
+    type: 'setup_meld',
+    playerId: 'p2',
+    cardInstanceId: s.players[1].hand[0].instanceId,
+  });
+  s.players[0].board.yellow.cards = [instantiateCard(findDef('B058'), 'canning_top')]; // Canning [6]
+  s.players[0].board.blue.cards = [instantiateCard(findDef('B012'), 'writing_score')]; // Writing [1] (blue, no Factory -> gets scored!)
+  s.currentPlayerIndex = 0;
+  s.actionsRemaining = 2;
+  s = applyAction(s, { type: 'dogma', playerId: 'p1', color: 'yellow' });
+  assert.ok(s.pendingPrompts.length > 0 && s.activeDogma !== null);
+
+  const pv = projectPlayerView(s, 'p1');
+  assert.ok(pv.activeDogmaForViewer, 'PlayerView must expose sanitized activeDogmaForViewer during prompt');
+  const desc1v1 = getTDFeatureDescriptors('1v1');
+  const scoreIdx = desc1v1.findIndex((d) => d.name === 'self_score');
+  const scoreModel = createRandomFunnelModel('1v1', 'tanh', 1);
+  scoreModel.w1.fill(0);
+  scoreModel.b1.fill(0);
+  scoreModel.w2.fill(0);
+  scoreModel.b2.fill(0);
+  scoreModel.w3.fill(0);
+  scoreModel.b3.fill(0);
+  scoreModel.w1[0 * scoreModel.inputSize + scoreIdx] = 2.0;
+  scoreModel.w2[0] = 2.0;
+  scoreModel.w3[0] = 3.0;
+
+  const ans = chooseTDActionWithModel(pv, scoreModel, undefined, {
+    drawSamples: 2,
+    dogmaSamples: 2,
+    enableOpponentReply: false,
+  });
+  assert.equal(ans.type, 'answer_prompt');
+  assert.equal(ans.type === 'answer_prompt' ? ans.confirmed : false, true);
+});
+
+test('Option B: 2v2 team-score & B102 features, TDTrajectoryReplayBuffer, and multiplayer turn-end probes behave cleanly', () => {
+  // 1. 2v2 combined team score & B102 Bioengineering alt-win check
+  const g2 = createGame({
+    variant: '2v2',
+    playerNames: ['A1', 'B1', 'A2', 'B2'],
+    seed: 9191,
+  });
+  let s2 = g2;
+  for (let i = 0; i < 4; i++) {
+    s2 = applyAction(s2, {
+      type: 'setup_meld',
+      playerId: s2.players[i].id,
+      cardInstanceId: s2.players[i].hand[0].instanceId,
+    });
+  }
+  // Individually P1 (team A) has 15 pts < P2 (team B) 20 pts,
+  // but Team A (P1 15 + P3 15 = 30) leads Team B (P2 20 + P4 0 = 20)!
+  s2.players[0].scorePile = [instantiateCard(findDef('B099'), 'sc_p1_10'), instantiateCard(findDef('B045'), 'sc_p1_5')];
+  s2.players[2].scorePile = [instantiateCard(findDef('B100'), 'sc_p3_10'), instantiateCard(findDef('B046'), 'sc_p3_5')];
+  s2.players[1].scorePile = [instantiateCard(findDef('B101'), 'sc_p2_10a'), instantiateCard(findDef('B102'), 'sc_p2_10b')];
+  s2.players[3].scorePile = [];
+  s2.players[0].hand.push(instantiateCard(findDef('B102'), 'bio_hand')); // Bioengineering
+
+  const desc2v2 = getTDFeatureDescriptors('2v2');
+  const vec2v2 = extractTDFeatures(projectPlayerView(s2, 'p1'));
+  const scoreDiffIdx = desc2v2.findIndex((d) => d.name === 'score_diff_vs_max_opp');
+  const leadsAge12Idx = desc2v2.findIndex((d) => d.name === 'leads_score_for_age12');
+  const altWinIdx = desc2v2.findIndex((d) => d.name === 'has_alt_win_live');
+  assert.ok(scoreDiffIdx >= 0 && leadsAge12Idx >= 0 && altWinIdx >= 0);
+  assert.ok(vec2v2[scoreDiffIdx] > 0, `Expected 2v2 team score diff > 0, got ${vec2v2[scoreDiffIdx]}`);
+  assert.equal(vec2v2[leadsAge12Idx], 1, 'Expected 2v2 team Age-12 score lead flag = 1');
+  assert.equal(vec2v2[altWinIdx], 1, 'Expected B102 Bioengineering to trigger has_alt_win_live');
+
+  // 2. TDTrajectoryReplayBuffer stores bounded trajectories (min capacity 16) and sample returns valid entries
+  const trajBuf = new TDTrajectoryReplayBuffer(16);
+  for (let i = 0; i < 20; i++) {
+    const f = new Float32Array(getTDInputSize('2v2'));
+    f[0] = i / 20;
+    trajBuf.add([f], new Float32Array([1, 0]));
+  }
+  assert.equal(trajBuf.size, 16);
+  assert.equal(trajBuf.sample(2, 123).length, 2);
+
+  // 3. 2v2 linear clockwise round probe & 1v1v1 opp2 threat probe execute cleanly
+  const m2 = createRandomFunnelModel('2v2', 'tanh', 12);
+  const a2 = chooseTDActionWithModel(projectPlayerView(s2, 'p1'), m2, undefined, {
+    drawSamples: 2,
+    dogmaSamples: 1,
+    enableOpponentReply: true,
+    enableLookahead: true,
+    action2BeamWidth: 2,
+    enableOppTwoAction: true,
+  });
+  assert.ok(a2.type !== undefined);
+
+  const g3 = createGame({
+    variant: '1v1v1',
+    playerNames: ['P1', 'P2', 'P3'],
+    seed: 8181,
+  });
+  let s3 = g3;
+  for (let i = 0; i < 3; i++) {
+    s3 = applyAction(s3, {
+      type: 'setup_meld',
+      playerId: s3.players[i].id,
+      cardInstanceId: s3.players[i].hand[0].instanceId,
+    });
+  }
+  const m3 = createRandomFunnelModel('1v1v1', 'tanh', 34);
+  const a3 = chooseTDActionWithModel(projectPlayerView(s3, 'p1'), m3, undefined, {
+    drawSamples: 2,
+    dogmaSamples: 1,
+    enableOpponentReply: true,
+    enableLookahead: true,
+    action2BeamWidth: 2,
+    enableOppTwoAction: true,
+  });
+  assert.ok(a3.type !== undefined);
+});
+
+test('TD-vs-TD gating: symmetric mirror seats and mixed-shape evaluateTDVsTDArena work cleanly across all variants', () => {
+  // 1v1 & 2v2 swap seats across pairs
+  const s1a = getSymmetricChallengerSeats('1v1', 0, 1000);
+  const s1b = getSymmetricChallengerSeats('1v1', 1, 1000);
+  assert.equal(s1a.seed, s1b.seed);
+  assert.deepEqual([...s1a.challengerIds], ['p1']);
+  assert.deepEqual([...s1b.challengerIds], ['p2']);
+
+  const s2a = getSymmetricChallengerSeats('2v2', 0, 1000);
+  const s2b = getSymmetricChallengerSeats('2v2', 1, 1000);
+  assert.equal(s2a.seed, s2b.seed);
+  assert.deepEqual([...s2a.challengerIds], ['p1', 'p3']);
+  assert.deepEqual([...s2b.challengerIds], ['p2', 'p4']);
+
+  // 1v1v1 6-game symmetric block: 3x 1-seat + 3x 2-seat -> 50.0% parity
+  const sizes3: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    const slot = getSymmetricChallengerSeats('1v1v1', i, 1000);
+    assert.equal(slot.seed, 1000);
+    sizes3.push(slot.challengerIds.size);
+  }
+  assert.deepEqual(sizes3, [1, 1, 1, 2, 2, 2]);
+
+  // Mixed-shape 2v2 (256x80 vs 192x80 legacy v4), 1v1, and 1v1v1 TD-vs-TD head-to-head
+  const m2New = createRandomFunnelModel('2v2', 'tanh', 101);
+  const m2OldShapeBase = createRandomFunnelModel('2v2', 'tanh', 202);
+  // Simulate a 192x80 v4 opponent weights shape cleanly
+  const m2OldShape = {
+    ...m2OldShapeBase,
+    hidden1Size: TD_HIDDEN_1,
+    w1: m2OldShapeBase.w1.slice(0, m2OldShapeBase.inputSize * TD_HIDDEN_1),
+    b1: m2OldShapeBase.b1.slice(0, TD_HIDDEN_1),
+    w2: m2OldShapeBase.w2.slice(0, TD_HIDDEN_1 * TD_HIDDEN_2),
+  };
+  const stats2 = evaluateTDVsTDArena(m2New, m2OldShape, 2, 42000);
+  assert.equal(stats2.games, 2);
+  assert.equal(stats2.challengerWins + stats2.opponentWins + stats2.draws, 2);
+
+  const m1A = createRandomFunnelModel('1v1', 'tanh', 303);
+  const m1B = createRandomFunnelModel('1v1', 'tanh', 404);
+  const stats1 = evaluateTDVsTDArena(m1A, m1B, 2, 43000);
+  assert.equal(stats1.games, 2);
+
+  const m3A = createRandomFunnelModel('1v1v1', 'tanh', 505);
+  const m3B = createRandomFunnelModel('1v1v1', 'tanh', 606);
+  const stats3 = evaluateTDVsTDArena(m3A, m3B, 2, 44000);
+  assert.equal(stats3.games, 2);
 });

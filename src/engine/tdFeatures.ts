@@ -1,5 +1,5 @@
 import { BASE_CARD_DATABASE } from '../data/cards/catalog';
-import { ALL_AGES, ALL_COLORS, EMPIRE_ICONS } from './constants';
+import { ALL_AGES, ALL_COLORS, ALL_FUNCTIONAL_ICONS, EMPIRE_ICONS } from './constants';
 import {
   countDemandTopCards,
   countWonderEligibleColors,
@@ -13,29 +13,57 @@ import type {
   CardDefinition,
   CardInstance,
   FunctionalIcon,
+  GameState,
+  GameVariant,
   PlayerBoard,
   PlayerView,
-  PublicPlayerView,
   SplayDirection,
 } from './types';
 
-export const TD_FEATURE_VERSION = 3;
+export interface TDFeatureDescriptor {
+  index: number;
+  block: string;
+  name: string;
+}
+
+export const TD_FEATURE_VERSION = 4;
 export const TD_CARD_COUNT = BASE_CARD_DATABASE.length;
-export const TD_BASE_FEATURE_SIZE = 424;
-export const TD_INPUT_SIZE = TD_BASE_FEATURE_SIZE + TD_CARD_COUNT * 7;
+
+const BLOCK_A_SIZE = 40;
+const SLOT0_SIZE = 54;
+const OPP_SLOT_1V1_SIZE = 56;
+const OPP_SLOT_MULTI_SIZE = 57;
+const BLOCK_C_2V2_SIZE = 20;
+const BLOCK_D_BASE_NO_ALLY = 130;
+const BLOCK_D_2V2 = 131;
+
+export function getTDBaseFeatureSize(variant: GameVariant): number {
+  if (variant === '1v1') {
+    return BLOCK_A_SIZE + SLOT0_SIZE + OPP_SLOT_1V1_SIZE + BLOCK_D_BASE_NO_ALLY; // 280
+  }
+  if (variant === '1v1v1') {
+    return BLOCK_A_SIZE + SLOT0_SIZE + OPP_SLOT_MULTI_SIZE * 2 + BLOCK_D_BASE_NO_ALLY; // 338
+  }
+  return BLOCK_A_SIZE + SLOT0_SIZE + OPP_SLOT_MULTI_SIZE * 3 + BLOCK_C_2V2_SIZE + BLOCK_D_2V2; // 416
+}
+
+export function getTDEChannelCount(variant: GameVariant): number {
+  if (variant === '1v1') return 5;
+  if (variant === '1v1v1') return 6;
+  return 7;
+}
+
+export function getTDInputSize(variant: GameVariant): number {
+  return getTDBaseFeatureSize(variant) + TD_CARD_COUNT * getTDEChannelCount(variant);
+}
+
+export const TD_BASE_FEATURE_SIZE = getTDBaseFeatureSize('2v2');
+export const TD_MAX_INPUT_SIZE = getTDInputSize('2v2');
+export const TD_INPUT_SIZE = TD_MAX_INPUT_SIZE;
 
 const CARD_INDEX_BY_DEF_ID: ReadonlyMap<string, number> = new Map(
   BASE_CARD_DATABASE.map((def, i) => [def.id, i])
 );
-
-const SIX_ICONS: readonly FunctionalIcon[] = [
-  'tower',
-  'coin',
-  'leaf',
-  'lightbulb',
-  'factory',
-  'clock',
-];
 
 const SPLAY_NORM: Record<SplayDirection, number> = {
   none: 0,
@@ -59,9 +87,9 @@ function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
 }
 
-function sumIcons(counts: Record<FunctionalIcon, number>): number {
+function sumAllIcons(counts: Record<FunctionalIcon, number>): number {
   let s = 0;
-  for (const ic of SIX_ICONS) s += counts[ic];
+  for (const ic of ALL_FUNCTIONAL_ICONS) s += counts[ic];
   return s;
 }
 
@@ -87,7 +115,7 @@ interface TDNPlayerSlot {
 interface TDNContext {
   viewerId: string;
   currentPlayerId: string;
-  variant: PlayerView['variant'];
+  variant: GameVariant;
   turnNumber: number;
   actionsRemaining: number;
   achievementTarget: number;
@@ -129,85 +157,51 @@ function countReadyStandardAchFromAges(
   return ready;
 }
 
-function computeSpecialReadinessSummary(
-  board: PlayerBoard,
-  icons: Record<FunctionalIcon, number>,
-  availableSpecials: ReadonlyArray<string>
-): number {
-  const avail = new Set(availableSpecials);
-  let sum = 0;
-  if (avail.has('monument')) {
-    sum += Math.min(1, countDemandTopCards(board) / 4);
-  }
-  if (avail.has('empire')) {
-    let met = 0;
-    for (const ic of EMPIRE_ICONS) {
-      met += Math.min(1, icons[ic] / 3);
-    }
-    sum += met / 6;
-  }
-  if (avail.has('world')) {
-    sum += Math.min(1, icons.clock / 12);
-  }
-  if (avail.has('wonder')) {
-    sum += Math.min(1, countWonderEligibleColors(board) / 5);
-  }
-  if (avail.has('universe')) {
-    let high = 0;
-    for (const col of ALL_COLORS) {
-      const top = getTopCard(board[col]);
-      if (top && top.age >= 8) high += 1;
-    }
-    sum += Math.min(1, high / 5);
-  }
-  return sum / 5;
-}
-
-function collectRotatedSlotOrder(
+function collectRotatedActiveSlots(
   players: ReadonlyArray<TDNPlayerSlot>,
   viewerId: string,
-  variant: PlayerView['variant']
-): Array<TDNPlayerSlot | null> {
+  variant: GameVariant
+): TDNPlayerSlot[] {
   const viewerIdx = players.findIndex((p) => p.id === viewerId);
   const self = viewerIdx >= 0 ? players[viewerIdx] : players[0];
-  if (!self) return [null, null, null, null];
+  if (!self) return [];
 
   if (variant === '1v1') {
-    const opp = players.find((p) => p.id !== self.id) ?? null;
-    return [self, opp, null, null];
+    const opp = players.find((p) => p.id !== self.id);
+    return opp ? [self, opp] : [self];
   }
 
   if (variant === '1v1v1') {
-    const ordered: TDNPlayerSlot[] = [];
+    const ordered: TDNPlayerSlot[] = [self];
     for (let off = 1; off < players.length; off++) {
       ordered.push(players[(viewerIdx + off) % players.length]);
     }
-    return [self, ordered[0] ?? null, ordered[1] ?? null, null];
+    return ordered.slice(0, 3);
   }
 
   // 2v2: [Self, Ally, Next clockwise Opp, Other Opp]
-  const ally = players.find((p) => p.id !== self.id && p.teamId === self.teamId) ?? null;
+  const ally = players.find((p) => p.id !== self.id && p.teamId === self.teamId);
   const opps: TDNPlayerSlot[] = [];
   for (let off = 1; off < players.length; off++) {
     const cand = players[(viewerIdx + off) % players.length];
     if (cand.teamId !== self.teamId) opps.push(cand);
   }
-  return [self, ally, opps[0] ?? null, opps[1] ?? null];
+  const res: TDNPlayerSlot[] = [self];
+  if (ally) res.push(ally);
+  if (opps[0]) res.push(opps[0]);
+  if (opps[1]) res.push(opps[1]);
+  return res;
 }
 
-function writeNormalizedSlotFeatures(
+function writeCompactSlotFeatures(
   out: Float32Array,
   offset: number,
-  slot: TDNPlayerSlot | null,
+  slot: TDNPlayerSlot,
   isSelf: boolean,
   ctx: TDNContext,
   selfIcons: Record<FunctionalIcon, number>
 ): number {
   let idx = offset;
-  if (!slot) {
-    return offset + 62;
-  }
-
   const slotScore = slot.scoreTotal;
   const slotIcons = slot.visibleIcons;
   const slotTopAge = slot.highestTopAge;
@@ -221,15 +215,17 @@ function writeNormalizedSlotFeatures(
   }
   const meanHandAge = slot.handAges.length > 0 ? handSum / slot.handAges.length : 0;
 
-  out[idx++] = 1; // present
-  out[idx++] = slot.eliminated ? 1 : 0;
+  if (!isSelf && ctx.variant !== '1v1') {
+    out[idx++] = slot.eliminated ? 1 : 0;
+  }
+
   out[idx++] = clamp(slotScore / 40, 0, 1.5);
   out[idx++] = clamp(slot.achievementCount / Math.max(1, ctx.achievementTarget), 0, 1.5);
   out[idx++] = clamp(slotTopAge / 11, 0, 1);
   out[idx++] = clamp(slot.handCount / 10, 0, 1.5);
   out[idx++] = clamp(meanHandAge / 11, 0, 1);
   out[idx++] = clamp(handTechAbove / 5, 0, 1.2);
-  for (const ic of SIX_ICONS) {
+  for (const ic of ALL_FUNCTIONAL_ICONS) {
     out[idx++] = clamp(slotIcons[ic] / 12, 0, 1.5);
   }
 
@@ -239,12 +235,12 @@ function writeNormalizedSlotFeatures(
   let vulnerableCount = 0;
   let shareCount = 0;
 
-  // Per color board stack: 9 features * 5 = 45
+  // Per color board stack: 8 features * 5 = 40
   for (const color of ALL_COLORS) {
     const stack = slot.board[color];
     const top = getTopCard(stack);
     if (!top) {
-      idx += 9;
+      idx += 8;
       continue;
     }
 
@@ -253,10 +249,6 @@ function writeNormalizedSlotFeatures(
     for (const c of stack.cards) {
       if (c.age < minAge) minAge = c.age;
       if (c.age > maxAge) maxAge = c.age;
-    }
-    let topFuncIcons = 0;
-    for (const s of ['tl', 'bl', 'bc', 'br'] as const) {
-      if (top.icons[s] !== 'hexagon') topFuncIcons += 1;
     }
 
     const fi = top.featuredIcon;
@@ -279,7 +271,6 @@ function writeNormalizedSlotFeatures(
     out[idx++] = hasDemand;
     out[idx++] = hasNonDemand;
     out[idx++] = clamp((maxAge - minAge) / 10, 0, 1);
-    out[idx++] = clamp(topFuncIcons / 4, 0, 1);
   }
 
   out[idx++] = clamp(
@@ -287,14 +278,23 @@ function writeNormalizedSlotFeatures(
     0,
     1.2
   );
-  out[idx++] = clamp(vulnerableCount / 5, 0, 1);
-  out[idx++] = clamp(shareCount / 5, 0, 1);
+
+  if (!isSelf) {
+    out[idx++] = clamp(vulnerableCount / 5, 0, 1);
+    out[idx++] = clamp(shareCount / 5, 0, 1);
+  }
 
   return idx;
 }
 
 function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): Float32Array {
-  const out = target && target.length === TD_INPUT_SIZE ? target : new Float32Array(TD_INPUT_SIZE);
+  const inputSize = getTDInputSize(ctx.variant);
+  const out =
+    target && target.length >= inputSize
+      ? target.length === inputSize
+        ? target
+        : target.subarray(0, inputSize)
+      : new Float32Array(inputSize);
   out.fill(0);
 
   const selfSlot = ctx.slots.find((p) => p.id === ctx.viewerId) ?? ctx.slots[0];
@@ -302,7 +302,7 @@ function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): F
   const selfScore = selfSlot.scoreTotal;
   const selfAch = selfSlot.achievementCount;
   const selfTopAge = selfSlot.highestTopAge;
-  const selfTotalIcons = sumIcons(selfIcons);
+  const selfTotalIcons = sumAllIcons(selfIcons);
 
   const opponents = ctx.slots.filter(
     (p) =>
@@ -325,16 +325,13 @@ function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): F
     if (opp.scoreTotal > maxOppScore) maxOppScore = opp.scoreTotal;
     if (opp.achievementCount > maxOppAch) maxOppAch = opp.achievementCount;
     if (opp.highestTopAge > maxOppTopAge) maxOppTopAge = opp.highestTopAge;
-    const ic = sumIcons(opp.visibleIcons);
+    const ic = sumAllIcons(opp.visibleIcons);
     if (ic > maxOppIcons) maxOppIcons = ic;
   }
 
   let idx = 0;
 
-  // --- Block A: Global & Relative Match Context (36 features: 0..35) ---
-  out[idx++] = ctx.variant === '1v1' ? 1 : 0;
-  out[idx++] = ctx.variant === '1v1v1' ? 1 : 0;
-  out[idx++] = ctx.variant === '2v2' ? 1 : 0;
+  // --- Block A: Global & Relative Match Context (40 features) ---
   out[idx++] = clamp(ctx.turnNumber / 40, 0, 1.5);
   out[idx++] = clamp(ctx.actionsRemaining / 2, 0, 1);
 
@@ -345,7 +342,7 @@ function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): F
   const selfReadyAch = countReadyStandardAchFromAges(selfScore, selfTopAge, ctx.standardAges);
   out[idx++] = clamp(selfReadyAch / 5, 0, 1.2);
 
-  for (const ic of SIX_ICONS) {
+  for (const ic of ALL_FUNCTIONAL_ICONS) {
     out[idx++] = clamp(selfIcons[ic] / 12, 0, 1.5);
   }
 
@@ -360,29 +357,59 @@ function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): F
   out[idx++] = stdCount > 0 ? minStdAge / 11 : 1;
   out[idx++] = stdCount > 0 ? maxStdAge / 11 : 0;
   out[idx++] = clamp(ctx.availableSpecialAchievements.length / 5, 0, 1);
-  out[idx++] = computeSpecialReadinessSummary(
-    selfSlot.board,
-    selfIcons,
-    ctx.availableSpecialAchievements
-  );
+
+  // 5 individual special-achievement readiness channels
+  const availSpecial = new Set(ctx.availableSpecialAchievements);
+  out[idx++] = availSpecial.has('monument')
+    ? clamp(countDemandTopCards(selfSlot.board) / 4, 0, 1)
+    : 0;
+  if (availSpecial.has('empire')) {
+    let met = 0;
+    for (const ic of EMPIRE_ICONS) met += Math.min(1, selfIcons[ic] / 3);
+    out[idx++] = met / 6;
+  } else {
+    out[idx++] = 0;
+  }
+  out[idx++] = availSpecial.has('world') ? clamp(selfIcons.clock / 12, 0, 1) : 0;
+  out[idx++] = availSpecial.has('wonder')
+    ? clamp(countWonderEligibleColors(selfSlot.board) / 5, 0, 1)
+    : 0;
+  if (availSpecial.has('universe')) {
+    let high = 0;
+    for (const col of ALL_COLORS) {
+      const top = getTopCard(selfSlot.board[col]);
+      if (top && top.age >= 8) high += 1;
+    }
+    out[idx++] = clamp(high / 5, 0, 1);
+  } else {
+    out[idx++] = 0;
+  }
 
   for (const age of ALL_AGES) {
     out[idx++] = clamp((ctx.deckCounts[age] ?? 0) / AGE_CARD_CAPACITY[age], 0, 1);
   }
 
-  out[idx++] = clamp((selfScore - maxOppScore) / 30, -1.5, 1.5);
+  const nextAchCost = stdCount > 0 ? minStdAge * 5 : 55;
+  const allyScoreTotal = ally ? ally.scoreTotal : 0;
+  const selfTeamScore = ctx.variant === '2v2' ? selfScore + allyScoreTotal : selfScore;
+  const oppTeamScore =
+    ctx.variant === '2v2'
+      ? opponents.reduce((s, o) => s + o.scoreTotal, 0)
+      : maxOppScore;
+  out[idx++] = clamp((selfTeamScore - oppTeamScore) / (ctx.variant === '2v2' ? 50 : 30), -1.5, 1.5);
   out[idx++] = clamp((selfAch - maxOppAch) / Math.max(1, ctx.achievementTarget), -1, 1);
   out[idx++] = clamp((selfTopAge - maxOppTopAge) / 10, -1, 1);
   out[idx++] = clamp((selfTotalIcons - maxOppIcons) / 15, -1.5, 1.5);
+  out[idx++] = stdCount > 0 ? clamp((selfScore - nextAchCost) / 20, -1.5, 1.5) : 0;
+  out[idx++] = stdCount > 0 ? clamp((maxOppScore - nextAchCost) / 20, -1.5, 1.5) : 0;
 
-  // --- Block B: 4 Normalized Player Slots (248 features: 36..283) ---
-  const orderedSlots = collectRotatedSlotOrder(ctx.slots, ctx.viewerId, ctx.variant);
-  for (let s = 0; s < 4; s++) {
-    idx = writeNormalizedSlotFeatures(out, idx, orderedSlots[s], s === 0, ctx, selfIcons);
+  // --- Block B: Compact Active Player Slots ---
+  const activeSlots = collectRotatedActiveSlots(ctx.slots, ctx.viewerId, ctx.variant);
+  for (let s = 0; s < activeSlots.length; s++) {
+    idx = writeCompactSlotFeatures(out, idx, activeSlots[s], s === 0, ctx, selfIcons);
   }
 
-  // --- Block C: 2v2 Team & Ally Synergy Features (20 features: 284..303) ---
-  const nextAchCost = stdCount > 0 ? minStdAge * 5 : 55;
+  // --- Block C: 2v2 Team & Ally Synergy Features (20 features in 2v2 only) ---
   if (ctx.variant === '2v2') {
     const allyAch = ally ? ally.achievementCount : 0;
     const allyScore = ally ? ally.scoreTotal : 0;
@@ -392,14 +419,12 @@ function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): F
     const teamAch = selfAch + allyAch;
     const oppTeamAch = opponents.reduce((s, o) => s + o.achievementCount, 0);
 
-    // Combined team achievements out of 4 & out of 6
     out[idx++] = clamp(teamAch / 4, 0, 1.5);
     out[idx++] = clamp(teamAch / 6, 0, 1.2);
     out[idx++] = clamp(oppTeamAch / 4, 0, 1.5);
     out[idx++] = clamp(oppTeamAch / 6, 0, 1.2);
     out[idx++] = clamp((teamAch - oppTeamAch) / 4, -1.5, 1.5);
 
-    // Teammate score proximity to the next achievement
     out[idx++] = clamp(allyScore / Math.max(5, nextAchCost), 0, 1.5);
     out[idx++] = clamp(Math.max(0, nextAchCost - allyScore) / 25, 0, 1.5);
     out[idx++] = stdCount > 0 && allyScore >= nextAchCost && allyTopAge >= minStdAge ? 1 : 0;
@@ -408,8 +433,6 @@ function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): F
       : 0;
     out[idx++] = clamp(selfScore / Math.max(5, nextAchCost), 0, 1.5);
 
-    // Per-color ally Dogma-sharing alignment across all 5 colors
-    // (allyIcons >= selfIcons without opponent majority)
     for (const color of ALL_COLORS) {
       const top = getTopCard(selfSlot.board[color]);
       if (!top || !allyIcons || top.abilities.length === 0) {
@@ -422,18 +445,12 @@ function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): F
       const selfCount = selfIcons[fi];
       const allyCount = allyIcons[fi];
       const maxOppCount = opponents.reduce((m, o) => Math.max(m, o.visibleIcons[fi]), 0);
-      const strictAllyAlignedNoOpp =
-        hasNonDemand && allyCount >= selfCount && maxOppCount < selfCount ? 1 : 0;
-      const allyNotOutgunned =
-        allyCount >= selfCount && maxOppCount <= selfCount ? 1 : 0;
-      out[idx++] = strictAllyAlignedNoOpp;
-      out[idx++] = allyNotOutgunned;
+      out[idx++] = hasNonDemand && allyCount >= selfCount && maxOppCount < selfCount ? 1 : 0;
+      out[idx++] = allyCount >= selfCount && maxOppCount <= selfCount ? 1 : 0;
     }
-  } else {
-    idx += 20;
   }
 
-  // --- Block D: Viewer Hand, Icon Balance & Keldon Unseen Pool (116 features: 304..419) ---
+  // --- Block D: Hand, Icon Margin Thresholds, Unseen Pool, Tactical Flags, Turn Ownership ---
   const handAgeCounts = new Float32Array(12);
   let handTechUp = 0;
   let handEmptyColor = 0;
@@ -471,7 +488,6 @@ function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): F
     out[idx++] = clamp(handColorCounts[col] / 4, 0, 1.5);
   }
 
-  // Special-leverage hand/board indicators (4)
   const oppApproachingAge4 = opponents.some(
     (o) => o.highestTopAge >= 3 || o.handAges.some((age) => age >= 4)
   );
@@ -481,34 +497,56 @@ function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): F
     oppApproachingAge4 &&
     ALL_COLORS.some((c) => {
       const t = getTopCard(selfSlot.board[c]);
-      return t !== null && (t.icons.tl === 'tower' || t.icons.bl === 'tower' || t.icons.bc === 'tower' || t.icons.br === 'tower');
+      return (
+        t !== null &&
+        (t.icons.tl === 'tower' ||
+          t.icons.bl === 'tower' ||
+          t.icons.bc === 'tower' ||
+          t.icons.br === 'tower')
+      );
     });
   const hasMasonryMonument =
     (myTopIds.has('B006') || myHandIds.has('B006')) && selfSlot.board.red.cards.length === 3;
+  const hasSelfServiceLive = myTopIds.has('B101') || myHandIds.has('B101');
   const hasAltWinLive =
     myTopIds.has('B084') ||
     myHandIds.has('B084') ||
     myTopIds.has('B090') ||
     myHandIds.has('B090') ||
+    hasSelfServiceLive ||
+    myTopIds.has('B102') ||
+    myHandIds.has('B102') ||
     myTopIds.has('B106') ||
     myHandIds.has('B106') ||
     myTopIds.has('B113') ||
     myHandIds.has('B113');
+  const spaceTrafficActive =
+    myTopIds.has('B111') ||
+    myHandIds.has('B111') ||
+    oppsHasTop(opponents, 'B111');
+  const hasSpaceTrafficRisk =
+    spaceTrafficActive &&
+    ALL_COLORS.some((col) => selfSlot.board[col].cards[0]?.age === 11);
 
   out[idx++] = hasGunpowderRisk ? 1 : 0;
   out[idx++] = hasMasonryMonument ? 1 : 0;
   out[idx++] = hasAltWinLive ? 1 : 0;
+  out[idx++] = hasSelfServiceLive ? 1 : 0;
+  out[idx++] = hasSpaceTrafficRisk ? 1 : 0;
   out[idx++] = clamp(bestHandAge / 11, 0, 1);
 
-  // D2: Icon balance across 6 icons (18)
-  for (const ic of SIX_ICONS) {
+  // D2: Icon balance + exact -1/0/+1 sharing/demand thresholds across all 7 icons (35)
+  for (const ic of ALL_FUNCTIONAL_ICONS) {
     const oppMax = opponents.reduce((m, o) => Math.max(m, o.visibleIcons[ic]), 0);
-    out[idx++] = clamp((selfIcons[ic] - oppMax) / 8, -1.5, 1.5);
-    out[idx++] = selfIcons[ic] > oppMax ? 1 : 0;
-    out[idx++] = oppMax > selfIcons[ic] ? clamp((oppMax - selfIcons[ic]) / 8, 0, 1.5) : 0;
+    const selfVal = selfIcons[ic];
+    out[idx++] = clamp((selfVal - oppMax) / 8, -1.5, 1.5);
+    out[idx++] = selfVal > oppMax ? 1 : 0;
+    out[idx++] = selfVal === oppMax && oppMax > 0 ? 1 : 0;
+    out[idx++] = oppMax - selfVal === 1 ? 1 : 0;
+    out[idx++] = oppMax > selfVal ? clamp((oppMax - selfVal) / 8, 0, 1.5) : 0;
   }
 
-  // D3: Keldon Unseen Pool Probabilities across Ages 1..11 (66)
+  // D3: Unseen Pool Probabilities across Ages 1..11 (55)
   const seen = collectSeenDefIdsFromContext(ctx);
   const oppHandAgeCounts = new Float32Array(12);
   for (const opp of opponents) {
@@ -522,16 +560,12 @@ function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): F
     const cap = AGE_CARD_CAPACITY[age];
     let unseenCount = 0;
     let demandCount = 0;
-    let iconSum = 0;
     let emptyColorMatchCount = 0;
 
     for (const def of allInAge) {
       if (seen.has(def.id)) continue;
       unseenCount += 1;
       if (def.abilities.some((a) => a.isDemand)) demandCount += 1;
-      for (const s of ['tl', 'bl', 'bc', 'br'] as const) {
-        if (def.icons[s] !== 'hexagon') iconSum += 1;
-      }
       if (selfSlot.board[def.color].cards.length === 0) {
         emptyColorMatchCount += 1;
       }
@@ -540,13 +574,12 @@ function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): F
     const denom = Math.max(1, unseenCount);
     out[idx++] = clamp(unseenCount / cap, 0, 1);
     out[idx++] = unseenCount > 0 ? demandCount / denom : 0;
-    out[idx++] = unseenCount > 0 ? iconSum / (denom * 4) : 0;
     out[idx++] = unseenCount > 0 ? emptyColorMatchCount / denom : 0;
     out[idx++] = clamp(oppHandAgeCounts[age] / denom, 0, 1);
     out[idx++] = clamp((ctx.deckCounts[age] ?? 0) / denom, 0, 1);
   }
 
-  // D4: Tactical flags (7)
+  // D4: Tactical & Endgame Flags (10)
   let unsplayedMultiStacks = 0;
   for (const col of ALL_COLORS) {
     const st = selfSlot.board[col];
@@ -561,6 +594,7 @@ function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): F
   out[idx++] = oppReadyNow ? 1 : 0;
   out[idx++] = selfReadyAch > 0 ? 1 : 0;
   out[idx++] = stdCount > 0 && selfScore < nextAchCost && nextAchCost - selfScore <= 5 ? 1 : 0;
+  out[idx++] = stdCount > 0 && maxOppScore < nextAchCost && nextAchCost - maxOppScore <= 5 ? 1 : 0;
   out[idx++] =
     (ctx.variant === '2v2' ? selfAch + (ally?.achievementCount ?? 0) : selfAch) >=
     ctx.achievementTarget - 1
@@ -573,25 +607,20 @@ function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): F
     ctx.achievementTarget - 1
       ? 1
       : 0;
+  out[idx++] = (ctx.deckCounts[11] ?? 0) <= 2 ? 1 : 0;
+  out[idx++] = selfTeamScore > oppTeamScore ? 1 : 0;
 
-  // D5: Turn-ownership & active-player action signals (4 features: 420..423)
-  // Distinguishes "my turn with 2 actions" from "opponent's turn with 2 actions"
+  // D5: Turn-ownership & active-player action signals (3 in 1v1/1v1v1, 4 in 2v2)
   const isViewerTurn = ctx.currentPlayerId === ctx.viewerId;
   const isAllyTurn = Boolean(ally && ctx.currentPlayerId === ally.id);
   out[idx++] = isViewerTurn ? 1 : 0;
-  out[idx++] = isAllyTurn ? 1 : 0;
+  if (ctx.variant === '2v2') {
+    out[idx++] = isAllyTurn ? 1 : 0;
+  }
   out[idx++] = isViewerTurn ? clamp(ctx.actionsRemaining / 2, 0, 1) : 0;
   out[idx++] = !isViewerTurn ? clamp(ctx.actionsRemaining / 2, 0, 1) : 0;
 
-  // --- Block E: Sparse Card-Identity & Stack-Exposure Channels (7 * 115 = 805 features: 424..1228) ---
-  // Channels:
-  //  0: Self Top cards (1.0)
-  //  1: Self Non-Top stack cards (1.0 if splay-exposed, 0.35 if covered/unsplayed)
-  //  2: Self Hand cards (1.0)
-  //  3: Primary/Clockwise Opponent Top cards (1.0)
-  //  4: Other Opponents' Top cards in 1v1v1 / 2v2 (1.0)
-  //  5: Opponents' Non-Top stack cards (1.0 if splay-exposed, 0.35 if covered/unsplayed)
-  //  6: 2v2 Ally board cards (1.0 top, 1.0 splay-exposed, 0.35 covered/unsplayed)
+  // --- Block E: Compact Per-Variant Sparse Card-Identity Channels ---
   const writeStackCardIds = (
     board: PlayerBoard,
     topOffset: number | null,
@@ -620,61 +649,70 @@ function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): F
     }
   };
 
-  const ch0 = idx;
-  const ch1 = ch0 + TD_CARD_COUNT;
-  const ch2 = ch1 + TD_CARD_COUNT;
-  const ch3 = ch2 + TD_CARD_COUNT;
-  const ch4 = ch3 + TD_CARD_COUNT;
-  const ch5 = ch4 + TD_CARD_COUNT;
-  const ch6 = ch5 + TD_CARD_COUNT;
+  const chSelfTop = idx;
+  const chSelfStack = chSelfTop + TD_CARD_COUNT;
+  const chSelfHand = chSelfStack + TD_CARD_COUNT;
+  const chPrimaryOppTop = chSelfHand + TD_CARD_COUNT;
 
-  // Channels 0 & 1: Self Top & Self Stack
-  writeStackCardIds(selfSlot.board, ch0, ch1, 0.35);
+  writeStackCardIds(selfSlot.board, chSelfTop, chSelfStack, 0.35);
 
-  // Channel 2: Self Hand card IDs
   for (const card of ctx.viewerHand) {
     const cardIdx = CARD_INDEX_BY_DEF_ID.get(card.defId);
     if (cardIdx !== undefined) {
-      out[ch2 + cardIdx] = 1;
+      out[chSelfHand + cardIdx] = 1;
     }
   }
 
-  // Channels 3, 4, 5, 6: Rotated opponents & 2v2 ally
-  if (ctx.variant === '2v2') {
-    const allySlot = orderedSlots[1];
-    if (allySlot && !allySlot.eliminated) {
-      writeStackCardIds(allySlot.board, ch6, ch6, 0.35);
-    }
-    const primaryOpp = orderedSlots[2];
+  if (ctx.variant === '1v1') {
+    const chOppStack = chPrimaryOppTop + TD_CARD_COUNT;
+    const primaryOpp = activeSlots[1];
     if (primaryOpp && !primaryOpp.eliminated) {
-      writeStackCardIds(primaryOpp.board, ch3, ch5, 0.35);
+      writeStackCardIds(primaryOpp.board, chPrimaryOppTop, chOppStack, 0.35);
     }
-    const otherOpp = orderedSlots[3];
+  } else if (ctx.variant === '1v1v1') {
+    const chOtherOppTop = chPrimaryOppTop + TD_CARD_COUNT;
+    const chOppsStack = chOtherOppTop + TD_CARD_COUNT;
+    const primaryOpp = activeSlots[1];
+    if (primaryOpp && !primaryOpp.eliminated) {
+      writeStackCardIds(primaryOpp.board, chPrimaryOppTop, chOppsStack, 0.35);
+    }
+    const otherOpp = activeSlots[2];
     if (otherOpp && !otherOpp.eliminated) {
-      writeStackCardIds(otherOpp.board, ch4, ch5, 0.35);
+      writeStackCardIds(otherOpp.board, chOtherOppTop, chOppsStack, 0.35);
     }
   } else {
-    const primaryOpp = orderedSlots[1];
-    if (primaryOpp && !primaryOpp.eliminated) {
-      writeStackCardIds(primaryOpp.board, ch3, ch5, 0.35);
+    const chOtherOppTop = chPrimaryOppTop + TD_CARD_COUNT;
+    const chOppsStack = chOtherOppTop + TD_CARD_COUNT;
+    const chAllyBoard = chOppsStack + TD_CARD_COUNT;
+    const allySlot = activeSlots.find((s) => s.id !== selfSlot.id && s.teamId === selfSlot.teamId);
+    if (allySlot && !allySlot.eliminated) {
+      writeStackCardIds(allySlot.board, chAllyBoard, chAllyBoard, 0.35);
     }
-    const otherOpp = orderedSlots[2];
-    if (otherOpp && !otherOpp.eliminated) {
-      writeStackCardIds(otherOpp.board, ch4, ch5, 0.35);
+    const oppSlots = activeSlots.filter((s) => s.teamId !== selfSlot.teamId);
+    if (oppSlots[0] && !oppSlots[0].eliminated) {
+      writeStackCardIds(oppSlots[0].board, chPrimaryOppTop, chOppsStack, 0.35);
+    }
+    if (oppSlots[1] && !oppSlots[1].eliminated) {
+      writeStackCardIds(oppSlots[1].board, chOtherOppTop, chOppsStack, 0.35);
     }
   }
 
   return out;
 }
 
+function oppsHasTop(opponents: ReadonlyArray<TDNPlayerSlot>, defId: string): boolean {
+  for (const o of opponents) {
+    for (const c of getTopCards(o.board)) {
+      if (c.defId === defId) return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Extracts a fixed-width (`TD_INPUT_SIZE = 1225`) normalized feature vector strictly
- * from fair-play `PlayerView` fields (never accesses hidden cards or debug reveals).
+ * Extracts a compact per-variant v4 normalized feature vector strictly from fair-play `PlayerView`.
  */
-export function extractTDFeatures(
-  view: PlayerView,
-  target?: Float32Array
-): Float32Array {
+export function extractTDFeatures(view: PlayerView, target?: Float32Array): Float32Array {
   const slots: TDNPlayerSlot[] = view.players.map((p) => {
     const isSelf = p.id === view.viewerId;
     return {
@@ -718,7 +756,7 @@ export function extractTDFeatures(
  * training/search leaf evaluation. Reads strictly the same visible zones as `extractTDFeatures`.
  */
 export function extractTDFeaturesFromState(
-  state: import('./types').GameState,
+  state: GameState,
   viewerId: string,
   target?: Float32Array
 ): Float32Array {
@@ -770,4 +808,188 @@ export function extractTDFeaturesFromState(
     },
     target
   );
+}
+
+/**
+ * Enumerates every compact v4 input slot for `variant` in the exact order written
+ * by `extractTDFeaturesFromContext`.
+ */
+export function getTDFeatureDescriptors(variant: GameVariant = '2v2'): TDFeatureDescriptor[] {
+  const out: TDFeatureDescriptor[] = [];
+  const push = (block: string, name: string) => {
+    out.push({
+      index: out.length,
+      block,
+      name,
+    });
+  };
+
+  // Block A (40)
+  push('A', 'turn_number');
+  push('A', 'actions_remaining');
+  push('A', 'self_score');
+  push('A', 'self_achievements');
+  push('A', 'self_highest_top_age');
+  push('A', 'self_hand_count');
+  push('A', 'self_ready_std_ach');
+  for (const ic of ALL_FUNCTIONAL_ICONS) push('A', `self_icon_${ic}`);
+  push('A', 'std_ach_remaining');
+  push('A', 'min_std_ach_age');
+  push('A', 'max_std_ach_age');
+  push('A', 'avail_special_ach_count');
+  push('A', 'special_readiness_monument');
+  push('A', 'special_readiness_empire');
+  push('A', 'special_readiness_world');
+  push('A', 'special_readiness_wonder');
+  push('A', 'special_readiness_universe');
+  for (const age of ALL_AGES) push('A', `deck_ratio_age_${age}`);
+  push('A', 'score_diff_vs_max_opp');
+  push('A', 'ach_diff_vs_max_opp');
+  push('A', 'top_age_diff_vs_max_opp');
+  push('A', 'total_icon_diff_vs_max_opp');
+  push('A', 'self_score_to_next_ach');
+  push('A', 'opp_score_to_next_ach');
+
+  // Block B (active slots only)
+  const slotNames =
+    variant === '1v1'
+      ? ['slot0_self', 'slot1_opp']
+      : variant === '1v1v1'
+      ? ['slot0_self', 'slot1_opp1', 'slot2_opp2']
+      : ['slot0_self', 'slot1_ally', 'slot2_opp1', 'slot3_opp2'];
+
+  for (let s = 0; s < slotNames.length; s++) {
+    const prefix = slotNames[s];
+    const block = `B${s}`;
+    const isSelf = s === 0;
+    if (!isSelf && variant !== '1v1') {
+      push(block, `${prefix}_eliminated`);
+    }
+    push(block, `${prefix}_score`);
+    push(block, `${prefix}_achievements`);
+    push(block, `${prefix}_highest_top_age`);
+    push(block, `${prefix}_hand_count`);
+    push(block, `${prefix}_mean_hand_age`);
+    push(block, `${prefix}_hand_tech_above`);
+    for (const ic of ALL_FUNCTIONAL_ICONS) push(block, `${prefix}_icon_${ic}`);
+    for (const color of ALL_COLORS) {
+      push(block, `${prefix}_${color}_has_top`);
+      push(block, `${prefix}_${color}_top_age`);
+      push(block, `${prefix}_${color}_stack_size`);
+      push(block, `${prefix}_${color}_splay`);
+      push(block, `${prefix}_${color}_has_majority`);
+      push(block, `${prefix}_${color}_has_demand`);
+      push(block, `${prefix}_${color}_has_non_demand`);
+      push(block, `${prefix}_${color}_age_spread`);
+    }
+    push(block, `${prefix}_ready_std_ach`);
+    if (!isSelf) {
+      push(block, `${prefix}_vulnerable_count`);
+      push(block, `${prefix}_share_count`);
+    }
+  }
+
+  // Block C (2v2 only)
+  if (variant === '2v2') {
+    push('C', 'team_ach_div4');
+    push('C', 'team_ach_div6');
+    push('C', 'opp_team_ach_div4');
+    push('C', 'opp_team_ach_div6');
+    push('C', 'team_ach_diff');
+    push('C', 'ally_score_to_next_ach');
+    push('C', 'ally_score_gap_to_next_ach');
+    push('C', 'ally_can_claim_next_ach');
+    push('C', 'ally_ready_std_ach');
+    push('C', 'self_score_to_next_ach');
+    for (const color of ALL_COLORS) {
+      push('C', `ally_strict_aligned_${color}`);
+      push('C', `ally_not_outgunned_${color}`);
+    }
+  }
+
+  // Block D
+  for (const age of ALL_AGES) push('D1', `hand_age_count_${age}`);
+  push('D1', 'hand_tech_up');
+  push('D1', 'hand_empty_color');
+  push('D1', 'hand_splay_match');
+  push('D1', 'hand_excess_over_4');
+  push('D1', 'hand_stale');
+  for (const col of ALL_COLORS) push('D1', `hand_color_count_${col}`);
+  push('D1', 'has_gunpowder_risk');
+  push('D1', 'has_masonry_monument');
+  push('D1', 'has_alt_win_live');
+  push('D1', 'has_self_service_live');
+  push('D1', 'has_space_traffic_risk');
+  push('D1', 'best_hand_age');
+
+  for (const ic of ALL_FUNCTIONAL_ICONS) {
+    push('D2', `icon_diff_${ic}`);
+    push('D2', `icon_has_majority_${ic}`);
+    push('D2', `icon_tied_${ic}`);
+    push('D2', `icon_deficit_1_${ic}`);
+    push('D2', `icon_deficit_${ic}`);
+  }
+
+  for (const age of ALL_AGES) {
+    push('D3', `unseen_ratio_age_${age}`);
+    push('D3', `unseen_demand_ratio_age_${age}`);
+    push('D3', `unseen_empty_color_ratio_age_${age}`);
+    push('D3', `unseen_opp_hand_ratio_age_${age}`);
+    push('D3', `unseen_deck_ratio_age_${age}`);
+  }
+
+  push('D4', 'unsplayed_multi_stacks');
+  push('D4', 'has_age4_plus_in_hand');
+  push('D4', 'opp_ready_std_ach');
+  push('D4', 'self_has_ready_std_ach');
+  push('D4', 'self_within_5_of_next_ach');
+  push('D4', 'opp_within_5_of_next_ach');
+  push('D4', 'self_match_point');
+  push('D4', 'opp_match_point');
+  push('D4', 'age_12_draw_imminent');
+  push('D4', 'leads_score_for_age12');
+
+  push('D5', 'is_viewer_turn');
+  if (variant === '2v2') {
+    push('D5', 'is_ally_turn');
+  }
+  push('D5', 'self_actions_remaining');
+  push('D5', 'other_actions_remaining');
+
+  // Block E
+  const channels =
+    variant === '1v1'
+      ? [
+          { block: 'E0', prefix: 'self_top' },
+          { block: 'E1', prefix: 'self_stack' },
+          { block: 'E2', prefix: 'self_hand' },
+          { block: 'E3', prefix: 'primary_opp_top' },
+          { block: 'E5', prefix: 'opps_stack' },
+        ]
+      : variant === '1v1v1'
+      ? [
+          { block: 'E0', prefix: 'self_top' },
+          { block: 'E1', prefix: 'self_stack' },
+          { block: 'E2', prefix: 'self_hand' },
+          { block: 'E3', prefix: 'primary_opp_top' },
+          { block: 'E4', prefix: 'other_opp_top' },
+          { block: 'E5', prefix: 'opps_stack' },
+        ]
+      : [
+          { block: 'E0', prefix: 'self_top' },
+          { block: 'E1', prefix: 'self_stack' },
+          { block: 'E2', prefix: 'self_hand' },
+          { block: 'E3', prefix: 'primary_opp_top' },
+          { block: 'E4', prefix: 'other_opp_top' },
+          { block: 'E5', prefix: 'opps_stack' },
+          { block: 'E6', prefix: 'ally_board' },
+        ];
+
+  for (const ch of channels) {
+    for (const def of BASE_CARD_DATABASE) {
+      push(ch.block, `${ch.prefix}_${def.id}_${def.name}`);
+    }
+  }
+
+  return out;
 }

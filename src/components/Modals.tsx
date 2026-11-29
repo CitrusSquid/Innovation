@@ -2021,10 +2021,15 @@ export const AboutModal: React.FC<{
                   TD AI Methodology
                 </h3>
                 <p className="text-xs text-[#E5DAC5] leading-relaxed">
-                  The neural TD(λ) AI uses a 2-layer funnel network over fair-play card and board
-                  state features. Weights were warm-started on 2,000 Heuristic games with value
-                  distillation, then trained across 15,000 self-play games per mode (λ = 0.7) with
-                  200 paired evaluation games.
+                  The neural TD(λ) AI uses a 2-layer funnel network (855→192→80→2 in 1v1,
+                  1,028→192→80→3 in 3p FFA, and 1,221→256→80→2 in 2v2). It has access to no hidden
+                  information. Each mode was warmstarted on 2,000 Heuristic games and then trained
+                  across 30,000 self play games (λ = 0.7, γ = 0.995, cosine LR, fresh-target
+                  trajectory replay, and late-stage head-to-head Champion Gating) with 200 paired
+                  Arena games vs. Heuristic. At full strength, it searches up to 4 action-plies: a
+                  4-candidate Action-2 beam search (2-turn Action-1 → Action-2 combos), full Dogma
+                  prompt continuation, and a 2-action opponent counter-play + parallel 2nd-opponent
+                  threat check in multiplayer.
                 </p>
                 {onOpenBenchmark && (
                   <button
@@ -2148,6 +2153,19 @@ export const AboutModal: React.FC<{
           {subView === 'changelog' && (
             <div className="rounded-lg border border-[#D9C7A3]/15 bg-[#1C1714] p-3.5 text-xs text-[#D9C7A3] space-y-2.5">
               <div>
+                <div className="font-mono-num font-bold text-[#F5EFE2] mb-0.5">v1.8.1</div>
+                <p>
+                  Retrained all three TD(λ) neural networks (1v1, 3p FFA, and 2v2) with compact v4
+                  fair-play features, widened 2v2 network capacity (256 hidden units), fresh-target
+                  trajectory replay, γ = 0.995 temporal discounting, and late-stage head-to-head
+                  Champion Gating across 30,000 self-play games (93.0% in 1v1, 74.0% in 3p FFA, and
+                  86.5% in 2v2 vs. Heuristic); upgraded Full TD and Hard TD to multi-action Action-2
+                  beam search with 2-action opponent counter-play and multiplayer 2nd-opponent
+                  threat probing; fixed fair-play mid-Dogma prompt continuation and pure no-op Dogma
+                  penalties; and rebalanced Easy / Medium / Hard / Full TD difficulty tiers.
+                </p>
+              </div>
+              <div className="pt-2 border-t border-[#D9C7A3]/10">
                 <div className="font-mono-num font-bold text-[#F5EFE2] mb-0.5">v1.8</div>
                 <p>
                   Added Progressive Web App (PWA) support with offline Service Worker caching, app

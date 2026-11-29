@@ -1,11 +1,17 @@
-import { TD_FEATURE_VERSION, TD_INPUT_SIZE } from './tdFeatures';
+import { getTDInputSize, TD_FEATURE_VERSION, TD_MAX_INPUT_SIZE } from './tdFeatures';
 import type { GameVariant } from './types';
 
 export type TDActivation = 'tanh' | 'leaky_relu';
 
 export const TD_HIDDEN_1 = 192;
+export const TD_HIDDEN_1_2V2 = 256;
+export const TD_MAX_HIDDEN_1 = Math.max(TD_HIDDEN_1, TD_HIDDEN_1_2V2);
 export const TD_HIDDEN_2 = 80;
 export const TD_DEFAULT_BATCH_SIZE = 32;
+
+export function getTDHiddenSizes(variant: GameVariant): [number, number] {
+  return variant === '2v2' ? [TD_HIDDEN_1_2V2, TD_HIDDEN_2] : [TD_HIDDEN_1, TD_HIDDEN_2];
+}
 
 export interface TDVariantWeights {
   variant: GameVariant;
@@ -93,14 +99,19 @@ export function getOutputSizeForVariant(variant: GameVariant): number {
   return 2;
 }
 
-export function createForwardWorkspace(outputSize = 3): TDForwardWorkspace {
+export function createForwardWorkspace(
+  outputSize = 3,
+  inputSize = TD_MAX_INPUT_SIZE,
+  hidden1Size = TD_MAX_HIDDEN_1,
+  hidden2Size = TD_HIDDEN_2
+): TDForwardWorkspace {
   return {
-    nzIdx: new Int16Array(TD_INPUT_SIZE),
-    nzVal: new Float32Array(TD_INPUT_SIZE),
-    h1Pre: new Float32Array(TD_HIDDEN_1),
-    h1: new Float32Array(TD_HIDDEN_1),
-    h2Pre: new Float32Array(TD_HIDDEN_2),
-    h2: new Float32Array(TD_HIDDEN_2),
+    nzIdx: new Int16Array(inputSize),
+    nzVal: new Float32Array(inputSize),
+    h1Pre: new Float32Array(hidden1Size),
+    h1: new Float32Array(hidden1Size),
+    h2Pre: new Float32Array(hidden2Size),
+    h2: new Float32Array(hidden2Size),
     logits: new Float32Array(outputSize),
     probs: new Float32Array(outputSize),
   };
@@ -108,7 +119,12 @@ export function createForwardWorkspace(outputSize = 3): TDForwardWorkspace {
 
 export function createTrainWorkspace(model: TDFunnelModel): TDTrainWorkspace {
   return {
-    ...createForwardWorkspace(model.outputSize),
+    ...createForwardWorkspace(
+      model.outputSize,
+      model.inputSize,
+      Math.max(TD_MAX_HIDDEN_1, model.hidden1Size),
+      Math.max(TD_HIDDEN_2, model.hidden2Size)
+    ),
     dLogits: new Float32Array(model.outputSize),
     dH2: new Float32Array(model.hidden2Size),
     dH1: new Float32Array(model.hidden1Size),
@@ -143,9 +159,8 @@ export function createRandomFunnelModel(
   activation: TDActivation = 'tanh',
   seed = 1337
 ): TDFunnelModel {
-  const inputSize = TD_INPUT_SIZE;
-  const hidden1Size = TD_HIDDEN_1;
-  const hidden2Size = TD_HIDDEN_2;
+  const inputSize = getTDInputSize(variant);
+  const [hidden1Size, hidden2Size] = getTDHiddenSizes(variant);
   const outputSize = getOutputSizeForVariant(variant);
 
   let rng = seed >>> 0 || 1;
@@ -276,7 +291,14 @@ export function forwardTDFunnel(
   input: Float32Array,
   wsInput?: TDForwardWorkspace
 ): Float32Array {
-  const ws = wsInput ?? createForwardWorkspace(model.outputSize);
+  const ws =
+    wsInput &&
+    wsInput.nzIdx.length >= model.inputSize &&
+    wsInput.h1.length >= model.hidden1Size &&
+    wsInput.h2.length >= model.hidden2Size &&
+    wsInput.probs.length >= model.outputSize
+      ? wsInput
+      : createForwardWorkspace(model.outputSize, model.inputSize, model.hidden1Size, model.hidden2Size);
   const { inputSize, hidden1Size, hidden2Size, outputSize, activation } = model;
   const { w1, b1, w2, b2, w3, b3 } = model;
   const isLeaky = activation === 'leaky_relu';
@@ -700,20 +722,55 @@ export function trainTDPairsMiniBatch(
   return { lossSum, batchCount, sampleCount: n };
 }
 
+export function cloneTDModel(model: TDFunnelModel): TDFunnelModel {
+  return {
+    ...model,
+    w1: Float32Array.from(model.w1),
+    b1: Float32Array.from(model.b1),
+    w2: Float32Array.from(model.w2),
+    b2: Float32Array.from(model.b2),
+    w3: Float32Array.from(model.w3),
+    b3: Float32Array.from(model.b3),
+  };
+}
+
+export function updateEMATargetModel(
+  target: TDFunnelModel,
+  online: TDFunnelModel,
+  tau = 0.05
+): void {
+  const blend = (dst: Float32Array, src: Float32Array) => {
+    const inv = 1 - tau;
+    for (let i = 0; i < dst.length; i++) {
+      dst[i] = inv * dst[i] + tau * src[i];
+    }
+  };
+  blend(target.w1, online.w1);
+  blend(target.b1, online.b1);
+  blend(target.w2, online.w2);
+  blend(target.b2, online.b2);
+  blend(target.w3, online.w3);
+  blend(target.b3, online.b3);
+}
+
 /**
- * Computes backward TD(lambda) targets G_t^lambda along one trajectory using the current model.
+ * Computes backward TD(lambda) targets G_t^lambda along one trajectory using `model`,
+ * applying simplex-preserving temporal discounting (`gamma` toward uniform prior `1/K`).
  */
 export function computeTDLambdaTargets(
   model: TDFunnelModel,
   trajectoryFeatures: ReadonlyArray<Float32Array>,
   terminalTarget: Float32Array,
   lambda: number,
-  ws: TDForwardWorkspace
+  ws: TDForwardWorkspace,
+  gamma = 0.995
 ): Float32Array[] {
   const T = trajectoryFeatures.length;
   if (T === 0) return [];
 
   const outSize = model.outputSize;
+  const uniform = 1 / outSize;
+  const oneMinusGamma = 1 - gamma;
   const values: Float32Array[] = new Array(T);
   for (let t = 0; t < T; t++) {
     const probs = forwardTDFunnel(model, trajectoryFeatures[t], ws);
@@ -728,7 +785,9 @@ export function computeTDLambdaTargets(
     const g = new Float32Array(outSize);
     const vNext = values[t + 1];
     for (let k = 0; k < outSize; k++) {
-      g[k] = (1 - lambda) * vNext[k] + lambda * nextReturn[k];
+      const discV = gamma * vNext[k] + oneMinusGamma * uniform;
+      const discNext = gamma * nextReturn[k] + oneMinusGamma * uniform;
+      g[k] = (1 - lambda) * discV + lambda * discNext;
     }
     targets[t] = g;
     nextReturn = g;
@@ -747,12 +806,13 @@ export function updateEpisodeTrajectoryTDLambda(
   terminalTarget: Float32Array,
   lambda: number,
   learningRate: number,
-  ws: TDTrainWorkspace
+  ws: TDTrainWorkspace,
+  gamma = 0.995
 ): number {
   const T = trajectoryFeatures.length;
   if (T === 0) return 0;
 
-  const targets = computeTDLambdaTargets(model, trajectoryFeatures, terminalTarget, lambda, ws);
+  const targets = computeTDLambdaTargets(model, trajectoryFeatures, terminalTarget, lambda, ws, gamma);
   let totalLoss = 0;
   for (let t = 0; t < T; t++) {
     totalLoss += updateTDFunnelTowardTarget(
@@ -782,8 +842,9 @@ export function validateTDVariantWeights(raw: unknown, expectedVariant?: GameVar
     return `Invalid layerSizes array for ${w.variant}.`;
   }
   const [inDim, h1, h2, outDim] = w.layerSizes;
-  if (inDim !== TD_INPUT_SIZE) {
-    return `Expected input size ${TD_INPUT_SIZE}, got ${inDim} for ${w.variant}.`;
+  const expectedIn = getTDInputSize(w.variant);
+  if (inDim !== expectedIn) {
+    return `Expected input size ${expectedIn}, got ${inDim} for ${w.variant}.`;
   }
   const expectedOut = getOutputSizeForVariant(w.variant);
   if (outDim !== expectedOut) {

@@ -1,15 +1,18 @@
 import { parentPort } from 'node:worker_threads';
 import { chooseAIAction } from '../src/engine/ai';
 import { projectPlayerView } from '../src/engine/playerView';
-import { TD_INPUT_SIZE } from '../src/engine/tdFeatures';
+import { getTDInputSize } from '../src/engine/tdFeatures';
 import {
   createForwardWorkspace,
+  TD_MAX_HIDDEN_1,
   type TDActivation,
   type TDFunnelModel,
 } from '../src/engine/tdNetwork';
 import { chooseTDActionWithModel } from '../src/engine/tdPlanner';
 import {
-  getMixedHeuristicSeatSet,
+  computeTurnExplorationScale,
+  getLeagueOpponentConfig,
+  getSymmetricChallengerSeats,
   playFastTrainingEpisode,
   type EpisodeResult,
 } from '../src/engine/tdTrainer';
@@ -52,6 +55,7 @@ export type WorkerJobRequest =
       drawSamples: number;
       dogmaSamples: number;
       model: SerializedModelPayload;
+      checkpointModel?: SerializedModelPayload;
     }
   | {
       id: number;
@@ -60,6 +64,15 @@ export type WorkerJobRequest =
       gameIndices: number[];
       seedBase: number;
       model: SerializedModelPayload;
+    }
+  | {
+      id: number;
+      mode: 'eval-td';
+      variant: GameVariant;
+      gameIndices: number[];
+      seedBase: number;
+      challengerModel: SerializedModelPayload;
+      opponentModel: SerializedModelPayload;
     };
 
 export type WorkerJobResponse =
@@ -70,10 +83,12 @@ export type WorkerJobResponse =
         seed: number;
         turns: number;
         winnerIds: string[];
-        heuristicSeatIds?: string[];
+        leagueMode?: 'self' | 'heuristic' | 'checkpoint';
+        opponentSeatIds?: string[];
         trajectories: Float32Array[][];
         targets: Float32Array[];
         distillTargets?: Float32Array[][];
+        filteredNoOps: number;
       }>;
     }
   | {
@@ -81,6 +96,14 @@ export type WorkerJobResponse =
       mode: 'eval';
       tdWins: number;
       heuristicWins: number;
+      draws: number;
+      totalTurns: number;
+    }
+  | {
+      id: number;
+      mode: 'eval-td';
+      challengerWins: number;
+      opponentWins: number;
       draws: number;
       totalTurns: number;
     };
@@ -100,18 +123,34 @@ function toRuntimeModel(payload: SerializedModelPayload): TDFunnelModel {
 }
 
 if (parentPort) {
-  const featBuf = new Float32Array(TD_INPUT_SIZE);
-  const wsCache = new Map<number, ReturnType<typeof createForwardWorkspace>>();
-  const getWs = (outSize: number) => {
-    let ws = wsCache.get(outSize);
+  const bufCache = new Map<GameVariant, Float32Array>();
+  const getFeatBuf = (variant: GameVariant) => {
+    let b = bufCache.get(variant);
+    if (!b) {
+      b = new Float32Array(getTDInputSize(variant));
+      bufCache.set(variant, b);
+    }
+    return b;
+  };
+  const wsCache = new Map<string, ReturnType<typeof createForwardWorkspace>>();
+  const getWs = (
+    variant: GameVariant,
+    outSize: number,
+    inputSize: number,
+    hidden1Size = TD_MAX_HIDDEN_1
+  ) => {
+    const key = `${variant}_${outSize}_${inputSize}_${hidden1Size}`;
+    let ws = wsCache.get(key);
     if (!ws) {
-      ws = createForwardWorkspace(outSize);
-      wsCache.set(outSize, ws);
+      ws = createForwardWorkspace(outSize, inputSize, hidden1Size);
+      wsCache.set(key, ws);
     }
     return ws;
   };
 
   parentPort.on('message', (req: WorkerJobRequest) => {
+    const featBuf = getFeatBuf(req.variant);
+
     if (req.mode === 'warmstart') {
       const episodes = req.seeds.map((seed) => {
         const ep: EpisodeResult = playFastTrainingEpisode(
@@ -120,7 +159,8 @@ if (parentPort) {
           (state, actorId) => chooseAIAction(projectPlayerView(state, actorId)),
           true,
           450,
-          Boolean(req.recordDistill)
+          Boolean(req.recordDistill),
+          true
         );
         return {
           seed,
@@ -129,6 +169,7 @@ if (parentPort) {
           trajectories: ep.trajectories,
           targets: ep.targets,
           ...(ep.distillTargets ? { distillTargets: ep.distillTargets } : {}),
+          filteredNoOps: ep.filteredNoOps,
         };
       });
       const resp: WorkerJobResponse = { id: req.id, mode: 'warmstart', episodes };
@@ -138,39 +179,66 @@ if (parentPort) {
 
     if (req.mode === 'td') {
       const model = toRuntimeModel(req.model);
-      const ws = getWs(model.outputSize);
+      const ckptModel = req.checkpointModel ? toRuntimeModel(req.checkpointModel) : undefined;
+      const ws = getWs(req.variant, model.outputSize, model.inputSize);
       const episodes = req.seeds.map((seed, idx) => {
         const gameIdx = req.gameIndices[idx];
-        const heuristicSeats = getMixedHeuristicSeatSet(req.variant, gameIdx);
+        const league = getLeagueOpponentConfig(req.variant, gameIdx, Boolean(ckptModel));
         const rng = makeSeededRng(seed + 777);
         const ep = playFastTrainingEpisode(
           req.variant,
           seed,
           (state, actorId) => {
             const pv = projectPlayerView(state, actorId);
-            if (heuristicSeats.has(actorId)) {
+            if (league.mode === 'heuristic' && league.opponentSeats.has(actorId)) {
               return chooseAIAction(pv);
             }
+            if (league.mode === 'checkpoint' && ckptModel && league.opponentSeats.has(actorId)) {
+              return chooseTDActionWithModel(pv, ckptModel, undefined, {
+                drawSamples: req.drawSamples,
+                dogmaSamples: req.dogmaSamples,
+                enableOpponentReply: true,
+                action2BeamWidth: 0,
+                enableOppTwoAction: false,
+                temperature: 0.05,
+                promptTemperature: 0,
+                preserveImmediateWin: true,
+                rng,
+                featureBuf: featBuf,
+                workspace: ws,
+              });
+            }
+            const turnScale = computeTurnExplorationScale(state.turnNumber);
+            const effTemp = req.temperature * turnScale;
             return chooseTDActionWithModel(pv, model, undefined, {
               drawSamples: req.drawSamples,
               dogmaSamples: req.dogmaSamples,
               enableOpponentReply: true,
-              epsilon: req.epsilon,
-              temperature: req.temperature,
+              action2BeamWidth: 0,
+              enableOppTwoAction: false,
+              epsilon: req.epsilon * turnScale,
+              temperature: effTemp,
+              promptTemperature: effTemp * 0.35,
+              preserveImmediateWin: true,
               rng,
               featureBuf: featBuf,
               workspace: ws,
             });
           },
+          true,
+          450,
+          false,
           true
         );
         return {
           seed,
           turns: ep.turns,
           winnerIds: ep.winnerIds,
-          heuristicSeatIds: Array.from(heuristicSeats),
+          leagueMode: league.mode,
+          opponentSeatIds: Array.from(league.opponentSeats),
           trajectories: ep.trajectories,
           targets: ep.targets,
+          filteredNoOps: ep.filteredNoOps,
         };
       });
       const resp: WorkerJobResponse = { id: req.id, mode: 'td', episodes };
@@ -180,7 +248,7 @@ if (parentPort) {
 
     if (req.mode === 'eval') {
       const model = toRuntimeModel(req.model);
-      const ws = getWs(model.outputSize);
+      const ws = getWs(req.variant, model.outputSize, model.inputSize);
       let tdWins = 0;
       let heuristicWins = 0;
       let draws = 0;
@@ -212,6 +280,10 @@ if (parentPort) {
                 drawSamples: 6,
                 dogmaSamples: 3,
                 enableOpponentReply: true,
+                action2BeamWidth: 4,
+                oppReplySamples: 2,
+                enableOppTwoAction: true,
+                preserveImmediateWin: true,
                 featureBuf: featBuf,
                 workspace: ws,
               });
@@ -232,6 +304,57 @@ if (parentPort) {
         mode: 'eval',
         tdWins,
         heuristicWins,
+        draws,
+        totalTurns,
+      };
+      parentPort!.postMessage(resp);
+      return;
+    }
+
+    if (req.mode === 'eval-td') {
+      const challenger = toRuntimeModel(req.challengerModel);
+      const opponent = toRuntimeModel(req.opponentModel);
+      const maxH1 = Math.max(TD_MAX_HIDDEN_1, challenger.hidden1Size, opponent.hidden1Size);
+      const ws = getWs(req.variant, challenger.outputSize, challenger.inputSize, maxH1);
+      let challengerWins = 0;
+      let opponentWins = 0;
+      let draws = 0;
+      let totalTurns = 0;
+
+      for (const g of req.gameIndices) {
+        const { seed, challengerIds } = getSymmetricChallengerSeats(req.variant, g, req.seedBase);
+        const ep = playFastTrainingEpisode(
+          req.variant,
+          seed,
+          (state, actorId) => {
+            const pv = projectPlayerView(state, actorId);
+            const activeModel = challengerIds.has(actorId) ? challenger : opponent;
+            return chooseTDActionWithModel(pv, activeModel, undefined, {
+              drawSamples: 6,
+              dogmaSamples: 3,
+              enableOpponentReply: true,
+              action2BeamWidth: 4,
+              oppReplySamples: 2,
+              enableOppTwoAction: true,
+              preserveImmediateWin: true,
+              featureBuf: featBuf,
+              workspace: ws,
+            });
+          },
+          false
+        );
+
+        totalTurns += ep.turns;
+        if (ep.winnerIds.length === 0) draws += 1;
+        else if (ep.winnerIds.some((id) => challengerIds.has(id))) challengerWins += 1;
+        else opponentWins += 1;
+      }
+
+      const resp: WorkerJobResponse = {
+        id: req.id,
+        mode: 'eval-td',
+        challengerWins,
+        opponentWins,
         draws,
         totalTurns,
       };

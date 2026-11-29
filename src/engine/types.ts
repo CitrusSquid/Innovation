@@ -446,6 +446,7 @@ export interface PlayerView {
   junkBacks: CardBack[];
   junkedStandardAges: Age[];
   pendingPromptForViewer: PendingPrompt | null;
+  activeDogmaForViewer?: DogmaExecutionContext | null;
   waitingOnPlayerId: string | null;
   lastTurnActionsByPlayer: Record<string, OpponentMoveHighlight[]>;
   log: ActionLogEntry[];
