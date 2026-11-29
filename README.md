@@ -7,22 +7,20 @@ A fan-made digital adaptation of *Innovation* (4th Edition) by Carl Chudyk.
 ## Play Online / Install as PWA
 
 - **Live Web App & PWA**: https://citrussquid.github.io/Innovation/
-  - **Desktop (Chrome / Edge)**: Click the install icon in the address bar (or **Settings → Install App**).
-  - **Android (Chrome / Edge)**: Tap **Install App** in Settings or the browser menu (**Add to Home screen / Install app**).
-  - **iOS (Safari)**: Tap **Share → Add to Home Screen**. Once installed, the Service Worker caches the full app for offline play with `localStorage` saves.
-
+  - **All devices**: Click the "Install app" button on the main screen
+  - 
 ## Standalone Offline `.html` Download
 
-- Download the self-contained single-file HTML directly from https://citrussquid.github.io/Innovation/index.html or use **Settings → Save Offline HTML** inside the app.
+- Download the self-contained single-file HTML directly from the repo, right click and save from the Github Pages link above, or use **Settings → Save Offline HTML** inside the app.
 - **Desktop**: Open the `.html` file directly in any modern browser.
 - **Android**: Open the `.html` file with **Chrome** or **Firefox** (avoid Android's built-in "HTML Viewer", which blocks scripts; note that `content://` downloads may restrict `localStorage`, so `.json` Save/Load is available).
-- **iOS**: iOS **Files / Quick Look** disables JavaScript on local `.html` files. Use **Safari → Add to Home Screen** on the GitHub Pages PWA above for offline iOS play, or open the `.html` in a JS-capable local viewer app.
+- **iOS**: iOS **Files / Quick Look** disables JavaScript on local `.html` files. Use the PWA method above. 
 
 ## Features
 
 - **Game Modes**: **1v1**, **3p FFA**, and **2v2** variants.
 - **Fair, Non-Cheating AI**: Both rule-based Heuristic and `TD(λ)` neural network AI tiers do not have access to hidden information.
-- The Full TD AI is the best AI model. Easy, medium, and hard all reduce its capacity to some extent by handicapping, forcing errors, etc. Heuristic functions roughly at the level of a medium TD AI.
+- The Full TD AI is the best AI model. Easy, medium, and hard all reduce its capacity to some extent by handicapping, choosing suboptimal moves, etc. Heuristic functions roughly at the level of a medium TD AI.
 - **Local Pass-and-Play & AI vs AI**: Privacy curtain handoff for multi-human play and auto/manual spectator modes for AI-only matches.
 - **Offline**: Functions entirely offline as an all-in-one `.html` file or installed PWA. AI weights are bundled. Saves in `localStorage` or `.json` files.
 - **Mobile and Desktop**: Separate layouts for mobile (vertical) and widescreen desktop/tablet viewports.
