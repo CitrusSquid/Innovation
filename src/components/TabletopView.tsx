@@ -293,7 +293,10 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     onLongPress: onToggleDebugUnlock,
     onClick: onOpenSettings,
   });
-  const [inspectCard, setInspectCard] = useState<CardInstance | null>(null);
+  const [inspectCard, setInspectCard] = useState<{
+    card: CardInstance;
+    isOwnHand: boolean;
+  } | null>(null);
   const [inspectStack, setInspectStack] = useState<{
     stack: ColorStack;
     isOwnBoard: boolean;
@@ -1968,9 +1971,16 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                       confirmOverlay={isConfirmingDogma}
                                       colorBlindMode={settings.colorBlindMode}
                                       cardSize={settings.cardSize}
-                                      onInspectStack={(st) =>
-                                        setInspectStack({ stack: st, isOwnBoard: true })
-                                      }
+                                      onInspectStack={(st) => {
+                                        if (actionMode === 'meld') {
+                                          setActionMode('none');
+                                        }
+                                        if (setupMeldMode) {
+                                          setSetupMeldMode(false);
+                                        }
+                                        setPendingMobileConfirm(null);
+                                        setInspectStack({ stack: st, isOwnBoard: true });
+                                      }}
                                       onDogmaHoverChange={(hovering) => {
                                         if (actionMode !== 'dogma' || !canActOnTurn) return;
                                         setHoveredDogmaColor((prev) =>
@@ -2193,7 +2203,12 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                             cardInstanceId: card.instanceId,
                                           });
                                         } else {
-                                          setInspectCard(card);
+                                          if (actionMode === 'dogma') {
+                                            setActionMode('none');
+                                            setHoveredDogmaColor(null);
+                                          }
+                                          setPendingMobileConfirm(null);
+                                          setInspectCard({ card, isOwnHand: true });
                                         }
                                       }}
                                       onConfirmAction={(e) => {
@@ -2500,7 +2515,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
       {/* Age Breakdown & Score Pile Inspector Modal */}
       <PileSummaryModal
         target={pileSummary}
-        onInspectCard={(card) => setInspectCard(card)}
+        onInspectCard={(card) => setInspectCard({ card, isOwnHand: false })}
         onClose={() => setPileSummary(null)}
       />
 
@@ -2539,8 +2554,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
 
       {/* Full Card / Stack Inspector Modal */}
       <CardInspectorModal
-        card={inspectCard}
+        card={inspectCard?.card ?? null}
         stack={inspectStack?.stack ?? null}
+        meldLabel={isSetupMeldReady ? 'Meld Starting Card' : 'Meld'}
         onDogma={
           inspectStack?.isOwnBoard &&
           canActOnTurn &&
@@ -2554,6 +2570,34 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 setHoveredDogmaColor(null);
                 setActionMode('none');
                 onAction({ type: 'dogma', playerId: view.viewerId, color: targetColor });
+              }
+            : undefined
+        }
+        onMeld={
+          inspectCard?.isOwnHand &&
+          (isSetupMeldReady || canActOnTurn) &&
+          view.viewer.hand.some((c) => c.instanceId === inspectCard.card.instanceId)
+            ? () => {
+                const targetId = inspectCard.card.instanceId;
+                setInspectCard(null);
+                setInspectStack(null);
+                setPendingMobileConfirm(null);
+                setHoveredDogmaColor(null);
+                setActionMode('none');
+                if (isSetupMeldReady) {
+                  setSetupMeldMode(false);
+                  onAction({
+                    type: 'setup_meld',
+                    playerId: view.viewerId,
+                    cardInstanceId: targetId,
+                  });
+                } else {
+                  onAction({
+                    type: 'meld',
+                    playerId: view.viewerId,
+                    cardInstanceId: targetId,
+                  });
+                }
               }
             : undefined
         }

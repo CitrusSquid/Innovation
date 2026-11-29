@@ -966,8 +966,10 @@ export const CardInspectorModal: React.FC<{
   card?: CardInstance | null;
   stack?: ColorStack | null;
   onDogma?: () => void;
+  onMeld?: () => void;
+  meldLabel?: string;
   onClose: () => void;
-}> = ({ card, stack, onDogma, onClose }) => {
+}> = ({ card, stack, onDogma, onMeld, meldLabel = 'Meld', onClose }) => {
   const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
   const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
 
@@ -1079,6 +1081,21 @@ export const CardInspectorModal: React.FC<{
               className="w-full max-w-[344px] sm:max-w-[368px] min-h-[44px] rounded-lg border border-[#FAE078] bg-[#F6C945] text-[#1C1714] text-sm font-bold shadow-md hover:bg-[#fae078] transition-colors cursor-pointer"
             >
               Dogma
+            </button>
+          </div>
+        )}
+
+        {onMeld && (
+          <div className="flex justify-center pt-1" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onMeld();
+              }}
+              className="w-full max-w-[344px] sm:max-w-[368px] min-h-[44px] rounded-lg border border-[#FAE078] bg-[#F6C945] text-[#1C1714] text-sm font-bold shadow-md hover:bg-[#fae078] transition-colors cursor-pointer"
+            >
+              {meldLabel}
             </button>
           </div>
         )}
@@ -2162,7 +2179,10 @@ export const AboutModal: React.FC<{
                   86.5% in 2v2 vs. Heuristic); upgraded Full TD and Hard TD to multi-action Action-2
                   beam search with 2-action opponent counter-play and multiplayer 2nd-opponent
                   threat probing; fixed fair-play mid-Dogma prompt continuation and pure no-op Dogma
-                  penalties; and rebalanced Easy / Medium / Hard / Full TD difficulty tiers.
+                  penalties; and rebalanced Easy / Medium / Hard / Full TD difficulty tiers; and
+                  added a Meld (&ldquo;Meld Starting Card&rdquo; during setup) button inside the
+                  Card Inspector when clicking your own hand card, with automatic cross-deselection
+                  between Meld and Dogma modes when clicking an own board pile or hand card.
                 </p>
               </div>
               <div className="pt-2 border-t border-[#D9C7A3]/10">

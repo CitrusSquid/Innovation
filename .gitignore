@@ -6,3 +6,4 @@ dist/
 *.local
 benchmark-snapshots/
 src/data/tdTraining.log
+.duel-old-worktree/
