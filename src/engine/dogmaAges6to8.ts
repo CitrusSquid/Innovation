@@ -1,5 +1,6 @@
 import { ALL_AGES, ALL_COLORS, SPECIAL_ACHIEVEMENTS } from './constants';
 import {
+  applyMultiReturnWithOrderCheck,
   applyMultiZoneWithOrderCheck,
   clearBoardColor,
   countColorsWithIcon,
@@ -142,7 +143,7 @@ function resolveSanitationAttackerSide(
     id: makePromptId(state, ctx, 'sanit_a', actPlayer.id),
     kind: 'choose_cards',
     playerId: actPlayer.id,
-    title: `SANITATION: ${actPlayer.name}'s hand`,
+    title: `SANITATION: Choose Lowest Hand Card for ${victim.name}`,
     subtitle: ability.text,
     min: 1,
     max: 1,
@@ -290,7 +291,7 @@ export function startDogmaStepAges6to8(
           ctx,
           execPlayer.id,
           isDemand,
-          `Tucked ${res.drawn.map((c) => c.name).join(', ')}${
+          `Tucked ${res.drawn.map((c) => `${c.name} [${c.age}]`).join(', ')}${
             returnedRed ? ` and returned top Red (${returnedRed}; single most Clock)` : ''
           }.`
         );
@@ -319,7 +320,7 @@ export function startDogmaStepAges6to8(
           id: makePromptId(state, ctx, 'can', execPlayer.id),
           kind: 'choose_yes_no',
           playerId: execPlayer.id,
-          title: `${tagPrefix} (CANNING)`,
+          title: `${tagPrefix} (CANNING): Draw & Tuck [6]`,
           subtitle: ability.text,
           confirmLabel: 'Draw & Tuck [6]',
           declineLabel: 'Decline',
@@ -349,7 +350,9 @@ export function startDogmaStepAges6to8(
             ctx,
             execPlayer.id,
             true,
-            `Returned ${removed.length} score card(s) of value [${val}] and drew & melded ${drawRes.card?.name ?? '[6]'}.`
+            `Returned ${removed.length} score card(s) of value [${val}] and drew & melded ${
+              drawRes.card ? `${drawRes.card.name} [${drawRes.card.age}]` : '[6]'
+            }.`
           );
           return 'completed';
         }
@@ -358,7 +361,7 @@ export function startDogmaStepAges6to8(
           id: makePromptId(state, ctx, 'vacc', execPlayer.id),
           kind: 'choose_cards',
           playerId: execPlayer.id,
-          title: `Demand (VACCINATION)`,
+          title: `Demand (VACCINATION): Choose Score Value to Return`,
           subtitle: ability.text,
           min: 1,
           max: 1,
@@ -396,7 +399,7 @@ export function startDogmaStepAges6to8(
         id: makePromptId(state, ctx, 'class', execPlayer.id),
         kind: 'choose_cards',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (CLASSIFICATION)`,
+        title: `${tagPrefix} (CLASSIFICATION): Reveal Card Color to Meld`,
         subtitle: ability.text,
         min: 1,
         max: 1,
@@ -448,7 +451,7 @@ export function startDogmaStepAges6to8(
           id: makePromptId(state, ctx, 'encyc_m', execPlayer.id),
           kind: 'choose_option',
           playerId: execPlayer.id,
-          title: `${tagPrefix} (ENCYCLOPEDIA)`,
+          title: `${tagPrefix} (ENCYCLOPEDIA): Meld Score Cards by Value`,
           subtitle: ability.text,
           options: [
             ...distinctAges.map((age) => {
@@ -475,7 +478,7 @@ export function startDogmaStepAges6to8(
         id: makePromptId(state, ctx, 'encyc_j', execPlayer.id),
         kind: 'choose_option',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (ENCYCLOPEDIA)`,
+        title: `${tagPrefix} (ENCYCLOPEDIA): Junk an Achievement`,
         subtitle: ability.text,
         options: [
           ...availAges.map((age) => ({ id: `junk_${age}`, label: `Junk [${age}] Achievement` })),
@@ -538,7 +541,7 @@ export function startDogmaStepAges6to8(
           id: makePromptId(state, ctx, 'eman', execPlayer.id),
           kind: 'choose_cards',
           playerId: execPlayer.id,
-          title: `Demand (EMANCIPATION)`,
+          title: `${tagPrefix} (EMANCIPATION): Transfer Hand Card to Score`,
           subtitle: ability.text,
           min: 1,
           max: 1,
@@ -586,7 +589,7 @@ export function startDogmaStepAges6to8(
           id: makePromptId(state, ctx, 'comb', execPlayer.id),
           kind: 'choose_cards',
           playerId: execPlayer.id,
-          title: `Demand (COMBUSTION)`,
+          title: `Demand (COMBUSTION): Transfer ${count} Score Card(s)`,
           subtitle: ability.text,
           min: count,
           max: count,
@@ -685,7 +688,7 @@ export function startDogmaStepAges6to8(
         id: makePromptId(state, ctx, 'refrig_s', execPlayer.id),
         kind: 'choose_cards',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (REFRIGERATION)`,
+        title: `${tagPrefix} (REFRIGERATION): Score a Card`,
         subtitle: ability.text,
         min: 0,
         max: 1,
@@ -715,7 +718,7 @@ export function startDogmaStepAges6to8(
           id: makePromptId(state, ctx, 'sanit_v', execPlayer.id),
           kind: 'choose_cards',
           playerId: execPlayer.id,
-          title: `Demand (SANITATION)`,
+          title: `Demand (SANITATION): Choose Highest Hand Card(s)`,
           subtitle: ability.text,
           min: needFromTied,
           max: needFromTied,
@@ -730,7 +733,7 @@ export function startDogmaStepAges6to8(
         id: makePromptId(state, ctx, 'sanit_j', execPlayer.id),
         kind: 'choose_value',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (SANITATION)`,
+        title: `${tagPrefix} (SANITATION): Junk an Achievement`,
         subtitle: ability.text,
         options: [7, 8],
       });
@@ -790,7 +793,7 @@ export function startDogmaStepAges6to8(
         id: makePromptId(state, ctx, 'evol', execPlayer.id),
         kind: 'choose_option',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (EVOLUTION)`,
+        title: `${tagPrefix} (EVOLUTION): Choose Effect`,
         subtitle: ability.text,
         options: [
           {
@@ -823,7 +826,7 @@ export function startDogmaStepAges6to8(
         id: makePromptId(state, ctx, 'pubs', execPlayer.id),
         kind: 'choose_option',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (PUBLICATIONS)`,
+        title: `${tagPrefix} (PUBLICATIONS): Move Special Achievement`,
         subtitle: ability.text,
         options: [
           ...avail.map((id) => ({
@@ -867,13 +870,14 @@ export function startDogmaStepAges6to8(
     // (7) RAILROAD [Purple] B075
     case 'B075': {
       if (ability.index === 1) {
-        const retCount = execPlayer.hand.length;
-        for (const c of [...execPlayer.hand]) {
-          returnCardInstance(state, removeCardFromHand(execPlayer, c.instanceId));
+        if (execPlayer.hand.length === 0) {
+          logStep(state, ctx, execPlayer.id, isDemand, 'Returned all 0 card(s) from hand.');
+          return 'completed';
         }
-        recordChange(ctx, execPlayer.id, isDemand, retCount > 0);
-        logStep(state, ctx, execPlayer.id, isDemand, `Returned all ${retCount} card(s) from hand.`);
-        return 'completed';
+        const toReturn = [...execPlayer.hand].map((c) =>
+          removeCardFromHand(execPlayer, c.instanceId)
+        );
+        return applyMultiReturnWithOrderCheck(state, ctx, execPlayer, isDemand, toReturn, 'RAILROAD');
       }
       if (ability.index === 2) {
         const res = drawMultiple(state, execPlayer.id, 3, 6, 'hand');
@@ -1019,7 +1023,9 @@ export function startDogmaStepAges6to8(
             ctx,
             execPlayer.id,
             true,
-            `Transferred ${moved.name} to ${getPlayer(state, ctx.activatingPlayerId).name}'s score pile and melded ${drawRes.card?.name ?? '[8]'}.`
+            `Transferred ${moved.name} to ${getPlayer(state, ctx.activatingPlayerId).name}'s score pile and melded ${
+              drawRes.card ? `${drawRes.card.name} [${drawRes.card.age}]` : '[8]'
+            }.`
           );
           return 'completed';
         }
@@ -1028,7 +1034,7 @@ export function startDogmaStepAges6to8(
           id: makePromptId(state, ctx, 'corp', execPlayer.id),
           kind: 'choose_cards',
           playerId: execPlayer.id,
-          title: `Demand (CORPORATIONS)`,
+          title: `Demand (CORPORATIONS): Transfer Factory Card`,
           subtitle: ability.text,
           min: 1,
           max: 1,
@@ -1059,7 +1065,7 @@ export function startDogmaStepAges6to8(
           id: makePromptId(state, ctx, 'mass_r', execPlayer.id),
           kind: 'choose_cards',
           playerId: execPlayer.id,
-          title: `${tagPrefix} (MASS MEDIA)`,
+          title: `${tagPrefix} (MASS MEDIA): Return a Card`,
           subtitle: ability.text,
           min: 0,
           max: 1,
@@ -1148,7 +1154,7 @@ export function startDogmaStepAges6to8(
           id: makePromptId(state, ctx, 'soc_t', execPlayer.id),
           kind: 'choose_cards',
           playerId: execPlayer.id,
-          title: `${tagPrefix} (SOCIALISM)`,
+          title: `${tagPrefix} (SOCIALISM): Tuck a Top Card`,
           subtitle: ability.text,
           min: 0,
           max: 1,
@@ -1171,7 +1177,7 @@ export function startDogmaStepAges6to8(
         id: makePromptId(state, ctx, 'soc_j', execPlayer.id),
         kind: 'choose_option',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (SOCIALISM)`,
+        title: `${tagPrefix} (SOCIALISM): Junk an Achievement`,
         subtitle: ability.text,
         options: [
           ...availAges.map((age) => ({ id: `junk_${age}`, label: `Junk [${age}] Achievement` })),
@@ -1241,7 +1247,9 @@ export function resolvePromptAges6to8(
         ctx,
         stepExecPlayer.id,
         true,
-        `Returned ${removed.length} score card(s) of value [${picked.age}] and drew & melded ${drawRes.card?.name ?? '[6]'}.`
+        `Returned ${removed.length} score card(s) of value [${picked.age}] and drew & melded ${
+          drawRes.card ? `${drawRes.card.name} [${drawRes.card.age}]` : '[6]'
+        }.`
       );
       return 'completed';
     }
@@ -1639,7 +1647,9 @@ export function resolvePromptAges6to8(
         ctx,
         stepExecPlayer.id,
         true,
-        `Transferred ${moved.name} to ${getPlayer(state, ctx.activatingPlayerId).name}'s score pile and melded ${drawRes.card?.name ?? '[8]'}.`
+        `Transferred ${moved.name} to ${getPlayer(state, ctx.activatingPlayerId).name}'s score pile and melded ${
+          drawRes.card ? `${drawRes.card.name} [${drawRes.card.age}]` : '[8]'
+        }.`
       );
       return 'completed';
     }

@@ -308,6 +308,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <ToggleRow
                 label="Achievement Popups"
+                description="Show popups for Standard and Chain achievements (Special Achievements always pop up)."
                 checked={settings.achievementPopups}
                 onChange={(next) => onUpdateSettings({ achievementPopups: next })}
               />

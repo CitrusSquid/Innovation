@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Award,
   Cpu,
   Download,
@@ -62,6 +64,8 @@ import type {
 import {
   getSortedSpecialAchievements,
   getZeroSelectionSkipLabels,
+  sortCardsByAge,
+  type CardAgeSortOrder,
 } from '../engine/uiHelpers';
 import { CardTile, groupCountByAge } from './CardView';
 import { COLOR_THEMES, ColorShapeMark, IconGlyph } from './IconGlyph';
@@ -78,11 +82,13 @@ export const DogmaPromptModal: React.FC<{
   const [selectedCardIds, setSelectedCardIds] = useState<string[]>([]);
   const [orderedIds, setOrderedIds] = useState<string[]>([]);
   const [confirmingSkip, setConfirmingSkip] = useState(false);
+  const [cardSortOrder, setCardSortOrder] = useState<CardAgeSortOrder>('desc');
 
   useEffect(() => {
     setSelectedCardIds([]);
     setOrderedIds([]);
     setConfirmingSkip(false);
+    setCardSortOrder('desc');
   }, [prompt]);
 
   if (!prompt || prompt.kind === 'setup_meld') return null;
@@ -218,6 +224,8 @@ export const DogmaPromptModal: React.FC<{
       selectedCardIds.length <= prompt.max;
     const isMultiOrder = prompt.max > 1;
 
+    const sortedCandidates = sortCardsByAge(prompt.candidates, cardSortOrder);
+
     return (
       <div
         className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4"
@@ -244,16 +252,40 @@ export const DogmaPromptModal: React.FC<{
                 {prompt.sourceLabel}
                 {isMultiOrder ? ' · Click in order (#1 = top → bottom)' : ''}
               </span>
-              <span>
-                Selected: <strong className="text-[#F6C945]">{selectedCardIds.length}</strong> /{' '}
-                {prompt.min === prompt.max ? prompt.max : `${prompt.min}–${prompt.max}`}
-              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                {prompt.candidates.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCardSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))
+                    }
+                    aria-label={
+                      cardSortOrder === 'desc'
+                        ? 'Sorted High to Low (click for Low to High)'
+                        : 'Sorted Low to High (click for High to Low)'
+                    }
+                    title={cardSortOrder === 'desc' ? 'High to Low' : 'Low to High'}
+                    className="h-6 px-2 rounded border border-[#D9C7A3]/20 bg-[#1C1714] text-[#C8B9A6] hover:text-[#F5EFE2] hover:border-[#F6C945] inline-flex items-center gap-1 cursor-pointer shrink-0 text-[11px]"
+                  >
+                    {cardSortOrder === 'desc' ? (
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    )}
+                    <span>{cardSortOrder === 'desc' ? 'High–Low' : 'Low–High'}</span>
+                  </button>
+                )}
+                <span>
+                  Selected: <strong className="text-[#F6C945]">{selectedCardIds.length}</strong> /{' '}
+                  {prompt.min === prompt.max ? prompt.max : `${prompt.min}–${prompt.max}`}
+                </span>
+              </div>
             </div>
           </div>
 
           <div className="flex-1 overflow-y-auto p-5">
             <div className="flex flex-wrap justify-center sm:justify-start gap-3">
-              {prompt.candidates.map((card) => {
+              {sortedCandidates.map((card) => {
                 const orderIdx = selectedCardIds.indexOf(card.instanceId);
                 const isSelected = orderIdx !== -1;
                 return (
@@ -493,6 +525,8 @@ export const DogmaPromptModal: React.FC<{
     };
     const isComplete = orderedIds.length === prompt.cards.length;
 
+    const sortedOrderCards = sortCardsByAge(prompt.cards, cardSortOrder);
+
     return (
       <div
         className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4"
@@ -504,15 +538,42 @@ export const DogmaPromptModal: React.FC<{
           <div className="p-5 pb-3 border-b border-[#D9C7A3]/15 flex items-start justify-between gap-3">
             <div className="min-w-0">
               <h2 className="font-display text-lg font-bold text-[#F6C945]">{prompt.title}</h2>
-              <p className="text-xs text-[#E5DAC5] mt-1">
-                Click cards in order from #1 (first / top) to #{prompt.cards.length} (last / bottom).
-              </p>
+              {prompt.subtitle && (
+                <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">{prompt.subtitle}</p>
+              )}
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-[#C8B9A6]">
+                  Click cards in order from #1 (first / top) to #{prompt.cards.length} (last / bottom).
+                </p>
+                {prompt.cards.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCardSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))
+                    }
+                    aria-label={
+                      cardSortOrder === 'desc'
+                        ? 'Sorted High to Low (click for Low to High)'
+                        : 'Sorted Low to High (click for High to Low)'
+                    }
+                    title={cardSortOrder === 'desc' ? 'High to Low' : 'Low to High'}
+                    className="h-6 px-2 rounded border border-[#D9C7A3]/20 bg-[#1C1714] text-[#C8B9A6] hover:text-[#F5EFE2] hover:border-[#F6C945] inline-flex items-center gap-1 cursor-pointer shrink-0 text-[11px] font-mono-num"
+                  >
+                    {cardSortOrder === 'desc' ? (
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    )}
+                    <span>{cardSortOrder === 'desc' ? 'High–Low' : 'Low–High'}</span>
+                  </button>
+                )}
+              </div>
             </div>
             {inspectButton}
           </div>
           <div className="flex-1 overflow-y-auto p-5">
             <div className="flex flex-wrap justify-center sm:justify-start gap-3">
-              {prompt.cards.map((c) => {
+              {sortedOrderCards.map((c) => {
                 const orderIdx = orderedIds.indexOf(c.instanceId);
                 const isSelected = orderIdx !== -1;
                 return (
@@ -578,13 +639,17 @@ export const PileSummaryModal: React.FC<{
   onInspectCard: (card: CardInstance) => void;
   onClose: () => void;
 }> = ({ target, onInspectCard, onClose }) => {
+  const [cardSortOrder, setCardSortOrder] = useState<CardAgeSortOrder>('desc');
+
+  useEffect(() => {
+    setCardSortOrder('desc');
+  }, [target]);
+
   if (!target) return null;
 
   const items = target.cards ?? target.backs ?? [];
   const ageCounts = groupCountByAge(items);
-  const sortedCards = target.cards
-    ? [...target.cards].sort((a, b) => b.age - a.age || a.name.localeCompare(b.name))
-    : null;
+  const sortedCards = target.cards ? sortCardsByAge(target.cards, cardSortOrder) : null;
 
   return (
     <div
@@ -648,9 +713,33 @@ export const PileSummaryModal: React.FC<{
         {/* If visible to viewer (Hand / Score Pile), allow clicking any card to inspect full text */}
         {sortedCards && sortedCards.length > 0 && (
           <div className="pt-3 border-t border-[#D9C7A3]/15 space-y-2">
-            <h3 className="text-xs font-semibold text-[#C8B9A6]">
-              Cards (Tap any card to inspect full details)
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-[#C8B9A6]">
+                Cards (Tap any card to inspect full details)
+              </h3>
+              {sortedCards.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCardSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))
+                  }
+                  aria-label={
+                    cardSortOrder === 'desc'
+                      ? 'Sorted High to Low (click for Low to High)'
+                      : 'Sorted Low to High (click for High to Low)'
+                  }
+                  title={cardSortOrder === 'desc' ? 'High to Low' : 'Low to High'}
+                  className="h-6 px-2 rounded border border-[#D9C7A3]/20 bg-[#1C1714] text-[#C8B9A6] hover:text-[#F5EFE2] hover:border-[#F6C945] inline-flex items-center gap-1 cursor-pointer shrink-0 text-[11px] font-mono-num"
+                >
+                  {cardSortOrder === 'desc' ? (
+                    <ArrowUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ArrowDown className="w-3.5 h-3.5" />
+                  )}
+                  <span>{cardSortOrder === 'desc' ? 'High–Low' : 'Low–High'}</span>
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {sortedCards.map((card) => {
                 const theme = COLOR_THEMES[card.color];

@@ -1,6 +1,11 @@
-import { SPECIAL_ACHIEVEMENTS } from './constants';
+import { AGE_NAMES, ALL_COLORS, SPECIAL_ACHIEVEMENTS } from './constants';
 import type {
   ActionLogEntry,
+  Age,
+  CardColor,
+  CardInstance,
+  FunctionalIcon,
+  GameState,
   GameVariant,
   MatchChronologyEvent,
   PendingPrompt,
@@ -10,6 +15,33 @@ import type {
   SpecialAchievementStatus,
   SpecialAchievementStatusMap,
 } from './types';
+
+const COLOR_ORDER_INDEX: Record<CardColor, number> = ALL_COLORS.reduce(
+  (acc, c, idx) => {
+    acc[c] = idx;
+    return acc;
+  },
+  {} as Record<CardColor, number>
+);
+
+export type CardAgeSortOrder = 'desc' | 'asc';
+
+/**
+ * Sorts cards deterministically by age (high-to-low or low-to-high), then canonical color, then name.
+ */
+export function sortCardsByAge(
+  cards: ReadonlyArray<CardInstance>,
+  order: CardAgeSortOrder = 'desc'
+): CardInstance[] {
+  return [...cards].sort((a, b) => {
+    const ageDiff = order === 'desc' ? b.age - a.age : a.age - b.age;
+    return (
+      ageDiff ||
+      COLOR_ORDER_INDEX[a.color] - COLOR_ORDER_INDEX[b.color] ||
+      a.name.localeCompare(b.name)
+    );
+  });
+}
 
 export interface SpecialAchievementDisplayRow {
   def: SpecialAchievementDef;
@@ -232,4 +264,114 @@ export function formatMatchChronicleText(params: {
   }
 
   return lines.join('\n') + '\n';
+}
+
+export interface AchievementNoticeSummary {
+  id: string;
+  playerName: string;
+  kind: 'standard' | 'special' | 'chain';
+  title: string;
+  subtitle?: string;
+}
+
+/**
+ * Collects newly awarded achievement popup notices between two states.
+ * Special Achievements are always included (even on gameover or when non-special popups are disabled).
+ */
+export function collectAchievementNotices(
+  prevState: GameState,
+  nextState: GameState,
+  includeNonSpecial = true
+): AchievementNoticeSummary[] {
+  const prevIds = new Set<string>();
+  for (const p of prevState.players) {
+    for (const a of p.achievements) prevIds.add(a.id);
+  }
+  const notices: AchievementNoticeSummary[] = [];
+  for (const p of nextState.players) {
+    for (const a of p.achievements) {
+      if (prevIds.has(a.id)) continue;
+      if (a.kind === 'special' && a.specialId) {
+        const meta = SPECIAL_ACHIEVEMENTS[a.specialId];
+        notices.push({
+          id: a.id,
+          playerName: p.name,
+          kind: 'special',
+          title: `Special Achievement: ${meta.name}`,
+          subtitle: meta.description,
+        });
+      } else if (includeNonSpecial && nextState.phase !== 'gameover') {
+        if (a.kind === 'chain' && a.age !== undefined) {
+          notices.push({
+            id: a.id,
+            playerName: p.name,
+            kind: 'chain',
+            title: `Chain Achievement · Age ${a.age}`,
+            subtitle: AGE_NAMES[a.age],
+          });
+        } else if (a.age !== undefined) {
+          notices.push({
+            id: a.id,
+            playerName: p.name,
+            kind: 'standard',
+            title: `Standard Achievement · Age ${a.age}`,
+            subtitle: AGE_NAMES[a.age],
+          });
+        }
+      }
+    }
+  }
+  return notices;
+}
+
+export interface PendingDogmaNoticeTracker {
+  parentLogId: string;
+  actorId: string;
+  actorName: string;
+  title: string;
+  card: CardInstance;
+  featuredIcon: FunctionalIcon;
+  dogmaParticipants: Array<{
+    playerId: string;
+    playerName: string;
+    iconCount: number;
+    highlight: 'blue' | 'yellow' | 'red';
+    shortStatus: string;
+    statusLabel: string;
+  }>;
+  shownLogIds: Set<string>;
+}
+
+/**
+ * Resolves whether an opponent Dogma popup should be emitted now or wait for AI prompts to finish,
+ * returning unseen sub-entries tied to `tracker.parentLogId`.
+ */
+export function flushPendingDogmaNotice(
+  tracker: PendingDogmaNoticeTracker,
+  nextState: GameState
+): {
+  details: string[] | null;
+  done: boolean;
+} {
+  const nextPrompt = nextState.pendingPrompts[0] ?? null;
+  const nextPromptIsHuman = Boolean(
+    nextPrompt && !nextState.players.find((p) => p.id === nextPrompt.playerId)?.isAI
+  );
+  const readyToShow = nextState.activeDogma === null || nextPromptIsHuman;
+  if (!readyToShow) {
+    return { details: null, done: false };
+  }
+
+  const subEntries = nextState.log.filter(
+    (e) => e.parentLogId === tracker.parentLogId && !tracker.shownLogIds.has(e.id)
+  );
+  const shouldEmit = tracker.shownLogIds.size === 0 || subEntries.length > 0;
+  for (const entry of subEntries) {
+    tracker.shownLogIds.add(entry.id);
+  }
+
+  return {
+    details: shouldEmit ? subEntries.map((e) => e.message) : null,
+    done: nextState.activeDogma === null,
+  };
 }

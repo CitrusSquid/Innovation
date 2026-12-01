@@ -210,6 +210,7 @@ export type PendingPrompt =
       kind: 'choose_order';
       playerId: string;
       title: string;
+      subtitle?: string;
       cards: CardInstance[];
     };
 
@@ -236,6 +237,7 @@ export interface DogmaSubState {
   remainingCount?: number;
   tempCards?: CardInstance[];
   targetAge?: Age;
+  postReturnAction?: 'satellites_splay_purple';
 }
 
 export interface DogmaExecutionContext {

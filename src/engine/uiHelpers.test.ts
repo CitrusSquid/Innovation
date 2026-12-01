@@ -8,15 +8,26 @@ import {
   pickRandomBotName,
 } from './botNames';
 import { debugTriggerEndGame } from './debug';
-import { applyAction, createGame } from './engine';
-import { cloneGameState } from './keywords';
+import {
+  applyAction,
+  createGame,
+} from './engine';
+import {
+  claimSpecialAchievement,
+  cloneGameState,
+  meldCardInstance,
+} from './keywords';
 import { DEFAULT_SETTINGS } from './settings';
 import type { ActionLogEntry, GameState, PendingPrompt, SpecialAchievementId } from './types';
 import {
+  collectAchievementNotices,
+  flushPendingDogmaNotice,
   formatMatchChronicleText,
   getSortedSpecialAchievements,
   getZeroSelectionSkipLabels,
   groupLogEntries,
+  PendingDogmaNoticeTracker,
+  sortCardsByAge,
 } from './uiHelpers';
 import { sanitizeStandaloneHtml } from '../utils/offlineExport';
 
@@ -441,4 +452,92 @@ test('formatMatchChronicleText formats standings, milestones, and chronological 
   assert.ok(txt.includes('[Turn 5] Player 1 · Claimed Standard Age 1'));
   assert.ok(txt.indexOf('=== Turn 1 ===') < txt.indexOf('=== Turn 2 ==='));
   assert.ok(txt.includes('[Meld] Melded Archery'));
+});
+
+test('sortCardsByAge sorts cards deterministically descending or ascending', () => {
+  const c1 = instantiateCard(getCardDefById('B001'), 'c1'); // Age 1 red
+  const c2 = instantiateCard(getCardDefById('B004'), 'c2'); // Age 1 yellow
+  const c3 = instantiateCard(getCardDefById('B036'), 'c3'); // Age 4 red
+  const c4 = instantiateCard(getCardDefById('B066'), 'c4'); // Age 7 yellow
+
+  assert.deepEqual(
+    sortCardsByAge([c2, c3, c1, c4], 'desc').map((c) => c.instanceId),
+    ['B066_c4', 'B036_c3', 'B001_c1', 'B004_c2']
+  );
+  assert.deepEqual(
+    sortCardsByAge([c4, c2, c3, c1], 'asc').map((c) => c.instanceId),
+    ['B001_c1', 'B004_c2', 'B036_c3', 'B066_c4']
+  );
+});
+
+test('collectAchievementNotices always emits special achievements even when disabled or on gameover', () => {
+  const prev = makePlayingState(5101);
+  const next = cloneGameState(prev);
+  next.players[0].achievements.push({
+    id: 'std_1',
+    kind: 'standard',
+    age: 1,
+  });
+  claimSpecialAchievement(next, 'p2', 'empire');
+  next.phase = 'gameover';
+
+  const noticesOnlySpecial = collectAchievementNotices(prev, next, false);
+  assert.equal(noticesOnlySpecial.length, 1);
+  assert.equal(noticesOnlySpecial[0].kind, 'special');
+  assert.equal(noticesOnlySpecial[0].playerName, 'Bob');
+
+  const noticesWithNonSpecialOnGameover = collectAchievementNotices(prev, next, true);
+  assert.equal(noticesWithNonSpecialOnGameover.length, 1);
+  assert.equal(noticesWithNonSpecialOnGameover[0].kind, 'special');
+});
+
+test('flushPendingDogmaNotice defers AI Dogma details until prompts settle then emits full subtext', () => {
+  const base = createGame({
+    variant: '1v1',
+    controlMode: 'vs_ai',
+    playerNames: ['Human', 'AI Bot'],
+    seed: 5102,
+  });
+  base.phase = 'playing';
+  base.pendingPrompts = [];
+  base.currentPlayerIndex = 1;
+  base.actionsRemaining = 2;
+  meldCardInstance(base, 'p2', instantiateCard(getCardDefById('B012'), 'ai_wri'));
+  const atomCard = instantiateCard(getCardDefById('B062'), 'ai_atom');
+  meldCardInstance(base, 'p2', atomCard);
+
+  const afterDogma = applyAction(base, { type: 'dogma', playerId: 'p2', color: 'blue' });
+  assert.ok(afterDogma.pendingPrompts.length === 1);
+  const parentEntry = afterDogma.log.find(
+    (e) => e.actorId === 'p2' && e.message.startsWith('Activated Dogma on')
+  );
+  assert.ok(parentEntry);
+
+  const tracker: PendingDogmaNoticeTracker = {
+    parentLogId: parentEntry.id,
+    actorId: 'p2',
+    actorName: 'AI Bot',
+    title: 'Dogma: Atomic Theory',
+    card: atomCard,
+    featuredIcon: 'lightbulb',
+    dogmaParticipants: [],
+    shownLogIds: new Set<string>(),
+  };
+
+  // Still awaiting AI's own splay prompt -> must wait before showing opponent popup
+  const mid = flushPendingDogmaNotice(tracker, afterDogma);
+  assert.equal(mid.details, null);
+  assert.equal(mid.done, false);
+
+  // Answer AI prompt -> Dogma completes and emits both splay & draw/meld sub-entries
+  const afterPrompt = applyAction(afterDogma, {
+    type: 'answer_prompt',
+    playerId: 'p2',
+    promptId: afterDogma.pendingPrompts[0].id,
+    selectedColor: 'blue',
+  });
+  const end = flushPendingDogmaNotice(tracker, afterPrompt);
+  assert.equal(end.done, true);
+  assert.ok(end.details && end.details.some((d) => d.includes('Splayed blue right')));
+  assert.ok(end.details && end.details.some((d) => d.includes('Drew & melded')));
 });

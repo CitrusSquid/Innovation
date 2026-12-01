@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AGE_NAMES, SPECIAL_ACHIEVEMENTS } from './engine/constants';
 import { debugTakeAnyCard, debugTriggerEndGame } from './engine/debug';
 import { applyAction, createGame, setManualEndTurn } from './engine/engine';
 import { projectPlayerView } from './engine/playerView';
@@ -8,7 +7,12 @@ import { loadSettings, saveSettings, type AppSettings } from './engine/settings'
 import { getHighestTopCardAge, getVisibleIconCounts } from './engine/splay';
 import { clearAutoMatch, loadAutoMatch, saveAutoMatch } from './engine/storage';
 import { chooseActionForBackend } from './engine/tdWeights';
-import { formatMatchChronicleText } from './engine/uiHelpers';
+import {
+  collectAchievementNotices,
+  flushPendingDogmaNotice,
+  formatMatchChronicleText,
+  type PendingDogmaNoticeTracker,
+} from './engine/uiHelpers';
 import { downloadTextFile } from './utils/offlineExport';
 import type {
   AIDecisionTrace,
@@ -39,50 +43,6 @@ import { TabletopView } from './components/TabletopView';
 import { TitleScreen } from './components/TitleScreen';
 import { UIGuideModal } from './components/UIGuideModal';
 
-function collectAchievementNotices(
-  prevState: GameState,
-  nextState: GameState
-): AchievementPopupNotice[] {
-  if (nextState.phase === 'gameover') return [];
-  const prevIds = new Set<string>();
-  for (const p of prevState.players) {
-    for (const a of p.achievements) prevIds.add(a.id);
-  }
-  const notices: AchievementPopupNotice[] = [];
-  for (const p of nextState.players) {
-    for (const a of p.achievements) {
-      if (prevIds.has(a.id)) continue;
-      if (a.kind === 'special' && a.specialId) {
-        const meta = SPECIAL_ACHIEVEMENTS[a.specialId];
-        notices.push({
-          id: a.id,
-          playerName: p.name,
-          kind: 'special',
-          title: `Special Achievement: ${meta.name}`,
-          subtitle: meta.description,
-        });
-      } else if (a.kind === 'chain' && a.age !== undefined) {
-        notices.push({
-          id: a.id,
-          playerName: p.name,
-          kind: 'chain',
-          title: `Chain Achievement · Age ${a.age}`,
-          subtitle: AGE_NAMES[a.age],
-        });
-      } else if (a.age !== undefined) {
-        notices.push({
-          id: a.id,
-          playerName: p.name,
-          kind: 'standard',
-          title: `Standard Achievement · Age ${a.age}`,
-          subtitle: AGE_NAMES[a.age],
-        });
-      }
-    }
-  }
-  return notices;
-}
-
 function collectRepeatDrawEvents(
   prevState: GameState,
   nextState: GameState
@@ -90,6 +50,147 @@ function collectRepeatDrawEvents(
   const prevLen = prevState.repeatDrawEvents?.length ?? 0;
   const nextList = nextState.repeatDrawEvents ?? [];
   return nextList.slice(prevLen);
+}
+
+function buildDogmaNoticeTracker(
+  prevState: GameState,
+  nextState: GameState,
+  actorId: string,
+  color: Extract<TurnAction, { type: 'dogma' }>['color']
+): PendingDogmaNoticeTracker | null {
+  const actorBefore = prevState.players.find((p) => p.id === actorId);
+  if (!actorBefore || !actorBefore.isAI) return null;
+
+  const stack = actorBefore.board[color];
+  const topCard = stack.cards[stack.cards.length - 1];
+  if (!topCard) return null;
+
+  const featuredIcon = topCard.featuredIcon;
+  const actorCount = getVisibleIconCounts(actorBefore.board)[featuredIcon];
+  const hasNonDemand = topCard.abilities.some((ab) => !ab.isDemand);
+  const hasDemand = topCard.abilities.some((ab) => ab.isDemand);
+  const is2v2 = prevState.variant === '2v2';
+  const actorIdx = prevState.players.findIndex((p) => p.id === actorId);
+  const orderedPlayers =
+    actorIdx >= 0
+      ? [
+          ...prevState.players.slice(actorIdx),
+          ...prevState.players.slice(0, actorIdx),
+        ]
+      : prevState.players;
+
+  const dogmaParticipants: DogmaParticipantStatus[] = orderedPlayers.map((p) => {
+    const iconCount = getVisibleIconCounts(p.board)[featuredIcon];
+    const highlight: DogmaParticipantStatus['highlight'] =
+      p.id === actorBefore.id || iconCount === actorCount
+        ? 'yellow'
+        : iconCount > actorCount
+        ? 'blue'
+        : 'red';
+
+    if (p.id === actorBefore.id) {
+      return {
+        playerId: p.id,
+        playerName: p.name,
+        iconCount,
+        highlight,
+        shortStatus: 'Active',
+        statusLabel: 'Active',
+      };
+    }
+    if (p.eliminated) {
+      return {
+        playerId: p.id,
+        playerName: p.name,
+        iconCount,
+        highlight,
+        shortStatus: 'Out',
+        statusLabel: 'Eliminated',
+      };
+    }
+    const isTeammate = is2v2 && p.teamId === actorBefore.teamId;
+    const willShare = hasNonDemand && iconCount >= actorCount;
+    const isVulnerable = hasDemand && !isTeammate && iconCount < actorCount;
+    if (willShare) {
+      return {
+        playerId: p.id,
+        playerName: p.name,
+        iconCount,
+        highlight,
+        shortStatus: 'Share',
+        statusLabel: 'Shares effect',
+      };
+    }
+    if (isVulnerable) {
+      return {
+        playerId: p.id,
+        playerName: p.name,
+        iconCount,
+        highlight,
+        shortStatus: 'Vuln',
+        statusLabel: 'Vulnerable',
+      };
+    }
+    if (hasDemand && isTeammate) {
+      return {
+        playerId: p.id,
+        playerName: p.name,
+        iconCount,
+        highlight,
+        shortStatus: 'Ally',
+        statusLabel: 'Teammate (immune)',
+      };
+    }
+    if (hasDemand && !hasNonDemand) {
+      return {
+        playerId: p.id,
+        playerName: p.name,
+        iconCount,
+        highlight,
+        shortStatus: 'Safe',
+        statusLabel: 'Not vulnerable',
+      };
+    }
+    return {
+      playerId: p.id,
+      playerName: p.name,
+      iconCount,
+      highlight,
+      shortStatus: 'No share',
+      statusLabel: 'Does not share',
+    };
+  });
+
+  const parentLogId =
+    nextState.activeDogma?.parentLogId ?? nextState.log[prevState.log.length]?.id ?? '';
+
+  return {
+    parentLogId,
+    actorId: actorBefore.id,
+    actorName: actorBefore.name,
+    title: `Dogma - ${topCard.name}`,
+    card: topCard,
+    featuredIcon,
+    dogmaParticipants,
+    shownLogIds: new Set<string>(),
+  };
+}
+
+function trackerToNotice(
+  tracker: PendingDogmaNoticeTracker,
+  details: string[],
+  nextState: GameState
+): OpponentMoveNotice {
+  return {
+    id: `opp_move_${nextState.turnNumber}_${nextState.log.length}_${tracker.shownLogIds.size}`,
+    actorName: tracker.actorName,
+    kind: 'dogma',
+    title: tracker.title,
+    card: tracker.card,
+    featuredIcon: tracker.featuredIcon,
+    dogmaParticipants: tracker.dogmaParticipants,
+    details,
+  };
 }
 
 function buildOpponentMoveNotice(
@@ -102,126 +203,11 @@ function buildOpponentMoveNotice(
 ): OpponentMoveNotice | null {
   const actorBefore = prevState.players.find((p) => p.id === actorId);
   const actorAfter = nextState.players.find((p) => p.id === actorId);
-  if (mode === 'off' || suppressPopups || !actorBefore || !actorAfter || !actorBefore.isAI) {
+  if (mode !== 'full' || suppressPopups || !actorBefore || !actorAfter || !actorBefore.isAI) {
     return null;
   }
 
   const newLogs = nextState.log.slice(prevState.log.length).map((e) => e.message);
-
-  if (action.type === 'dogma') {
-    const stack = actorBefore.board[action.color];
-    const topCard = stack.cards[stack.cards.length - 1];
-    if (!topCard) return null;
-
-    const featuredIcon = topCard.featuredIcon;
-    const actorCount = getVisibleIconCounts(actorBefore.board)[featuredIcon];
-    const hasNonDemand = topCard.abilities.some((ab) => !ab.isDemand);
-    const hasDemand = topCard.abilities.some((ab) => ab.isDemand);
-    const is2v2 = prevState.variant === '2v2';
-    const actorIdx = prevState.players.findIndex((p) => p.id === actorId);
-    const orderedPlayers =
-      actorIdx >= 0
-        ? [
-            ...prevState.players.slice(actorIdx),
-            ...prevState.players.slice(0, actorIdx),
-          ]
-        : prevState.players;
-
-    const dogmaParticipants: DogmaParticipantStatus[] = orderedPlayers.map((p) => {
-      const iconCount = getVisibleIconCounts(p.board)[featuredIcon];
-      const highlight: DogmaParticipantStatus['highlight'] =
-        p.id === actorBefore.id || iconCount === actorCount
-          ? 'yellow'
-          : iconCount > actorCount
-          ? 'blue'
-          : 'red';
-
-      if (p.id === actorBefore.id) {
-        return {
-          playerId: p.id,
-          playerName: p.name,
-          iconCount,
-          highlight,
-          shortStatus: 'Active',
-          statusLabel: 'Active',
-        };
-      }
-      if (p.eliminated) {
-        return {
-          playerId: p.id,
-          playerName: p.name,
-          iconCount,
-          highlight,
-          shortStatus: 'Out',
-          statusLabel: 'Eliminated',
-        };
-      }
-      const isTeammate = is2v2 && p.teamId === actorBefore.teamId;
-      const willShare = hasNonDemand && iconCount >= actorCount;
-      const isVulnerable = hasDemand && !isTeammate && iconCount < actorCount;
-      if (willShare) {
-        return {
-          playerId: p.id,
-          playerName: p.name,
-          iconCount,
-          highlight,
-          shortStatus: 'Share',
-          statusLabel: 'Shares effect',
-        };
-      }
-      if (isVulnerable) {
-        return {
-          playerId: p.id,
-          playerName: p.name,
-          iconCount,
-          highlight,
-          shortStatus: 'Vuln',
-          statusLabel: 'Vulnerable',
-        };
-      }
-      if (hasDemand && isTeammate) {
-        return {
-          playerId: p.id,
-          playerName: p.name,
-          iconCount,
-          highlight,
-          shortStatus: 'Ally',
-          statusLabel: 'Teammate (immune)',
-        };
-      }
-      if (hasDemand && !hasNonDemand) {
-        return {
-          playerId: p.id,
-          playerName: p.name,
-          iconCount,
-          highlight,
-          shortStatus: 'Safe',
-          statusLabel: 'Not vulnerable',
-        };
-      }
-      return {
-        playerId: p.id,
-        playerName: p.name,
-        iconCount,
-        highlight,
-        shortStatus: 'No share',
-        statusLabel: 'Does not share',
-      };
-    });
-
-    return {
-      id: `opp_move_${nextState.turnNumber}_${nextState.log.length}`,
-      actorName: actorBefore.name,
-      kind: 'dogma',
-      title: `Dogma - ${topCard.name}`,
-      card: topCard,
-      featuredIcon,
-      dogmaParticipants,
-      details: newLogs.slice(1),
-    };
-  }
-
-  if (mode !== 'full') return null;
 
   if (action.type === 'meld') {
     const card = actorBefore.hand.find((c) => c.instanceId === action.cardInstanceId);
@@ -316,6 +302,7 @@ export function App() {
   const [aiTraces, setAiTraces] = useState<AIDecisionTrace[]>([]);
   const [debugToast, setDebugToast] = useState<string | null>(null);
   const debugToastTimerRef = useRef<number | null>(null);
+  const activeAIDogmaTrackerRef = useRef<PendingDogmaNoticeTracker | null>(null);
   const gameStateRef = useRef<GameState | null>(gameState);
   gameStateRef.current = gameState;
 
@@ -478,20 +465,52 @@ export function App() {
       const newRepeatDraws = !suppressPopups
         ? collectRepeatDrawEvents(gameState, nextState)
         : [];
-      const achNotices =
-        settings.achievementPopups && !suppressPopups
-          ? collectAchievementNotices(gameState, nextState)
-          : [];
-      const rawNotice = buildOpponentMoveNotice(
-        gameState,
-        nextState,
-        actor.id,
-        aiAction,
-        settings.showOpponentMoves,
-        suppressPopups
-      );
-      const notice =
-        rawNotice && rawNotice.kind === 'achieve' && achNotices.length > 0 ? null : rawNotice;
+      const achNotices = !suppressPopups
+        ? collectAchievementNotices(gameState, nextState, settings.achievementPopups)
+        : [];
+
+      let notice: OpponentMoveNotice | null = null;
+      if (settings.showOpponentMoves !== 'off' && !suppressPopups) {
+        if (aiAction.type === 'dogma') {
+          const tracker = buildDogmaNoticeTracker(
+            gameState,
+            nextState,
+            actor.id,
+            aiAction.color
+          );
+          if (tracker) {
+            const flushed = flushPendingDogmaNotice(tracker, nextState);
+            if (flushed.details !== null) {
+              notice = trackerToNotice(tracker, flushed.details, nextState);
+            }
+            activeAIDogmaTrackerRef.current = flushed.done ? null : tracker;
+          }
+        } else if (aiAction.type === 'answer_prompt' && activeAIDogmaTrackerRef.current) {
+          const tracker = activeAIDogmaTrackerRef.current;
+          const flushed = flushPendingDogmaNotice(tracker, nextState);
+          if (flushed.details !== null) {
+            notice = trackerToNotice(tracker, flushed.details, nextState);
+          }
+          if (flushed.done) {
+            activeAIDogmaTrackerRef.current = null;
+          }
+        } else {
+          const rawNotice = buildOpponentMoveNotice(
+            gameState,
+            nextState,
+            actor.id,
+            aiAction,
+            settings.showOpponentMoves,
+            suppressPopups
+          );
+          notice =
+            rawNotice && rawNotice.kind === 'achieve' && achNotices.length > 0
+              ? null
+              : rawNotice;
+        }
+      } else {
+        activeAIDogmaTrackerRef.current = null;
+      }
 
       saveAutoMatch(nextState);
       setAutoSavedGame(nextState);
@@ -539,6 +558,7 @@ export function App() {
       });
       setHandoffRevealedForKey('');
       setPendingOpponentNotice(null);
+      activeAIDogmaTrackerRef.current = null;
       setRepeatDrawQueue([]);
       setAchievementQueue([]);
       setAiTraces([]);
@@ -583,6 +603,7 @@ export function App() {
       });
       setHandoffRevealedForKey('');
       setPendingOpponentNotice(null);
+      activeAIDogmaTrackerRef.current = null;
       setRepeatDrawQueue([]);
       setAchievementQueue([]);
       setVictoryHiddenForInspect(false);
@@ -609,17 +630,39 @@ export function App() {
         if (newRepeatDraws.length > 0) {
           enqueueRepeatDraws(newRepeatDraws);
         }
-        if (settings.achievementPopups) {
-          const achNotices = collectAchievementNotices(prev, next);
-          if (achNotices.length > 0) {
-            enqueueAchievements(achNotices);
+        const suppressPopups = next.players.every((p) => p.isAI) && aiAutoMode;
+        const achNotices = !suppressPopups
+          ? collectAchievementNotices(prev, next, settings.achievementPopups)
+          : [];
+        if (achNotices.length > 0) {
+          enqueueAchievements(achNotices);
+        }
+        if (
+          action.type === 'answer_prompt' &&
+          activeAIDogmaTrackerRef.current &&
+          settings.showOpponentMoves !== 'off' &&
+          !suppressPopups
+        ) {
+          const tracker = activeAIDogmaTrackerRef.current;
+          const flushed = flushPendingDogmaNotice(tracker, next);
+          if (flushed.details !== null && flushed.details.length > 0) {
+            setPendingOpponentNotice(trackerToNotice(tracker, flushed.details, next));
+          }
+          if (flushed.done) {
+            activeAIDogmaTrackerRef.current = null;
           }
         }
       } catch (err) {
         console.error('Action rejected:', err);
       }
     },
-    [settings.achievementPopups, enqueueRepeatDraws, enqueueAchievements]
+    [
+      aiAutoMode,
+      settings.achievementPopups,
+      settings.showOpponentMoves,
+      enqueueRepeatDraws,
+      enqueueAchievements,
+    ]
   );
 
   // Track active human viewer across pass-and-play turns
@@ -741,7 +784,12 @@ export function App() {
             />
           )}
 
-          {gameState.phase === 'gameover' && gameState.victory && !victoryHiddenForInspect && (
+          {gameState.phase === 'gameover' &&
+            gameState.victory &&
+            !victoryHiddenForInspect &&
+            pendingOpponentNotice === null &&
+            repeatDrawQueue.length === 0 &&
+            achievementQueue.length === 0 && (
             <VictoryModal
               summary={gameState.victory.summary}
               reason={gameState.victory.reason}
@@ -799,6 +847,7 @@ export function App() {
                 clearAutoMatch();
                 setAutoSavedGame(null);
                 setPendingOpponentNotice(null);
+                activeAIDogmaTrackerRef.current = null;
                 setRepeatDrawQueue([]);
                 setAchievementQueue([]);
                 setVictoryHiddenForInspect(false);
@@ -863,6 +912,7 @@ export function App() {
             setAutoSavedGame(gameState);
           }
           setPendingOpponentNotice(null);
+          activeAIDogmaTrackerRef.current = null;
           setRepeatDrawQueue([]);
           setAchievementQueue([]);
           setVictoryHiddenForInspect(false);
@@ -909,6 +959,7 @@ export function App() {
             });
             setHandoffRevealedForKey('');
             setPendingOpponentNotice(null);
+            activeAIDogmaTrackerRef.current = null;
             setRepeatDrawQueue([]);
             setAchievementQueue([]);
             setAiTraces([]);

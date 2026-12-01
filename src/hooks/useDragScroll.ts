@@ -23,15 +23,15 @@ function isScrollableElement(node: HTMLElement): boolean {
 }
 
 function findScrollableAncestor(start: EventTarget | null, boundary: HTMLElement | null): HTMLElement | null {
-  let node = start instanceof HTMLElement ? start : null;
+  let node: Node | null = start instanceof Node ? start : null;
   while (node && node !== document.body && node !== document.documentElement) {
-    if (isScrollableElement(node)) {
+    if (node instanceof HTMLElement && isScrollableElement(node)) {
       return node;
     }
     if (boundary && node === boundary) {
       return null;
     }
-    node = node.parentElement;
+    node = node.parentNode;
   }
   if (boundary) {
     return null;

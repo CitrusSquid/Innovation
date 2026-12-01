@@ -1,4 +1,4 @@
-import { ALL_COLORS, SPECIAL_ACHIEVEMENTS } from './constants';
+import { ALL_COLORS, COLOR_LABELS, SPECIAL_ACHIEVEMENTS } from './constants';
 import {
   appendLog,
   claimSpecialAchievement,
@@ -9,6 +9,7 @@ import {
   meldCardInstance,
   removeCardFromHand,
   removeCardFromScore,
+  returnCardInstance,
   splayPlayerColor,
   transferCard,
   triggerChainRuleIfNested,
@@ -20,6 +21,7 @@ import {
   normalizeStackSplay,
 } from './splay';
 import type {
+  Age,
   CardAbility,
   CardColor,
   CardInstance,
@@ -271,11 +273,13 @@ export function promptSplayColor(
     ctx.subState = subState;
   }
   const displayCard = cardName ?? ctx.sourceCardName;
+  const splayWord = splayDir === 'aslant' ? 'Aslant' : splayDir[0].toUpperCase() + splayDir.slice(1);
+  const colorHint = allowedColors.length === 1 ? `${COLOR_LABELS[allowedColors[0]]} ` : '';
   state.pendingPrompts.push({
     id: makePromptId(state, ctx, 'splay', execPlayer.id),
     kind: 'choose_color',
     playerId: execPlayer.id,
-    title: isSharing ? `Share (${displayCard})` : `Dogma (${displayCard})`,
+    title: `${isSharing ? `Share (${displayCard})` : `Dogma (${displayCard})`}: Splay ${colorHint}${splayWord}`,
     subtitle: ability.text,
     options: eligibleColors,
     allowSkip: isOptional,
@@ -399,9 +403,12 @@ export function applyMultiZoneWithOrderCheck(
       id: makePromptId(state, ctx, `order_${mode}`, execPlayer.id),
       kind: 'choose_order',
       playerId: execPlayer.id,
-      title: `${cardLabel}: Order ${firstMultiColor} cards to ${mode} (last = ${
+      title: `${getTagPrefix(ctx, execPlayer.id, isDemand)} (${cardLabel}): Order ${firstMultiColor} Cards to ${
+        mode === 'meld' ? 'Meld' : 'Tuck'
+      }`,
+      subtitle: `Click cards in order (#1 = first, #${currentBatch.length} = ${
         mode === 'meld' ? 'top' : 'furthest bottom'
-      })`,
+      }).`,
       cards: currentBatch,
     });
     return 'awaiting_prompt';
@@ -443,6 +450,143 @@ export function resolveMultiOrderPrompt(
   );
   if (tailCards.length > 0) {
     return applyMultiZoneWithOrderCheck(state, ctx, execPlayer, isDemand, tailCards, mode, cardLabel);
+  }
+  return 'completed';
+}
+
+/**
+ * Returns multiple already-removed cards to their Age decks. If >= 2 share an age,
+ * pushes a `choose_order` prompt so the player decides the bottom-of-deck order.
+ */
+export function applyMultiReturnWithOrderCheck(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  execPlayer: PlayerState,
+  isDemand: boolean,
+  cardsToReturn: CardInstance[],
+  cardLabel: string,
+  options?: {
+    summaryPrefix?: string;
+    postReturnAction?: DogmaSubState['postReturnAction'];
+    ability?: CardAbility;
+  }
+): DogmaStepOutcome {
+  if (cardsToReturn.length === 0) {
+    if (options?.summaryPrefix) {
+      logStep(state, ctx, execPlayer.id, isDemand, `${options.summaryPrefix} Returned 0 cards.`);
+    }
+    if (options?.postReturnAction === 'satellites_splay_purple' && options.ability) {
+      return promptSplayColor(state, ctx, execPlayer, isDemand, options.ability, 'up', cardLabel, ['purple']);
+    }
+    return 'completed';
+  }
+
+  const byAge = new Map<Age, CardInstance[]>();
+  for (const c of cardsToReturn) {
+    const arr = byAge.get(c.age) ?? [];
+    arr.push(c);
+    byAge.set(c.age, arr);
+  }
+
+  const remainingMulti: CardInstance[] = [];
+  let firstMultiAge: Age | null = null;
+  const returnedNames: string[] = [];
+
+  for (const [age, group] of byAge.entries()) {
+    if (group.length === 1 || firstMultiAge !== null) {
+      if (group.length === 1) {
+        returnCardInstance(state, group[0]);
+        returnedNames.push(`${group[0].name} [${group[0].age}]`);
+      } else {
+        remainingMulti.push(...group);
+      }
+    } else {
+      firstMultiAge = age;
+      remainingMulti.push(...group);
+    }
+  }
+
+  if (options?.summaryPrefix && firstMultiAge !== null) {
+    if (returnedNames.length > 0) recordChange(ctx, execPlayer.id, isDemand, true);
+    logStep(
+      state,
+      ctx,
+      execPlayer.id,
+      isDemand,
+      `${options.summaryPrefix}${
+        returnedNames.length > 0 ? ` Returned ${returnedNames.join(', ')}.` : ''
+      }`
+    );
+  } else if (returnedNames.length > 0) {
+    recordChange(ctx, execPlayer.id, isDemand, true);
+    logStep(
+      state,
+      ctx,
+      execPlayer.id,
+      isDemand,
+      `${options?.summaryPrefix ? `${options.summaryPrefix} ` : ''}Returned ${returnedNames.join(', ')}.`
+    );
+  }
+
+  if (firstMultiAge !== null) {
+    const currentBatch = remainingMulti.filter((c) => c.age === firstMultiAge);
+    const tailCards = remainingMulti.filter((c) => c.age !== firstMultiAge);
+    ctx.subState = {
+      phase: 'multi_return_order',
+      chosenValue: firstMultiAge,
+      tempCards: tailCards,
+      ...(options?.postReturnAction ? { postReturnAction: options.postReturnAction } : {}),
+    };
+    state.pendingPrompts.push({
+      id: makePromptId(state, ctx, `order_ret_${firstMultiAge}`, execPlayer.id),
+      kind: 'choose_order',
+      playerId: execPlayer.id,
+      title: `${getTagPrefix(ctx, execPlayer.id, isDemand)} (${cardLabel}): Return Age ${firstMultiAge} Cards in Order`,
+      subtitle: `${
+        options?.summaryPrefix ? `${options.summaryPrefix} ` : ''
+      }Choose the return order for Age ${firstMultiAge} (#1 = first / nearer top, #${currentBatch.length} = last / bottom).`,
+      cards: currentBatch,
+    });
+    return 'awaiting_prompt';
+  }
+
+  if (options?.postReturnAction === 'satellites_splay_purple' && options.ability) {
+    return promptSplayColor(state, ctx, execPlayer, isDemand, options.ability, 'up', cardLabel, ['purple']);
+  }
+
+  return 'completed';
+}
+
+export function resolveMultiReturnOrderPrompt(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  prompt: Extract<NonNullable<GameState['pendingPrompts'][number]>, { kind: 'choose_order' }>,
+  action: Extract<TurnAction, { type: 'answer_prompt' }>,
+  execPlayer: PlayerState,
+  isDemand: boolean,
+  tailCards: CardInstance[],
+  cardLabel: string,
+  ability: CardAbility,
+  postReturnAction?: DogmaSubState['postReturnAction']
+): DogmaStepOutcome {
+  const orderedIds = action.orderedCardIds ?? [];
+  const cardMap = new Map(prompt.cards.map((c) => [c.instanceId, c]));
+  if (orderedIds.length !== prompt.cards.length || !orderedIds.every((id) => cardMap.has(id))) {
+    throw new Error('Invalid card order provided.');
+  }
+  const names: string[] = [];
+  for (const id of orderedIds) {
+    const c = cardMap.get(id)!;
+    returnCardInstance(state, c);
+    names.push(`${c.name} [${c.age}]`);
+  }
+  recordChange(ctx, execPlayer.id, isDemand, names.length > 0);
+  logStep(state, ctx, execPlayer.id, isDemand, `Returned in order: ${names.join(', ')}.`);
+  if (tailCards.length > 0 || postReturnAction) {
+    return applyMultiReturnWithOrderCheck(state, ctx, execPlayer, isDemand, tailCards, cardLabel, {
+      postReturnAction,
+      ability,
+    });
   }
   return 'completed';
 }

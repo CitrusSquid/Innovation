@@ -143,13 +143,46 @@ test('Age 3 B026-B035: Engineering, Optics, Machinery, Medicine, Compass, Paper,
   assert.equal(rPap.players[0].scorePile[0].defId, 'B004'); // scored top leaf!
   assert.equal(rPap.players[0].hand.length, 1); // 1 left-splayed color -> 1 [4]
 
-  // B032 Alchemy: red card drawn returns hand; ability 2 melds 1 then scores 1
+  // B032 Alchemy: red card drawn returns hand (choose order for tied ages); ability 2 clearly distinguishes Meld vs Score
   const sAlch = makePlayingState();
   meldCardInstance(sAlch, 'p1', byId('B032', 'p1_alch')); // has 1 tower color
   sAlch.players[0].hand = [byId('B004', 'h1'), byId('B008', 'h2')];
   fillDeck(sAlch, 4, ['B036']); // Colonialism is RED!
   let rAlch = applyAction(sAlch, { type: 'dogma', playerId: 'p1', color: 'blue' });
-  assert.equal(rAlch.players[0].hand.length, 0); // Red returned all hand cards!
+  assert.equal(rAlch.players[0].hand.length, 0); // Red drew & removed all hand cards to return
+  assert.equal(rAlch.pendingPrompts[0]?.kind, 'choose_order');
+  const orderPromptId = rAlch.pendingPrompts[0].id;
+  rAlch = applyAction(rAlch, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: orderPromptId,
+    orderedCardIds: ['B008_h2', 'B004_h1'],
+  });
+  assert.deepEqual(
+    rAlch.decks[1].slice(-2).map((c) => c.instanceId),
+    ['B008_h2', 'B004_h1']
+  );
+  // Ab 2 now prompts to meld one remaining (or empty -> skips cleanly); test Ab 2 explicit titles with 2 cards
+  const sAlch2 = makePlayingState();
+  meldCardInstance(sAlch2, 'p1', byId('B032', 'p1_alch2'));
+  sAlch2.players[0].hand = [byId('B004', 'm1'), byId('B008', 'm2')];
+  fillDeck(sAlch2, 4, ['B040']); // Invention (green, non-red)
+  let rAlch2 = applyAction(sAlch2, { type: 'dogma', playerId: 'p1', color: 'blue' });
+  assert.ok(rAlch2.pendingPrompts[0]?.title.includes('Meld a Card'));
+  rAlch2 = applyAction(rAlch2, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: rAlch2.pendingPrompts[0].id,
+    selectedCardIds: ['B004_m1'],
+  });
+  assert.ok(rAlch2.pendingPrompts[0]?.title.includes('Score a Card'));
+  rAlch2 = applyAction(rAlch2, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: rAlch2.pendingPrompts[0].id,
+    selectedCardIds: ['B008_m2'],
+  });
+  assert.equal(rAlch2.players[0].scorePile[0].instanceId, 'B008_m2');
 
   // B033 Translation: optional meld all score pile + World special achievement
   const sTrans = makePlayingState();
@@ -912,5 +945,94 @@ test('Special Achievement status tracking, dogma claim logging (claimed/junked/a
   claimSpecialAchievement(sElim, 'p2', 'world');
   eliminatePlayer(sElim, 'p2');
   assert.deepEqual(sElim.specialAchievementStatus?.world, { status: 'junked' });
+});
+
+test('Medicine (B029) prompts player choice on tied highest/lowest score cards', () => {
+  // Tied victim highest AND tied attacker lowest -> prompts victim then attacker
+  const sMedTies = makePlayingState(4501);
+  meldCardInstance(sMedTies, 'p1', byId('B029', 'p1_med')); // 2 leaves, 1 coin
+  scoreCardInstance(sMedTies, 'p1', byId('B001', 'p1_low_a'));
+  scoreCardInstance(sMedTies, 'p1', byId('B004', 'p1_low_b'));
+  scoreCardInstance(sMedTies, 'p2', byId('B036', 'p2_hi_a'));
+  scoreCardInstance(sMedTies, 'p2', byId('B037', 'p2_hi_b'));
+
+  let r = applyAction(sMedTies, { type: 'dogma', playerId: 'p1', color: 'yellow' });
+  assert.equal(r.pendingPrompts[0]?.kind, 'choose_cards');
+  assert.equal(r.pendingPrompts[0]?.playerId, 'p2');
+  assert.ok(r.pendingPrompts[0]?.title.includes('Highest'));
+  r = applyAction(r, {
+    type: 'answer_prompt',
+    playerId: 'p2',
+    promptId: r.pendingPrompts[0].id,
+    selectedCardIds: ['B037_p2_hi_b'],
+  });
+
+  assert.equal(r.pendingPrompts[0]?.kind, 'choose_cards');
+  assert.equal(r.pendingPrompts[0]?.playerId, 'p1');
+  assert.ok(r.pendingPrompts[0]?.title.includes('Lowest'));
+  r = applyAction(r, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: r.pendingPrompts[0].id,
+    selectedCardIds: ['B004_p1_low_b'],
+  });
+
+  assert.ok(r.players[0].scorePile.some((c) => c.instanceId === 'B037_p2_hi_b'));
+  assert.ok(!r.players[0].scorePile.some((c) => c.instanceId === 'B004_p1_low_b'));
+  assert.ok(r.players[1].scorePile.some((c) => c.instanceId === 'B004_p1_low_b'));
+  assert.ok(!r.players[1].scorePile.some((c) => c.instanceId === 'B037_p2_hi_b'));
+
+  // Resolve ability 2 junk prompt
+  r = applyAction(r, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: r.pendingPrompts[0].id,
+    selectedValue: 3,
+  });
+  assert.equal(r.pendingPrompts.length, 0);
+});
+
+test('Dogma sub-logs explicitly record draws/melds for Optics, Chemistry, and Atomic Theory', () => {
+  // B027 Optics transfer branch logs Drew & melded
+  const sOpt = makePlayingState(4502);
+  meldCardInstance(sOpt, 'p1', byId('B027', 'p1_opt'));
+  scoreCardInstance(sOpt, 'p1', byId('B001', 'p1_sc'));
+  fillDeck(sOpt, 3, ['B032']); // Alchemy has no Coin
+  const rOpt = applyAction(sOpt, { type: 'dogma', playerId: 'p1', color: 'red' });
+  assert.ok(rOpt.log.some((e) => e.message.includes('Drew & melded ALCHEMY [3]')));
+
+  // B052 Chemistry with multiple score cards still logs Drew & scored [X]
+  const sChem = makePlayingState(4503);
+  meldCardInstance(sChem, 'p1', byId('B052', 'p1_chem')); // only 1 blue card -> Ab 1 skips splay cleanly
+  scoreCardInstance(sChem, 'p1', byId('B001', 'p1_s1'));
+  scoreCardInstance(sChem, 'p1', byId('B004', 'p1_s2'));
+  fillDeck(sChem, 6, ['B056']);
+  let rChem = applyAction(sChem, { type: 'dogma', playerId: 'p1', color: 'blue' });
+  assert.equal(rChem.pendingPrompts[0]?.kind, 'choose_cards');
+  rChem = applyAction(rChem, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: rChem.pendingPrompts[0].id,
+    selectedCardIds: ['B001_p1_s1'],
+  });
+  assert.ok(
+    rChem.log.some((e) => e.message.includes('Drew & scored [6]') && e.message.includes('returned ARCHERY [1]'))
+  );
+
+  // B062 Atomic Theory logs splay prompt clearly and records Drew & melded [7]
+  const sAtom = makePlayingState(4504);
+  meldCardInstance(sAtom, 'p1', byId('B012', 'p1_wri'));
+  meldCardInstance(sAtom, 'p1', byId('B062', 'p1_atom'));
+  fillDeck(sAtom, 7, ['B066']); // Sanitation [7]
+  let rAtom = applyAction(sAtom, { type: 'dogma', playerId: 'p1', color: 'blue' });
+  assert.ok(rAtom.pendingPrompts[0]?.title.includes('Splay Blue Right'));
+  rAtom = applyAction(rAtom, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: rAtom.pendingPrompts[0].id,
+    selectedColor: 'blue',
+  });
+  assert.ok(rAtom.log.some((e) => e.message.includes('Splayed blue right')));
+  assert.ok(rAtom.log.some((e) => e.message.includes('Drew & melded COMBUSTION [7]')));
 });
 

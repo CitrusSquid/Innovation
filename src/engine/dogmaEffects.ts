@@ -11,6 +11,7 @@ import {
   recordDemandTransfer,
   recordRepeatDrawStep,
   resolveMultiOrderPrompt,
+  resolveMultiReturnOrderPrompt,
   transferCardFromHandToZone,
   tryClaimSpecialAchievementFromDogma,
   validateChooseCardsSelection,
@@ -186,7 +187,7 @@ export function startDogmaStep(
           id: makePromptId(state, ctx, 'archery', execPlayer.id),
           kind: 'choose_cards',
           playerId: execPlayer.id,
-          title: `Demand (ARCHERY)`,
+          title: `Demand (ARCHERY): Transfer Highest Card`,
           subtitle: ability.text,
           min: 1,
           max: 1,
@@ -217,7 +218,7 @@ export function startDogmaStep(
         id: makePromptId(state, ctx, 'archery_junk', execPlayer.id),
         kind: 'choose_value',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (ARCHERY)`,
+        title: `${tagPrefix} (ARCHERY): Junk an Achievement`,
         subtitle: ability.text,
         options: availAges,
       });
@@ -540,7 +541,7 @@ export function startDogmaStep(
           id: makePromptId(state, ctx, 'tools1', execPlayer.id),
           kind: 'choose_cards',
           playerId: execPlayer.id,
-          title: `${tagPrefix} (TOOLS)`,
+          title: `${tagPrefix} (TOOLS): Return 3 Cards to Meld [3]`,
           subtitle: ability.text,
           min: 3,
           max: 3,
@@ -561,7 +562,7 @@ export function startDogmaStep(
         id: makePromptId(state, ctx, 'tools2', execPlayer.id),
         kind: 'choose_cards',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (TOOLS)`,
+        title: `${tagPrefix} (TOOLS): Return a [3] to Draw Three [1]s`,
         subtitle: ability.text,
         min: 0,
         max: 1,
@@ -645,7 +646,7 @@ export function startDogmaStep(
         id: makePromptId(state, ctx, 'laws_tuck', execPlayer.id),
         kind: 'choose_cards',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (CODE OF LAWS)`,
+        title: `${tagPrefix} (CODE OF LAWS): Tuck Matching Card`,
         subtitle: ability.text,
         min: 0,
         max: 1,
@@ -768,7 +769,7 @@ export function startDogmaStep(
         id: makePromptId(state, ctx, 'road_meld', execPlayer.id),
         kind: 'choose_cards',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (ROAD BUILDING)`,
+        title: `${tagPrefix} (ROAD BUILDING): Meld 1 or 2 Cards`,
         subtitle: ability.text,
         min: 1,
         max: 2,
@@ -1017,7 +1018,9 @@ export function startDogmaStep(
             ctx,
             execPlayer.id,
             true,
-            `Transferred ${target.name} [${target.age}] to ${actPlayer.name}'s score pile and tucked [${drawRes.drawnFromAge}].`
+            `Transferred ${target.name} [${target.age}] to ${actPlayer.name}'s score pile and tucked ${
+              drawRes.card ? `${drawRes.card.name} [${drawRes.card.age}]` : `[${drawRes.drawnFromAge}]`
+            }.`
           );
           return 'completed';
         }
@@ -1065,12 +1068,12 @@ export function startDogmaStep(
         id: makePromptId(state, ctx, 'phil', execPlayer.id),
         kind: 'choose_cards',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (${cardName})`,
+        title: `${tagPrefix} (${cardName}): Score a Card`,
         subtitle: ability.text,
         min: 0,
         max: 1,
         candidates: execPlayer.hand,
-        sourceLabel: 'Your Hand',
+        sourceLabel: 'Your Hand (choose 1 to score)',
         allowSkip: true,
         skipLabel: 'Score Nothing',
       });
@@ -1152,7 +1155,7 @@ export function resolveDogmaPromptAnswer(
     validateChooseCardsSelection(prompt, selectedIds);
   }
 
-  // Multi-card meld/tuck order prompt continuation
+  // Multi-card meld/tuck/return order prompt continuation
   if (phase === 'multi_meld_order' || phase === 'multi_tuck_order') {
     if (prompt.kind !== 'choose_order') {
       throw new Error('Expected choose_order prompt.');
@@ -1168,6 +1171,24 @@ export function resolveDogmaPromptAnswer(
       mode,
       prevSubState?.tempCards ?? [],
       stepCardName
+    );
+  }
+
+  if (phase === 'multi_return_order') {
+    if (prompt.kind !== 'choose_order') {
+      throw new Error('Expected choose_order prompt.');
+    }
+    return resolveMultiReturnOrderPrompt(
+      state,
+      ctx,
+      prompt,
+      action,
+      execPlayer,
+      isDemand,
+      prevSubState?.tempCards ?? [],
+      stepCardName,
+      ability,
+      prevSubState?.postReturnAction
     );
   }
 
@@ -1398,7 +1419,7 @@ export function resolveDogmaPromptAnswer(
         id: makePromptId(state, ctx, 'laws_splay', execPlayer.id),
         kind: 'choose_yes_no',
         playerId: execPlayer.id,
-        title: `${execPlayer.id !== ctx.activatingPlayerId && !isDemand ? 'Share' : 'Dogma'} (CODE OF LAWS)`,
+        title: `${execPlayer.id !== ctx.activatingPlayerId && !isDemand ? 'Share' : 'Dogma'} (CODE OF LAWS): Splay ${card.color[0].toUpperCase() + card.color.slice(1)} Left`,
         subtitle: `Tucked ${card.name} [${card.age}]. You may splay ${card.color} left.`,
         confirmLabel: `Splay ${card.color} Left`,
         declineLabel: "Don't Splay",
@@ -1468,7 +1489,7 @@ export function resolveDogmaPromptAnswer(
             id: makePromptId(state, ctx, 'road_xfer', execPlayer.id),
             kind: 'choose_option',
             playerId: execPlayer.id,
-            title: `${execPlayer.id !== ctx.activatingPlayerId && !isDemand ? 'Share' : 'Dogma'} (ROAD BUILDING)`,
+            title: `${execPlayer.id !== ctx.activatingPlayerId && !isDemand ? 'Share' : 'Dogma'} (ROAD BUILDING): Transfer Top Red Card`,
             subtitle: 'If you transfer your top Red card to another player\'s board, you meld that player\'s top Green card.',
             options: [
               ...others.map((opp) => {
@@ -1679,7 +1700,9 @@ export function resolveDogmaPromptAnswer(
         ctx,
         execPlayer.id,
         true,
-        `Transferred ${target.name} [${target.age}] to ${actPlayer.name}'s score pile and tucked [${drawRes.drawnFromAge}].`
+        `Transferred ${target.name} [${target.age}] to ${actPlayer.name}'s score pile and tucked ${
+          drawRes.card ? `${drawRes.card.name} [${drawRes.card.age}]` : `[${drawRes.drawnFromAge}]`
+        }.`
       );
       return 'completed';
     }

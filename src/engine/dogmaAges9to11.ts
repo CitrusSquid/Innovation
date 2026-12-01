@@ -1,5 +1,6 @@
 import { ALL_AGES, ALL_COLORS, ALL_FUNCTIONAL_ICONS, ICON_LABELS } from './constants';
 import {
+  applyMultiReturnWithOrderCheck,
   drawMultiple,
   enqueueSelfExecute,
   findCardOwnerBoard,
@@ -87,7 +88,7 @@ function finishCompositesScorePart(
     id: makePromptId(state, ctx, 'comp_s', victim.id),
     kind: 'choose_cards',
     playerId: victim.id,
-    title: `Demand (COMPOSITES)`,
+    title: `Demand (COMPOSITES): Transfer Highest Score Card`,
     subtitle: ability.text,
     min: 1,
     max: 1,
@@ -175,7 +176,7 @@ function finishEcologyScoreAndDraw(
     id: makePromptId(state, ctx, 'eco_s', execPlayer.id),
     kind: 'choose_cards',
     playerId: execPlayer.id,
-    title: `${getTagPrefix(ctx, execPlayer.id, isDemand)} (ECOLOGY)`,
+    title: `${getTagPrefix(ctx, execPlayer.id, isDemand)} (ECOLOGY): Score a Card`,
     subtitle: ability.text,
     min: 1,
     max: 1,
@@ -416,7 +417,7 @@ export function startDogmaStepAges9to11(
         id: makePromptId(state, ctx, 'fiss_r', execPlayer.id),
         kind: 'choose_cards',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (FISSION)`,
+        title: `${tagPrefix} (FISSION): Return a Top Card`,
         subtitle: ability.text,
         min: 1,
         max: 1,
@@ -559,13 +560,17 @@ export function startDogmaStepAges9to11(
     // (9) SATELLITES [Green] B091
     case 'B091': {
       if (ability.index === 1) {
-        const retCount = execPlayer.hand.length;
-        for (const c of [...execPlayer.hand]) {
-          returnCardInstance(state, removeCardFromHand(execPlayer, c.instanceId));
+        if (execPlayer.hand.length === 0) {
+          logStep(state, ctx, execPlayer.id, isDemand, 'Returned all 0 card(s) from hand.');
+          return promptSplayColor(state, ctx, execPlayer, isDemand, ability, 'up', cardName, ['purple']);
         }
-        recordChange(ctx, execPlayer.id, isDemand, retCount > 0);
-        logStep(state, ctx, execPlayer.id, isDemand, `Returned all ${retCount} card(s) from hand.`);
-        return promptSplayColor(state, ctx, execPlayer, isDemand, ability, 'up', cardName, ['purple']);
+        const toReturn = [...execPlayer.hand].map((c) =>
+          removeCardFromHand(execPlayer, c.instanceId)
+        );
+        return applyMultiReturnWithOrderCheck(state, ctx, execPlayer, isDemand, toReturn, 'SATELLITES', {
+          postReturnAction: 'satellites_splay_purple',
+          ability,
+        });
       }
       if (ability.index === 2) {
         const res = drawMultiple(state, execPlayer.id, 3, 8, 'hand');
@@ -591,7 +596,7 @@ export function startDogmaStepAges9to11(
         id: makePromptId(state, ctx, 'sat_m', execPlayer.id),
         kind: 'choose_cards',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (SATELLITES)`,
+        title: `${tagPrefix} (SATELLITES): Meld & Self-Execute a Card`,
         subtitle: ability.text,
         min: 1,
         max: 1,
@@ -797,7 +802,7 @@ export function startDogmaStepAges9to11(
           id: makePromptId(state, ctx, 'glob', execPlayer.id),
           kind: 'choose_cards',
           playerId: execPlayer.id,
-          title: `Demand (GLOBALIZATION)`,
+          title: `Demand (GLOBALIZATION): Return Top Leaf Card`,
           subtitle: ability.text,
           min: 1,
           max: 1,
@@ -844,7 +849,7 @@ export function startDogmaStepAges9to11(
           id: makePromptId(state, ctx, 'stem', execPlayer.id),
           kind: 'choose_yes_no',
           playerId: execPlayer.id,
-          title: `${tagPrefix} (STEM CELLS)`,
+          title: `${tagPrefix} (STEM CELLS): Score All Hand Cards`,
           subtitle: ability.text,
           confirmLabel: 'Score All Hand Cards',
           declineLabel: 'Decline',
@@ -921,7 +926,7 @@ export function startDogmaStepAges9to11(
         id: makePromptId(state, ctx, 'selfsrv', execPlayer.id),
         kind: 'choose_cards',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (SELF SERVICE)`,
+        title: `${tagPrefix} (SELF SERVICE): Self-Execute Top Card`,
         subtitle: ability.text,
         min: 1,
         max: 1,
@@ -961,7 +966,7 @@ export function startDogmaStepAges9to11(
           id: makePromptId(state, ctx, 'bio', execPlayer.id),
           kind: 'choose_cards',
           playerId: execPlayer.id,
-          title: `${tagPrefix} (BIOENGINEERING)`,
+          title: `${tagPrefix} (BIOENGINEERING): Score Opponent Leaf Card`,
           subtitle: ability.text,
           min: 1,
           max: 1,
@@ -1012,7 +1017,10 @@ export function startDogmaStepAges9to11(
         ctx,
         execPlayer.id,
         isDemand,
-        `Drew & melded ${[d1.card, d2.card].filter(Boolean).map((c) => c!.name).join(', ')}.`
+        `Drew & melded ${[d1.card, d2.card]
+          .filter(Boolean)
+          .map((c) => `${c!.name} [${c!.age}]`)
+          .join(', ')}.`
       );
       if (d2.card) {
         if (enqueueSelfExecute(state, ctx, execPlayer, d2.card)) return 'gameover';
@@ -1165,7 +1173,7 @@ export function startDogmaStepAges9to11(
         id: makePromptId(state, ctx, 'nfc_se', execPlayer.id),
         kind: 'choose_cards',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (NEAR-FIELD COMM)`,
+        title: `${tagPrefix} (NEAR-FIELD COMM): Self-Execute Highest Score Card`,
         subtitle: ability.text,
         min: 1,
         max: 1,
@@ -1384,7 +1392,7 @@ export function startDogmaStepAges9to11(
         id: makePromptId(state, ctx, 'clim_2', execPlayer.id),
         kind: 'choose_cards',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (CLIMATOLOGY)`,
+        title: `${tagPrefix} (CLIMATOLOGY): Return Top Card`,
         subtitle: ability.text,
         min: 1,
         max: 1,
