@@ -22,10 +22,10 @@ import {
   ALL_AGES,
   ALL_COLORS,
   COLOR_LABELS,
-  ICON_LABELS,
   SPECIAL_ACHIEVEMENTS,
 } from '../engine/constants';
 import { getStackVisibleIcons } from '../engine/splay';
+import { useIconNaming } from '../contexts/IconNamingContext';
 import {
   clearAutoMatch,
   deleteSaveSlot,
@@ -66,11 +66,107 @@ import {
   getZeroSelectionSkipLabels,
   sortCardsByAge,
   type CardAgeSortOrder,
+  type DogmaParticipantStatus,
 } from '../engine/uiHelpers';
 import { CardTile, groupCountByAge } from './CardView';
 import { COLOR_THEMES, ColorShapeMark, IconGlyph } from './IconGlyph';
 import { OfflineExportButton } from './OfflineExportButton';
 import { downloadTextFile } from '../utils/offlineExport';
+
+const DOGMA_PARTICIPANT_TONE_CLASSES: Record<
+  DogmaParticipantStatus['highlight'],
+  { box: string; text: string }
+> = {
+  blue: {
+    box: 'bg-[#38BDF8]/20 border-[#7DD3FC]/85',
+    text: 'text-[#BAE6FD]',
+  },
+  yellow: {
+    box: 'bg-[#EAB308]/18 border-[#EAB308]/65',
+    text: 'text-[#FDE047]/90',
+  },
+  red: {
+    box: 'bg-[#F87171]/22 border-[#FCA5A5]/85',
+    text: 'text-[#FECACA]',
+  },
+};
+
+const DogmaParticipantsList: React.FC<{
+  participants: DogmaParticipantStatus[];
+  featuredIcon: FunctionalIcon;
+  desktopLayout?: 'column' | 'grid';
+  stopClickPropagation?: boolean;
+}> = ({
+  participants,
+  featuredIcon,
+  desktopLayout = 'column',
+  stopClickPropagation = false,
+}) => {
+  const stopProps = stopClickPropagation
+    ? { onClick: (e: React.MouseEvent) => e.stopPropagation() }
+    : {};
+
+  return (
+    <>
+      {/* Mobile: compact 2-column strip below the card */}
+      <div className="sm:hidden grid grid-cols-2 gap-1 w-full" {...stopProps}>
+        {participants.map((p) => {
+          const tone = DOGMA_PARTICIPANT_TONE_CLASSES[p.highlight];
+          return (
+            <div
+              key={p.playerId}
+              className={`rounded border px-1.5 py-1 flex items-center justify-between gap-1 text-[10px] leading-tight ${tone.box}`}
+            >
+              <span className="font-semibold text-[#F5EFE2] truncate min-w-0">
+                {p.playerName}
+              </span>
+              <span className="inline-flex items-center gap-1 shrink-0 font-mono-num">
+                <span className="inline-flex items-center gap-0.5 text-[#F5EFE2]">
+                  <IconGlyph slot={featuredIcon} size={12} />
+                  {p.iconCount}
+                </span>
+                <span className={`font-semibold ${tone.text}`}>{p.shortStatus}</span>
+              </span>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Desktop: column beside single card, or grid below multi-card splayed stack */}
+      <div
+        className={
+          desktopLayout === 'column'
+            ? 'hidden sm:flex sm:flex-col sm:w-[220px] shrink-0 gap-1.5'
+            : `hidden sm:grid ${
+                participants.length === 3 ? 'sm:grid-cols-3 max-w-2xl' : 'sm:grid-cols-2 max-w-lg'
+              } w-full mx-auto gap-1.5`
+        }
+        {...stopProps}
+      >
+        {participants.map((p) => {
+          const tone = DOGMA_PARTICIPANT_TONE_CLASSES[p.highlight];
+          return (
+            <div
+              key={p.playerId}
+              className={`rounded-lg border px-2.5 py-2 flex items-center justify-between gap-2 ${tone.box}`}
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[#F5EFE2] truncate">
+                  {p.playerName}
+                </div>
+                <div className={`text-[11px] font-medium ${tone.text}`}>{p.statusLabel}</div>
+              </div>
+              <div className="inline-flex items-center gap-1 font-mono-num text-xs font-bold text-[#F5EFE2] shrink-0">
+                <IconGlyph slot={featuredIcon} size={17} />
+                <span>{p.iconCount}</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
+};
 
 export const DogmaPromptModal: React.FC<{
   prompt: PendingPrompt | null;
@@ -79,6 +175,7 @@ export const DogmaPromptModal: React.FC<{
   onAnswer: (action: TurnAction) => void;
   onInspectBoard?: () => void;
 }> = ({ prompt, viewerId, board, onAnswer, onInspectBoard }) => {
+  const { formatText } = useIconNaming();
   const [selectedCardIds, setSelectedCardIds] = useState<string[]>([]);
   const [orderedIds, setOrderedIds] = useState<string[]>([]);
   const [confirmingSkip, setConfirmingSkip] = useState(false);
@@ -122,9 +219,13 @@ export const DogmaPromptModal: React.FC<{
         <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-xl bg-[#27201B] border border-[#C88A1E] p-5 text-[#F5EFE2] shadow-2xl space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h2 className="font-display text-lg font-bold text-[#F6C945]">{prompt.title}</h2>
+              <h2 className="font-display text-lg font-bold text-[#F6C945]">
+                {formatText(prompt.title)}
+              </h2>
               {prompt.subtitle && (
-                <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">{prompt.subtitle}</p>
+                <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">
+                  {formatText(prompt.subtitle)}
+                </p>
               )}
             </div>
             {inspectButton}
@@ -240,16 +341,20 @@ export const DogmaPromptModal: React.FC<{
           <div className="p-5 pb-3 border-b border-[#D9C7A3]/15 shrink-0">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <h2 className="font-display text-lg font-bold text-[#F6C945]">{prompt.title}</h2>
+                <h2 className="font-display text-lg font-bold text-[#F6C945]">
+                  {formatText(prompt.title)}
+                </h2>
                 {prompt.subtitle && (
-                  <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">{prompt.subtitle}</p>
+                  <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">
+                    {formatText(prompt.subtitle)}
+                  </p>
                 )}
               </div>
               {inspectButton}
             </div>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#C8B9A6] font-mono-num">
               <span>
-                {prompt.sourceLabel}
+                {formatText(prompt.sourceLabel)}
                 {isMultiOrder ? ' · Click in order (#1 = top → bottom)' : ''}
               </span>
               <div className="flex items-center gap-2 shrink-0">
@@ -386,9 +491,13 @@ export const DogmaPromptModal: React.FC<{
         <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-xl bg-[#27201B] border border-[#C88A1E] p-5 text-[#F5EFE2] shadow-2xl space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h2 className="font-display text-lg font-bold text-[#F6C945]">{prompt.title}</h2>
+              <h2 className="font-display text-lg font-bold text-[#F6C945]">
+                {formatText(prompt.title)}
+              </h2>
               {prompt.subtitle && (
-                <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">{prompt.subtitle}</p>
+                <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">
+                  {formatText(prompt.subtitle)}
+                </p>
               )}
             </div>
             {inspectButton}
@@ -439,9 +548,13 @@ export const DogmaPromptModal: React.FC<{
         <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-xl bg-[#27201B] border border-[#C88A1E] p-5 text-[#F5EFE2] shadow-2xl space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h2 className="font-display text-lg font-bold text-[#F6C945]">{prompt.title}</h2>
+              <h2 className="font-display text-lg font-bold text-[#F6C945]">
+                {formatText(prompt.title)}
+              </h2>
               {prompt.subtitle && (
-                <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">{prompt.subtitle}</p>
+                <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">
+                  {formatText(prompt.subtitle)}
+                </p>
               )}
             </div>
             {inspectButton}
@@ -481,9 +594,13 @@ export const DogmaPromptModal: React.FC<{
         <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-xl bg-[#27201B] border border-[#C88A1E] p-5 text-[#F5EFE2] shadow-2xl space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h2 className="font-display text-lg font-bold text-[#F6C945]">{prompt.title}</h2>
+              <h2 className="font-display text-lg font-bold text-[#F6C945]">
+                {formatText(prompt.title)}
+              </h2>
               {prompt.subtitle && (
-                <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">{prompt.subtitle}</p>
+                <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">
+                  {formatText(prompt.subtitle)}
+                </p>
               )}
             </div>
             {inspectButton}
@@ -503,9 +620,11 @@ export const DogmaPromptModal: React.FC<{
                 }
                 className="w-full min-h-[48px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] px-4 py-2.5 text-left hover:border-[#F6C945] cursor-pointer space-y-0.5"
               >
-                <div className="text-sm font-semibold text-[#F5EFE2]">{opt.label}</div>
+                <div className="text-sm font-semibold text-[#F5EFE2]">{formatText(opt.label)}</div>
                 {opt.description && (
-                  <div className="text-xs text-[#C8B9A6] font-mono-num">{opt.description}</div>
+                  <div className="text-xs text-[#C8B9A6] font-mono-num">
+                    {formatText(opt.description)}
+                  </div>
                 )}
               </button>
             ))}
@@ -537,9 +656,13 @@ export const DogmaPromptModal: React.FC<{
         <div className="w-full sm:max-w-3xl max-h-[88vh] flex flex-col rounded-t-2xl sm:rounded-xl bg-[#27201B] border border-[#C88A1E] text-[#F5EFE2] shadow-2xl overflow-hidden">
           <div className="p-5 pb-3 border-b border-[#D9C7A3]/15 flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h2 className="font-display text-lg font-bold text-[#F6C945]">{prompt.title}</h2>
+              <h2 className="font-display text-lg font-bold text-[#F6C945]">
+                {formatText(prompt.title)}
+              </h2>
               {prompt.subtitle && (
-                <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">{prompt.subtitle}</p>
+                <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">
+                  {formatText(prompt.subtitle)}
+                </p>
               )}
               <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-[#C8B9A6]">
@@ -1054,11 +1177,12 @@ const STACK_SPLAY_TEXT: Record<ColorStack['splay'], string> = {
 export const CardInspectorModal: React.FC<{
   card?: CardInstance | null;
   stack?: ColorStack | null;
+  dogmaParticipants?: DogmaParticipantStatus[];
   onDogma?: () => void;
   onMeld?: () => void;
   meldLabel?: string;
   onClose: () => void;
-}> = ({ card, stack, onDogma, onMeld, meldLabel = 'Meld', onClose }) => {
+}> = ({ card, stack, dogmaParticipants, onDogma, onMeld, meldLabel = 'Meld', onClose }) => {
   const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
   const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
 
@@ -1080,15 +1204,24 @@ export const CardInspectorModal: React.FC<{
 
   const activeCardId = hoveredCardId ?? focusedCardId;
   const stackIcons = stack ? getStackVisibleIcons(stack) : null;
+  const topStackCard =
+    stack && stack.cards.length > 0 ? stack.cards[stack.cards.length - 1] : null;
   const examinedCard =
     card ??
     (stack
       ? (activeCardId
           ? stack.cards.find((c) => c.instanceId === activeCardId)
-          : stack.cards[stack.cards.length - 1]) ?? null
+          : topStackCard) ?? null
       : null);
 
   const isMultiStack = Boolean(stack && stack.cards.length >= 2);
+  const showDogmaParticipants = Boolean(
+    stack &&
+      topStackCard &&
+      dogmaParticipants &&
+      dogmaParticipants.length > 0 &&
+      (!activeCardId || activeCardId === topStackCard.instanceId)
+  );
   const nonZeroStackIcons = stackIcons
     ? (Object.keys(stackIcons) as FunctionalIcon[]).filter((ic) => stackIcons[ic] > 0)
     : [];
@@ -1103,7 +1236,11 @@ export const CardInspectorModal: React.FC<{
     >
       <div
         className={`w-full ${
-          isMultiStack ? 'sm:max-w-4xl' : 'sm:max-w-md'
+          isMultiStack
+            ? 'sm:max-w-4xl'
+            : showDogmaParticipants
+            ? 'sm:max-w-2xl'
+            : 'sm:max-w-md'
         } max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl bg-[#27201B] border border-[#C88A1E] p-4 sm:p-5 text-[#F5EFE2] shadow-2xl space-y-3`}
       >
         <div className="text-center space-y-1">
@@ -1133,22 +1270,47 @@ export const CardInspectorModal: React.FC<{
         </div>
 
         {stack && stack.cards.length >= 2 && (
-          <SplayedPileVisual
-            stack={stack}
-            focusedCardId={focusedCardId}
-            hoveredCardId={hoveredCardId}
-            onSelectCard={(clicked) => setFocusedCardId(clicked.instanceId)}
-            onClearFocus={() => setFocusedCardId(null)}
-            onHoverCard={setHoveredCardId}
-          />
+          <>
+            <SplayedPileVisual
+              stack={stack}
+              focusedCardId={focusedCardId}
+              hoveredCardId={hoveredCardId}
+              onSelectCard={(clicked) => setFocusedCardId(clicked.instanceId)}
+              onClearFocus={() => setFocusedCardId(null)}
+              onHoverCard={setHoveredCardId}
+            />
+            {showDogmaParticipants && topStackCard && dogmaParticipants && (
+              <DogmaParticipantsList
+                participants={dogmaParticipants}
+                featuredIcon={topStackCard.featuredIcon}
+                desktopLayout="grid"
+                stopClickPropagation
+              />
+            )}
+          </>
         )}
 
         {stack && stack.cards.length === 1 && (
-          <div className="flex justify-center">
-            <div onClick={(e) => e.stopPropagation()} className="cursor-default">
-              <CardTile card={stack.cards[0]} />
+          showDogmaParticipants && topStackCard && dogmaParticipants ? (
+            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-center gap-2.5 sm:gap-4">
+              <div className="w-full sm:flex-1 sm:min-w-0 flex justify-center">
+                <div onClick={(e) => e.stopPropagation()} className="cursor-default">
+                  <CardTile card={stack.cards[0]} />
+                </div>
+              </div>
+              <DogmaParticipantsList
+                participants={dogmaParticipants}
+                featuredIcon={topStackCard.featuredIcon}
+                stopClickPropagation
+              />
             </div>
-          </div>
+          ) : (
+            <div className="flex justify-center">
+              <div onClick={(e) => e.stopPropagation()} className="cursor-default">
+                <CardTile card={stack.cards[0]} />
+              </div>
+            </div>
+          )
         )}
 
         {card && (
@@ -1201,7 +1363,9 @@ export const CardInspectorModal: React.FC<{
   );
 };
 
-export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => (
+export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const { formatText } = useIconNaming();
+  return (
   <div
     className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-black/75 p-0 sm:p-4"
     role="dialog"
@@ -1341,7 +1505,7 @@ export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => (
           <ul className="mt-1.5 list-disc pl-5 space-y-1">
             {Object.values(SPECIAL_ACHIEVEMENTS).map((sa) => (
               <li key={sa.id}>
-                <strong>{sa.name}</strong>: {sa.description}
+                <strong>{sa.name}</strong>: {formatText(sa.description)}
               </li>
             ))}
           </ul>
@@ -1359,7 +1523,8 @@ export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => (
       </div>
     </div>
   </div>
-);
+  );
+};
 
 export const SaveLoadModal: React.FC<{
   currentState: GameState | null;
@@ -1682,6 +1847,7 @@ export const SaveLoadModal: React.FC<{
 };
 
 export const CardBrowserModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const { formatText } = useIconNaming();
   const [selectedAge, setSelectedAge] = useState<'all' | Age>('all');
   const [selectedColor, setSelectedColor] = useState<'all' | CardColor>('all');
   const [search, setSearch] = useState('');
@@ -1701,10 +1867,13 @@ export const CardBrowserModal: React.FC<{ onClose: () => void }> = ({ onClose })
       return (
         c.name.toLowerCase().includes(q) ||
         c.defId.toLowerCase().includes(q) ||
-        c.abilities.some((ab) => ab.text.toLowerCase().includes(q))
+        c.abilities.some(
+          (ab) =>
+            ab.text.toLowerCase().includes(q) || formatText(ab.text).toLowerCase().includes(q)
+        )
       );
     });
-  }, [cardInstances, selectedAge, selectedColor, search]);
+  }, [cardInstances, selectedAge, selectedColor, search, formatText]);
 
   return (
     <>
@@ -2276,15 +2445,6 @@ export const AboutModal: React.FC<{
   );
 };
 
-export interface DogmaParticipantStatus {
-  playerId: string;
-  playerName: string;
-  iconCount: number;
-  highlight: 'blue' | 'yellow' | 'red';
-  shortStatus: string;
-  statusLabel: string;
-}
-
 export interface OpponentMoveNotice {
   id: string;
   actorName: string;
@@ -2302,6 +2462,7 @@ export const OpponentMoveModal: React.FC<{
   notice: OpponentMoveNotice | null;
   onDismiss: () => void;
 }> = ({ notice, onDismiss }) => {
+  const { formatText } = useIconNaming();
   if (!notice) return null;
 
   const hasDogmaList = Boolean(
@@ -2310,24 +2471,6 @@ export const OpponentMoveModal: React.FC<{
       notice.dogmaParticipants &&
       notice.dogmaParticipants.length > 0
   );
-
-  const highlightToneClasses: Record<
-    DogmaParticipantStatus['highlight'],
-    { box: string; text: string }
-  > = {
-    blue: {
-      box: 'bg-[#38BDF8]/20 border-[#7DD3FC]/85',
-      text: 'text-[#BAE6FD]',
-    },
-    yellow: {
-      box: 'bg-[#EAB308]/18 border-[#EAB308]/65',
-      text: 'text-[#FDE047]/90',
-    },
-    red: {
-      box: 'bg-[#F87171]/22 border-[#FCA5A5]/85',
-      text: 'text-[#FECACA]',
-    },
-  };
 
   return (
     <div
@@ -2355,59 +2498,10 @@ export const OpponentMoveModal: React.FC<{
               <CardTile card={notice.card} />
             </div>
 
-            {/* Mobile: compact small strip below the card */}
-            <div className="sm:hidden grid grid-cols-2 gap-1">
-              {notice.dogmaParticipants.map((p) => {
-                const tone = highlightToneClasses[p.highlight];
-                return (
-                  <div
-                    key={p.playerId}
-                    className={`rounded border px-1.5 py-1 flex items-center justify-between gap-1 text-[10px] leading-tight ${tone.box}`}
-                  >
-                    <span className="font-semibold text-[#F5EFE2] truncate min-w-0">
-                      {p.playerName}
-                    </span>
-                    <span className="inline-flex items-center gap-1 shrink-0 font-mono-num">
-                      <span className="inline-flex items-center gap-0.5 text-[#F5EFE2]">
-                        <IconGlyph slot={notice.featuredIcon!} size={12} />
-                        {p.iconCount}
-                      </span>
-                      <span className={`font-semibold ${tone.text}`}>{p.shortStatus}</span>
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Desktop: structured vertical list to the right of the card */}
-            <div className="hidden sm:flex sm:flex-col sm:w-[220px] shrink-0 gap-1.5">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#C8B9A6] pb-1 border-b border-[#D9C7A3]/15">
-                <IconGlyph slot={notice.featuredIcon} size={16} />
-                <span>Icon Counts &amp; Effects</span>
-              </div>
-              {notice.dogmaParticipants.map((p) => {
-                const tone = highlightToneClasses[p.highlight];
-                return (
-                  <div
-                    key={p.playerId}
-                    className={`rounded-lg border px-2.5 py-2 flex items-center justify-between gap-2 ${tone.box}`}
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-[#F5EFE2] truncate">
-                        {p.playerName}
-                      </div>
-                      <div className={`text-[11px] font-medium ${tone.text}`}>
-                        {p.statusLabel}
-                      </div>
-                    </div>
-                    <div className="inline-flex items-center gap-1 font-mono-num text-xs font-bold text-[#F5EFE2] shrink-0">
-                      <IconGlyph slot={notice.featuredIcon!} size={17} />
-                      <span>{p.iconCount}</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <DogmaParticipantsList
+              participants={notice.dogmaParticipants}
+              featuredIcon={notice.featuredIcon}
+            />
           </div>
         ) : (
           notice.card && (
@@ -2446,7 +2540,7 @@ export const OpponentMoveModal: React.FC<{
           <div className="rounded-lg border border-[#D9C7A3]/15 bg-[#1C1714] p-3 space-y-1 text-xs text-[#D9C7A3] max-h-28 sm:max-h-36 overflow-y-auto">
             {notice.details.map((line, i) => (
               <p key={i} className="leading-snug">
-                {line}
+                {formatText(line)}
               </p>
             ))}
           </div>
@@ -2463,6 +2557,7 @@ export const RepeatDrawModal: React.FC<{
   remainingCount: number;
   onDismiss: () => void;
 }> = ({ event, remainingCount, onDismiss }) => {
+  const { formatText } = useIconNaming();
   if (!event) return null;
 
   return (
@@ -2489,7 +2584,7 @@ export const RepeatDrawModal: React.FC<{
                   : 'border-[#D9C7A3]/25 bg-[#1C1714] text-[#D9C7A3]'
               }`}
             >
-              {event.badge}
+              {formatText(event.badge)}
             </span>
           </div>
         </div>
@@ -2499,7 +2594,7 @@ export const RepeatDrawModal: React.FC<{
         </div>
 
         <div className="rounded-lg border border-[#D9C7A3]/15 bg-[#1C1714] px-3 py-2 text-xs text-[#D9C7A3] text-center leading-snug">
-          {event.outcomeText}
+          {formatText(event.outcomeText)}
         </div>
 
         <p className="text-center text-[11px] text-[#9E8F7E]">
@@ -2520,6 +2615,7 @@ export const AchievementsWonModal: React.FC<{
   target: AchievementsWonTarget | null;
   onClose: () => void;
 }> = ({ target, onClose }) => {
+  const { formatText } = useIconNaming();
   if (!target) return null;
 
   return (
@@ -2574,7 +2670,7 @@ export const AchievementsWonModal: React.FC<{
                   </div>
                   {ach.kind === 'special' && (
                     <div className="text-[11px] text-[#C8B9A6] mt-0.5">
-                      {SPECIAL_ACHIEVEMENTS[ach.specialId!].description}
+                      {formatText(SPECIAL_ACHIEVEMENTS[ach.specialId!].description)}
                     </div>
                   )}
                 </div>
@@ -2701,6 +2797,7 @@ export const SpecialAchievementsModal: React.FC<{
   view: PlayerView;
   onClose: () => void;
 }> = ({ open, view, onClose }) => {
+  const { formatText } = useIconNaming();
   if (!open) return null;
 
   const sortedSpecials = getSortedSpecialAchievements(
@@ -2757,7 +2854,9 @@ export const SpecialAchievementsModal: React.FC<{
                     : 'Junked'}
                 </span>
               </div>
-              <p className="mt-0.5 text-[11px] text-[#D9C7A3] leading-snug">{sa.description}</p>
+              <p className="mt-0.5 text-[11px] text-[#D9C7A3] leading-snug">
+                {formatText(sa.description)}
+              </p>
               <p className="mt-0.5 text-[10.5px] font-mono-num text-[#B8A996]">
                 Card: {sa.altCardName} [{sa.altCardAge}]
               </p>
@@ -2781,6 +2880,7 @@ export const AchievementPopupModal: React.FC<{
   notice: AchievementPopupNotice | null;
   onDismiss: () => void;
 }> = ({ notice, onDismiss }) => {
+  const { formatText } = useIconNaming();
   if (!notice) return null;
 
   return (
@@ -2799,7 +2899,7 @@ export const AchievementPopupModal: React.FC<{
           {notice.playerName}
         </div>
         <h2 className="font-display text-lg font-bold text-[#F6C945]">{notice.title}</h2>
-        {notice.subtitle && <p className="text-xs text-[#D9C7A3]">{notice.subtitle}</p>}
+        {notice.subtitle && <p className="text-xs text-[#D9C7A3]">{formatText(notice.subtitle)}</p>}
         <p className="pt-1 text-[11px] text-[#9E8F7E]">Click anywhere to continue</p>
       </div>
     </div>

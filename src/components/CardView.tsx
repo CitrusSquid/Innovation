@@ -18,6 +18,7 @@ import type {
   SplayDirection,
 } from '../engine/types';
 import { COLOR_THEMES, ColorShapeMark, IconGlyph } from './IconGlyph';
+import { useIconNaming } from '../contexts/IconNamingContext';
 
 const SPLAY_LABELS: Record<SplayDirection, string> = {
   none: 'Unsplayed',
@@ -264,6 +265,8 @@ export const AbilityRows: React.FC<{
   cardSize?: CardSizeMode;
   ultraCompact?: boolean;
 }> = ({ abilities, defId, color, mode = 'full', cardSize = 'small', ultraCompact = false }) => {
+  const { formatText } = useIconNaming();
+
   if (abilities.length === 0) {
     const isDense = mode !== 'full';
     return (
@@ -329,7 +332,8 @@ export const AbilityRows: React.FC<{
   return (
     <div className={isDense ? 'space-y-0.5' : 'space-y-2'}>
       {abilities.map((ab) => {
-        const demandBody = ab.text.replace(/^I DEMAND\s*/i, '');
+        const displayText = formatText(ab.text);
+        const demandBody = displayText.replace(/^I DEMAND\s*/i, '');
         return (
           <div
             key={ab.index}
@@ -355,7 +359,7 @@ export const AbilityRows: React.FC<{
                   <span>{demandBody}</span>
                 </>
               ) : (
-                <span>{ab.text}</span>
+                <span>{displayText}</span>
               )}
             </span>
           </div>

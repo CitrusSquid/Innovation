@@ -9,10 +9,12 @@ import { clearAutoMatch, loadAutoMatch, saveAutoMatch } from './engine/storage';
 import { chooseActionForBackend } from './engine/tdWeights';
 import {
   collectAchievementNotices,
+  computeDogmaParticipantStatuses,
   flushPendingDogmaNotice,
   formatMatchChronicleText,
   type PendingDogmaNoticeTracker,
 } from './engine/uiHelpers';
+import { IconNamingProvider } from './contexts/IconNamingContext';
 import { downloadTextFile } from './utils/offlineExport';
 import type {
   AIDecisionTrace,
@@ -34,7 +36,6 @@ import {
   RulesModal,
   SaveLoadModal,
   type AchievementPopupNotice,
-  type DogmaParticipantStatus,
   type OpponentMoveNotice,
 } from './components/Modals';
 import { PrivacyCurtain, VictoryModal } from './components/PrivacyCurtain';
@@ -66,100 +67,18 @@ function buildDogmaNoticeTracker(
   if (!topCard) return null;
 
   const featuredIcon = topCard.featuredIcon;
-  const actorCount = getVisibleIconCounts(actorBefore.board)[featuredIcon];
-  const hasNonDemand = topCard.abilities.some((ab) => !ab.isDemand);
-  const hasDemand = topCard.abilities.some((ab) => ab.isDemand);
-  const is2v2 = prevState.variant === '2v2';
-  const actorIdx = prevState.players.findIndex((p) => p.id === actorId);
-  const orderedPlayers =
-    actorIdx >= 0
-      ? [
-          ...prevState.players.slice(actorIdx),
-          ...prevState.players.slice(0, actorIdx),
-        ]
-      : prevState.players;
-
-  const dogmaParticipants: DogmaParticipantStatus[] = orderedPlayers.map((p) => {
-    const iconCount = getVisibleIconCounts(p.board)[featuredIcon];
-    const highlight: DogmaParticipantStatus['highlight'] =
-      p.id === actorBefore.id || iconCount === actorCount
-        ? 'yellow'
-        : iconCount > actorCount
-        ? 'blue'
-        : 'red';
-
-    if (p.id === actorBefore.id) {
-      return {
-        playerId: p.id,
-        playerName: p.name,
-        iconCount,
-        highlight,
-        shortStatus: 'Active',
-        statusLabel: 'Active',
-      };
-    }
-    if (p.eliminated) {
-      return {
-        playerId: p.id,
-        playerName: p.name,
-        iconCount,
-        highlight,
-        shortStatus: 'Out',
-        statusLabel: 'Eliminated',
-      };
-    }
-    const isTeammate = is2v2 && p.teamId === actorBefore.teamId;
-    const willShare = hasNonDemand && iconCount >= actorCount;
-    const isVulnerable = hasDemand && !isTeammate && iconCount < actorCount;
-    if (willShare) {
-      return {
-        playerId: p.id,
-        playerName: p.name,
-        iconCount,
-        highlight,
-        shortStatus: 'Share',
-        statusLabel: 'Shares effect',
-      };
-    }
-    if (isVulnerable) {
-      return {
-        playerId: p.id,
-        playerName: p.name,
-        iconCount,
-        highlight,
-        shortStatus: 'Vuln',
-        statusLabel: 'Vulnerable',
-      };
-    }
-    if (hasDemand && isTeammate) {
-      return {
-        playerId: p.id,
-        playerName: p.name,
-        iconCount,
-        highlight,
-        shortStatus: 'Ally',
-        statusLabel: 'Teammate (immune)',
-      };
-    }
-    if (hasDemand && !hasNonDemand) {
-      return {
-        playerId: p.id,
-        playerName: p.name,
-        iconCount,
-        highlight,
-        shortStatus: 'Safe',
-        statusLabel: 'Not vulnerable',
-      };
-    }
-    return {
-      playerId: p.id,
-      playerName: p.name,
-      iconCount,
-      highlight,
-      shortStatus: 'No share',
-      statusLabel: 'Does not share',
-    };
-  });
+  const dogmaParticipants = computeDogmaParticipantStatuses(
+    prevState.players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      teamId: p.teamId,
+      eliminated: p.eliminated,
+      visibleIcons: getVisibleIconCounts(p.board),
+    })),
+    actorBefore.id,
+    topCard,
+    prevState.variant
+  );
 
   const parentLogId =
     nextState.activeDogma?.parentLogId ?? nextState.log[prevState.log.length]?.id ?? '';
@@ -737,7 +656,7 @@ export function App() {
   );
 
   return (
-    <>
+    <IconNamingProvider useOfficialIconNames={settings.useOfficialIconNames}>
       {!gameState || !playerView ? (
         <TitleScreen
           autoSavedGame={autoSavedGame}
@@ -831,6 +750,7 @@ export function App() {
                   players: playersSummary,
                   chronology: gameState.chronologyEvents ?? [],
                   log: gameState.log,
+                  useOfficialIconNames: settings.useOfficialIconNames,
                 });
                 const stamp = new Date().toISOString().slice(0, 10);
                 downloadTextFile(
@@ -985,7 +905,7 @@ export function App() {
           {debugToast}
         </div>
       )}
-    </>
+    </IconNamingProvider>
   );
 }
 

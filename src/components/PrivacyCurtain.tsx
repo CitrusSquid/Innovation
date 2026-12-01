@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Award, Download, Eye, ScrollText, Search, TrendingUp } from 'lucide-react';
 import type { MatchChronologyEvent } from '../engine/types';
+import { useIconNaming } from '../contexts/IconNamingContext';
 
 export const PrivacyCurtain: React.FC<{
   playerName: string;
@@ -61,6 +62,7 @@ export const VictoryModal: React.FC<{
   onPlayAgain,
   onReturnTitle,
 }) => {
+  const { formatText } = useIconNaming();
   const [showChronicle, setShowChronicle] = useState(false);
 
   return (
@@ -77,7 +79,7 @@ export const VictoryModal: React.FC<{
               <span>Victory · {reason.replace('_', ' ')}</span>
               <span className="font-mono-num text-[#C8B9A6]">{totalTurns} Turns</span>
             </div>
-            <h2 className="font-display text-2xl font-bold mt-1 text-balance">{summary}</h2>
+            <h2 className="font-display text-2xl font-bold mt-1 text-balance">{formatText(summary)}</h2>
           </div>
           {onInspectBoard && (
             <button
@@ -138,9 +140,12 @@ export const VictoryModal: React.FC<{
                         <TrendingUp className="w-3.5 h-3.5 shrink-0" />
                       )}
                       <span>
-                        {ev.label.startsWith(ev.playerName)
-                          ? ev.label
-                          : `${ev.playerName} · ${ev.label}`}
+                        {(() => {
+                          const label = formatText(ev.label);
+                          return label.startsWith(ev.playerName)
+                            ? label
+                            : `${ev.playerName} · ${label}`;
+                        })()}
                       </span>
                     </span>
                     <span className="font-mono-num text-[11px] text-[#C8B9A6] shrink-0">

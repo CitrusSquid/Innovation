@@ -7,6 +7,7 @@ import {
   pickInitialBotNamesForSeats,
   pickRandomBotName,
 } from './botNames';
+import { formatIconText, getIconLabels } from './constants';
 import { debugTriggerEndGame } from './debug';
 import {
   applyAction,
@@ -21,6 +22,7 @@ import { DEFAULT_SETTINGS } from './settings';
 import type { ActionLogEntry, GameState, PendingPrompt, SpecialAchievementId } from './types';
 import {
   collectAchievementNotices,
+  computeDogmaParticipantStatuses,
   flushPendingDogmaNotice,
   formatMatchChronicleText,
   getSortedSpecialAchievements,
@@ -470,7 +472,7 @@ test('sortCardsByAge sorts cards deterministically descending or ascending', () 
   );
 });
 
-test('collectAchievementNotices always emits special achievements even when disabled or on gameover', () => {
+test('collectAchievementNotices respects toggle and still emits special achievements on gameover when enabled', () => {
   const prev = makePlayingState(5101);
   const next = cloneGameState(prev);
   next.players[0].achievements.push({
@@ -481,14 +483,17 @@ test('collectAchievementNotices always emits special achievements even when disa
   claimSpecialAchievement(next, 'p2', 'empire');
   next.phase = 'gameover';
 
-  const noticesOnlySpecial = collectAchievementNotices(prev, next, false);
-  assert.equal(noticesOnlySpecial.length, 1);
-  assert.equal(noticesOnlySpecial[0].kind, 'special');
-  assert.equal(noticesOnlySpecial[0].playerName, 'Bob');
+  const noticesDisabled = collectAchievementNotices(prev, next, false);
+  assert.equal(noticesDisabled.length, 0);
 
-  const noticesWithNonSpecialOnGameover = collectAchievementNotices(prev, next, true);
-  assert.equal(noticesWithNonSpecialOnGameover.length, 1);
-  assert.equal(noticesWithNonSpecialOnGameover[0].kind, 'special');
+  const noticesEnabledOnGameover = collectAchievementNotices(prev, next, true);
+  assert.equal(noticesEnabledOnGameover.length, 1);
+  assert.equal(noticesEnabledOnGameover[0].kind, 'special');
+  assert.equal(noticesEnabledOnGameover[0].playerName, 'Bob');
+
+  next.phase = 'playing';
+  const noticesEnabledDuringPlay = collectAchievementNotices(prev, next, true);
+  assert.equal(noticesEnabledDuringPlay.length, 2);
 });
 
 test('flushPendingDogmaNotice defers AI Dogma details until prompts settle then emits full subtext', () => {
@@ -540,4 +545,67 @@ test('flushPendingDogmaNotice defers AI Dogma details until prompts settle then 
   assert.equal(end.done, true);
   assert.ok(end.details && end.details.some((d) => d.includes('Splayed blue right')));
   assert.ok(end.details && end.details.some((d) => d.includes('Drew & melded')));
+});
+
+test('computeDogmaParticipantStatuses handles non-demand, demand, mixed, and 2v2 allies consistently', () => {
+  const baseIcons = { tower: 0, coin: 0, leaf: 0, lightbulb: 0, factory: 0, clock: 0, persona: 0 };
+  const players = [
+    { id: 'p1', name: 'P1', teamId: 't1', eliminated: false, visibleIcons: { ...baseIcons, tower: 3 } },
+    { id: 'p2', name: 'OppHigh', teamId: 't2', eliminated: false, visibleIcons: { ...baseIcons, tower: 4 } },
+    { id: 'p3', name: 'AllyLow', teamId: 't1', eliminated: false, visibleIcons: { ...baseIcons, tower: 1 } },
+    { id: 'p4', name: 'OppLow', teamId: 't2', eliminated: false, visibleIcons: { ...baseIcons, tower: 2 } },
+  ];
+
+  const mixedCard = instantiateCard(getCardDefById('B024'), 'mix'); // Monotheism: Demand + Non-Demand (tower)
+  const mixedStatuses = computeDogmaParticipantStatuses(players, 'p1', mixedCard, '2v2');
+  assert.deepEqual(
+    mixedStatuses.map((s) => [s.playerName, s.highlight, s.shortStatus, s.statusLabel]),
+    [
+      ['P1', 'yellow', 'Active', 'Active'],
+      ['OppHigh', 'blue', 'Share', 'Shares effect'],
+      ['AllyLow', 'red', 'Ally', 'Teammate (immune)'],
+      ['OppLow', 'red', 'Vuln', 'Vulnerable'],
+    ]
+  );
+
+  const demandOnlyCard = instantiateCard(getCardDefById('B001'), 'dem'); // Archery: Demand-only? Wait: B001 has ability 1 demand + ability 2 non-demand; verify safe vs non-demand!
+  const pureNonDemand = {
+    featuredIcon: 'tower' as const,
+    abilities: [{ index: 1, icon: 'tower' as const, isDemand: false, text: 'Draw.' }],
+  };
+  assert.deepEqual(
+    computeDogmaParticipantStatuses(players, 'p1', pureNonDemand, '2v2').map((s) => s.statusLabel),
+    ['Active', 'Shares effect', 'Does not share', 'Does not share']
+  );
+
+  const pureDemand = {
+    featuredIcon: 'tower' as const,
+    abilities: [{ index: 1, icon: 'tower' as const, isDemand: true, text: 'I DEMAND ...' }],
+  };
+  assert.deepEqual(
+    computeDogmaParticipantStatuses(players, 'p1', pureDemand, '2v2').map((s) => s.statusLabel),
+    ['Active', 'Not vulnerable', 'Teammate (immune)', 'Vulnerable']
+  );
+  assert.ok(demandOnlyCard);
+});
+
+test('formatIconText and getIconLabels map all official names while preserving Persona and non-icon substrings', () => {
+  const official = getIconLabels(true);
+  assert.deepEqual(official, {
+    tower: 'Authority',
+    coin: 'Prosperity',
+    leaf: 'Health',
+    lightbulb: 'Concept',
+    factory: 'Industry',
+    clock: 'Efficiency',
+    persona: 'Persona',
+  });
+
+  const sample =
+    'Clockwise: check Tower, tower, Coin, Crown, Leaf, Lightbulb, Factory, Clock, and Persona.';
+  assert.equal(formatIconText(sample, false), sample);
+  assert.equal(
+    formatIconText(sample, true),
+    'Clockwise: check Authority, authority, Prosperity, Prosperity, Health, Concept, Industry, Efficiency, and Persona.'
+  );
 });

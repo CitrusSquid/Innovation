@@ -14,6 +14,7 @@ export interface AppSettings {
   mobileViewMode: MobileViewMode;
   mobileNavBar: boolean;
   colorBlindMode: boolean;
+  useOfficialIconNames: boolean;
   debugUnlocked: boolean;
   debugRevealHidden: boolean;
   debugShowAiDecisions: boolean;
@@ -30,6 +31,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   mobileViewMode: 'compact',
   mobileNavBar: false,
   colorBlindMode: false,
+  useOfficialIconNames: false,
   debugUnlocked: false,
   debugRevealHidden: false,
   debugShowAiDecisions: false,
@@ -80,6 +82,10 @@ export function loadSettings(): AppSettings {
         typeof parsed.mobileNavBar === 'boolean' ? parsed.mobileNavBar : DEFAULT_SETTINGS.mobileNavBar,
       colorBlindMode:
         typeof parsed.colorBlindMode === 'boolean' ? parsed.colorBlindMode : DEFAULT_SETTINGS.colorBlindMode,
+      useOfficialIconNames:
+        typeof parsed.useOfficialIconNames === 'boolean'
+          ? parsed.useOfficialIconNames
+          : DEFAULT_SETTINGS.useOfficialIconNames,
       debugUnlocked:
         typeof parsed.debugUnlocked === 'boolean'
           ? parsed.debugUnlocked

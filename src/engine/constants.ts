@@ -63,6 +63,51 @@ export const ICON_LABELS: Record<FunctionalIcon, string> = {
   persona: 'Persona',
 };
 
+export const OFFICIAL_ICON_LABELS: Record<FunctionalIcon, string> = {
+  tower: 'Authority',
+  coin: 'Prosperity',
+  leaf: 'Health',
+  lightbulb: 'Concept',
+  factory: 'Industry',
+  clock: 'Efficiency',
+  persona: 'Persona',
+};
+
+export function getIconLabels(useOfficialIconNames: boolean): Record<FunctionalIcon, string> {
+  return useOfficialIconNames ? OFFICIAL_ICON_LABELS : ICON_LABELS;
+}
+
+const OFFICIAL_ICON_WORD_MAP: Record<string, string> = {
+  tower: 'authority',
+  coin: 'prosperity',
+  crown: 'prosperity',
+  leaf: 'health',
+  lightbulb: 'concept',
+  factory: 'industry',
+  clock: 'efficiency',
+};
+
+const ICON_WORD_PATTERN = /\b(tower|coin|crown|leaf|lightbulb|factory|clock)\b/gi;
+
+/**
+ * Replaces unofficial icon terms in user-facing text with official 4th-edition names
+ * when `useOfficialIconNames` is enabled, preserving word casing and keeping Persona unchanged.
+ */
+export function formatIconText(text: string, useOfficialIconNames: boolean): string {
+  if (!useOfficialIconNames || !text) return text;
+  return text.replace(ICON_WORD_PATTERN, (match) => {
+    const base = OFFICIAL_ICON_WORD_MAP[match.toLowerCase()];
+    if (!base) return match;
+    if (match === match.toUpperCase()) {
+      return base.toUpperCase();
+    }
+    if (match[0] === match[0].toUpperCase()) {
+      return base[0].toUpperCase() + base.slice(1);
+    }
+    return base;
+  });
+}
+
 export const SPECIAL_ACHIEVEMENT_IDS: readonly SpecialAchievementId[] = [
   'monument',
   'empire',

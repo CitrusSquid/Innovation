@@ -1,4 +1,4 @@
-import { AGE_NAMES, ALL_COLORS, SPECIAL_ACHIEVEMENTS } from './constants';
+import { AGE_NAMES, ALL_COLORS, formatIconText, SPECIAL_ACHIEVEMENTS } from './constants';
 import type {
   ActionLogEntry,
   Age,
@@ -212,13 +212,24 @@ export function formatMatchChronicleText(params: {
   players: ReadonlyArray<MatchChroniclePlayerSummary>;
   chronology: ReadonlyArray<MatchChronologyEvent>;
   log: ReadonlyArray<ActionLogEntry>;
+  useOfficialIconNames?: boolean;
 }): string {
-  const { summary, reason, totalTurns, variant, seed, players, chronology, log } = params;
+  const {
+    summary,
+    reason,
+    totalTurns,
+    variant,
+    seed,
+    players,
+    chronology,
+    log,
+    useOfficialIconNames = false,
+  } = params;
   const variantLabel = variant === '1v1v1' ? '3p FFA' : variant;
   const lines: string[] = [
     'Innovation 4th Edition - Match Chronicle',
     `Variant: ${variantLabel} | Turns: ${totalTurns}${seed !== undefined ? ` | Seed: ${seed}` : ''}`,
-    `Result: ${summary} (${reason.replace(/_/g, ' ')})`,
+    `Result: ${formatIconText(summary, useOfficialIconNames)} (${reason.replace(/_/g, ' ')})`,
     '',
     'Final Standings:',
   ];
@@ -234,9 +245,10 @@ export function formatMatchChronicleText(params: {
   if (chronology.length > 0) {
     lines.push('', 'Key Milestones:');
     for (const ev of chronology) {
-      const text = ev.label.startsWith(ev.playerName)
-        ? ev.label
-        : `${ev.playerName} · ${ev.label}`;
+      const label = formatIconText(ev.label, useOfficialIconNames);
+      const text = label.startsWith(ev.playerName)
+        ? label
+        : `${ev.playerName} · ${label}`;
       lines.push(`- [Turn ${ev.turn}] ${text}`);
     }
   }
@@ -252,11 +264,11 @@ export function formatMatchChronicleText(params: {
       }
       for (const { entry, subEntries } of pg.entries) {
         const tag = entry.actionTag ? `[${entry.actionTag}] ` : '';
-        const msg = entry.message.replace(/\n+/g, ' ');
+        const msg = formatIconText(entry.message.replace(/\n+/g, ' '), useOfficialIconNames);
         lines.push(`  ${tag}${msg}`);
         for (const sub of subEntries) {
           const subTag = sub.actionTag ? `[${sub.actionTag}] ` : '';
-          const subMsg = sub.message.replace(/\n+/g, ' ');
+          const subMsg = formatIconText(sub.message.replace(/\n+/g, ' '), useOfficialIconNames);
           lines.push(`    - ${subTag}${subMsg}`);
         }
       }
@@ -276,13 +288,14 @@ export interface AchievementNoticeSummary {
 
 /**
  * Collects newly awarded achievement popup notices between two states.
- * Special Achievements are always included (even on gameover or when non-special popups are disabled).
+ * Respects `achievementPopupsEnabled`; when enabled, Special Achievements still pop up on gameover.
  */
 export function collectAchievementNotices(
   prevState: GameState,
   nextState: GameState,
-  includeNonSpecial = true
+  achievementPopupsEnabled = true
 ): AchievementNoticeSummary[] {
+  if (!achievementPopupsEnabled) return [];
   const prevIds = new Set<string>();
   for (const p of prevState.players) {
     for (const a of p.achievements) prevIds.add(a.id);
@@ -300,7 +313,7 @@ export function collectAchievementNotices(
           title: `Special Achievement: ${meta.name}`,
           subtitle: meta.description,
         });
-      } else if (includeNonSpecial && nextState.phase !== 'gameover') {
+      } else if (nextState.phase !== 'gameover') {
         if (a.kind === 'chain' && a.age !== undefined) {
           notices.push({
             id: a.id,
@@ -324,6 +337,127 @@ export function collectAchievementNotices(
   return notices;
 }
 
+export interface DogmaParticipantStatus {
+  playerId: string;
+  playerName: string;
+  iconCount: number;
+  highlight: 'blue' | 'yellow' | 'red';
+  shortStatus: string;
+  statusLabel: string;
+}
+
+export interface DogmaParticipantInput {
+  id: string;
+  name: string;
+  teamId: string;
+  eliminated: boolean;
+  visibleIcons: Record<FunctionalIcon, number>;
+}
+
+/**
+ * Computes per-player Dogma participation & icon comparison boxes ordered clockwise from `actorId`.
+ */
+export function computeDogmaParticipantStatuses(
+  players: ReadonlyArray<DogmaParticipantInput>,
+  actorId: string,
+  card: Pick<CardInstance, 'featuredIcon' | 'abilities'>,
+  variant: GameVariant
+): DogmaParticipantStatus[] {
+  const actor = players.find((p) => p.id === actorId);
+  if (!actor || card.abilities.length === 0) return [];
+
+  const featuredIcon = card.featuredIcon;
+  const actorCount = actor.visibleIcons[featuredIcon];
+  const hasNonDemand = card.abilities.some((ab) => !ab.isDemand);
+  const hasDemand = card.abilities.some((ab) => ab.isDemand);
+  const is2v2 = variant === '2v2';
+  const actorIdx = players.findIndex((p) => p.id === actorId);
+  const orderedPlayers =
+    actorIdx >= 0 ? [...players.slice(actorIdx), ...players.slice(0, actorIdx)] : [...players];
+
+  return orderedPlayers.map((p) => {
+    const iconCount = p.visibleIcons[featuredIcon];
+    const highlight: DogmaParticipantStatus['highlight'] =
+      p.id === actor.id || iconCount === actorCount
+        ? 'yellow'
+        : iconCount > actorCount
+        ? 'blue'
+        : 'red';
+
+    if (p.id === actor.id) {
+      return {
+        playerId: p.id,
+        playerName: p.name,
+        iconCount,
+        highlight,
+        shortStatus: 'Active',
+        statusLabel: 'Active',
+      };
+    }
+    if (p.eliminated) {
+      return {
+        playerId: p.id,
+        playerName: p.name,
+        iconCount,
+        highlight,
+        shortStatus: 'Out',
+        statusLabel: 'Eliminated',
+      };
+    }
+    const isTeammate = is2v2 && p.teamId === actor.teamId;
+    const willShare = hasNonDemand && iconCount >= actorCount;
+    const isVulnerable = hasDemand && !isTeammate && iconCount < actorCount;
+    if (willShare) {
+      return {
+        playerId: p.id,
+        playerName: p.name,
+        iconCount,
+        highlight,
+        shortStatus: 'Share',
+        statusLabel: 'Shares effect',
+      };
+    }
+    if (isVulnerable) {
+      return {
+        playerId: p.id,
+        playerName: p.name,
+        iconCount,
+        highlight,
+        shortStatus: 'Vuln',
+        statusLabel: 'Vulnerable',
+      };
+    }
+    if (hasDemand && isTeammate) {
+      return {
+        playerId: p.id,
+        playerName: p.name,
+        iconCount,
+        highlight,
+        shortStatus: 'Ally',
+        statusLabel: 'Teammate (immune)',
+      };
+    }
+    if (hasDemand && !hasNonDemand) {
+      return {
+        playerId: p.id,
+        playerName: p.name,
+        iconCount,
+        highlight,
+        shortStatus: 'Safe',
+        statusLabel: 'Not vulnerable',
+      };
+    }
+    return {
+      playerId: p.id,
+      playerName: p.name,
+      iconCount,
+      highlight,
+      shortStatus: 'No share',
+      statusLabel: 'Does not share',
+    };
+  });
+}
+
 export interface PendingDogmaNoticeTracker {
   parentLogId: string;
   actorId: string;
@@ -331,14 +465,7 @@ export interface PendingDogmaNoticeTracker {
   title: string;
   card: CardInstance;
   featuredIcon: FunctionalIcon;
-  dogmaParticipants: Array<{
-    playerId: string;
-    playerName: string;
-    iconCount: number;
-    highlight: 'blue' | 'yellow' | 'red';
-    shortStatus: string;
-    statusLabel: string;
-  }>;
+  dogmaParticipants: DogmaParticipantStatus[];
   shownLogIds: Set<string>;
 }
 

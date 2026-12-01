@@ -18,7 +18,6 @@ import {
   ALL_AGES,
   ALL_COLORS,
   ALL_FUNCTIONAL_ICONS,
-  ICON_LABELS,
 } from '../engine/constants';
 import {
   computeIsHorizontalView,
@@ -27,7 +26,12 @@ import {
 } from '../engine/settings';
 import { sortHandCards, type HandSortMode } from '../engine/tdBenchmark';
 import { normalizeAIBackend } from '../engine/tdWeights';
-import { getSortedSpecialAchievements, groupLogEntries } from '../engine/uiHelpers';
+import {
+  computeDogmaParticipantStatuses,
+  getSortedSpecialAchievements,
+  groupLogEntries,
+} from '../engine/uiHelpers';
+import { useIconNaming } from '../contexts/IconNamingContext';
 import type {
   AIDecisionTrace,
   ActionLogEntry,
@@ -88,6 +92,7 @@ const GroupedChronicle: React.FC<{ log: ActionLogEntry[]; newestFirst: boolean }
   log,
   newestFirst,
 }) => {
+  const { formatText } = useIconNaming();
   const groupedTurns = useMemo(() => groupLogEntries(log, newestFirst), [log, newestFirst]);
 
   return (
@@ -116,7 +121,7 @@ const GroupedChronicle: React.FC<{ log: ActionLogEntry[]; newestFirst: boolean }
                             [{entry.actionTag}]
                           </span>
                         )}
-                        <span className="whitespace-pre-line">{entry.message}</span>
+                        <span className="whitespace-pre-line">{formatText(entry.message)}</span>
                       </div>
                       {subEntries.length > 0 && (
                         <div className="pl-2.5 space-y-0.5 border-l border-[#D9C7A3]/15">
@@ -127,7 +132,7 @@ const GroupedChronicle: React.FC<{ log: ActionLogEntry[]; newestFirst: boolean }
                                   [{sub.actionTag}]
                                 </span>
                               )}
-                              <span className="whitespace-pre-line">{sub.message}</span>
+                              <span className="whitespace-pre-line">{formatText(sub.message)}</span>
                             </div>
                           ))}
                         </div>
@@ -299,7 +304,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   const [inspectStack, setInspectStack] = useState<{
     stack: ColorStack;
     isOwnBoard: boolean;
+    ownerId: string;
   } | null>(null);
+  const { iconLabels } = useIconNaming();
   const [logNewestFirst, setLogNewestFirst] = useState(true);
   const [pileSummary, setPileSummary] = useState<PileSummaryTarget | null>(null);
   const [achievementsWonTarget, setAchievementsWonTarget] =
@@ -936,7 +943,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
         return (
           <span
             key={ic}
-            title={`${ICON_LABELS[ic]}: ${counts[ic]}`}
+            title={`${iconLabels[ic]}: ${counts[ic]}`}
             className={`inline-flex items-center gap-0.5 ${getIconLeaderColorClass(
               view,
               playerId,
@@ -1622,7 +1629,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                             colorBlindMode={settings.colorBlindMode}
                             cardSize={settings.cardSize}
                             highlightBorder={stackHighlighted}
-                            onInspectStack={(st) => setInspectStack({ stack: st, isOwnBoard: false })}
+                            onInspectStack={(st) =>
+                              setInspectStack({ stack: st, isOwnBoard: false, ownerId: opp.id })
+                            }
                           />
                         );
                       })}
@@ -1982,7 +1991,11 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                           setSetupMeldMode(false);
                                         }
                                         setPendingMobileConfirm(null);
-                                        setInspectStack({ stack: st, isOwnBoard: true });
+                                        setInspectStack({
+                                          stack: st,
+                                          isOwnBoard: true,
+                                          ownerId: view.viewerId,
+                                        });
                                       }}
                                       onDogmaHoverChange={(hovering) => {
                                         if (actionMode !== 'dogma' || !canActOnTurn) return;
@@ -2559,6 +2572,18 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
       <CardInspectorModal
         card={inspectCard?.card ?? null}
         stack={inspectStack?.stack ?? null}
+        dogmaParticipants={
+          inspectStack &&
+          inspectStack.stack.cards.length > 0 &&
+          inspectStack.stack.cards[inspectStack.stack.cards.length - 1].abilities.length > 0
+            ? computeDogmaParticipantStatuses(
+                view.players,
+                inspectStack.ownerId,
+                inspectStack.stack.cards[inspectStack.stack.cards.length - 1],
+                view.variant
+              )
+            : undefined
+        }
         meldLabel={isSetupMeldReady ? 'Meld Starting Card' : 'Meld'}
         onDogma={
           inspectStack?.isOwnBoard &&

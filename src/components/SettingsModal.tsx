@@ -308,7 +308,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <ToggleRow
                 label="Achievement Popups"
-                description="Show popups for Standard and Chain achievements (Special Achievements always pop up)."
+                description="Show popups when Standard, Chain, or Special achievements are claimed (Special Achievements still appear on winning)."
                 checked={settings.achievementPopups}
                 onChange={(next) => onUpdateSettings({ achievementPopups: next })}
               />
@@ -367,6 +367,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 description="Shows color shape emblems and text labels on board stacks and hand cards."
                 checked={settings.colorBlindMode}
                 onChange={(next) => onUpdateSettings({ colorBlindMode: next })}
+              />
+
+              <ToggleRow
+                label="Use Official Icon Names"
+                description="Use Authority, Prosperity, Health, Concept, Industry, and Efficiency (Persona stays Persona)."
+                checked={settings.useOfficialIconNames}
+                onChange={(next) => onUpdateSettings({ useOfficialIconNames: next })}
               />
             </section>
 

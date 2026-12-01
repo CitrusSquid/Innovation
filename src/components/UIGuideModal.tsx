@@ -23,6 +23,7 @@ import type {
 import { BASE_CARD_DATABASE, instantiateCard } from '../data/cards/catalog';
 import { CardTile, ColorStackView } from './CardView';
 import { IconGlyph } from './IconGlyph';
+import { useIconNaming } from '../contexts/IconNamingContext';
 
 interface UIGuideModalProps {
   layoutMode?: LayoutMode;
@@ -308,6 +309,7 @@ const ScaledPreviewFrame: React.FC<ScaledPreviewFrameProps> = ({
 };
 
 export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto', onClose }) => {
+  const { formatText } = useIconNaming();
   const [mode, setMode] = useState<'desktop' | 'mobile'>(() => {
     if (typeof window === 'undefined') return 'desktop';
     return computeIsHorizontalView(layoutMode, window.innerWidth, window.innerHeight)
@@ -698,7 +700,7 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
                     [Action 1] Melded FERMENTING (Age 2 yellow).
                   </div>
                   <div className="text-[#C8B9A6] leading-snug">
-                    [Action 2] Activated FERMENTING (leaf).
+                    {formatText('[Action 2] Activated FERMENTING (leaf).')}
                   </div>
                 </div>
                 <div className="rounded border border-[#D9C7A3]/15 bg-[#14110f]/75 p-2 space-y-1">

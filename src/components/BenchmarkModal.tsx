@@ -22,6 +22,7 @@ import { downloadTextFile } from '../utils/offlineExport';
 import { ColorStackView } from './CardView';
 import { COLOR_THEMES, ColorShapeMark } from './IconGlyph';
 import { CardInspectorModal } from './Modals';
+import { useIconNaming } from '../contexts/IconNamingContext';
 
 interface BenchmarkModalProps {
   open: boolean;
@@ -37,6 +38,7 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
   weightsVersion,
   onClose,
 }) => {
+  const { useOfficialIconNames, iconLabels } = useIconNaming();
   const [variant, setVariant] = useState<GameVariant>('1v1');
   const [matchCount, setMatchCount] = useState<number>(10);
   const [showDifficultyHelp, setShowDifficultyHelp] = useState(false);
@@ -590,12 +592,12 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10.5px] font-mono-num text-[#C8B9A6]">
-                      <span>Tower {visibleIcons.tower}</span>
-                      <span>Crown {visibleIcons.coin}</span>
-                      <span>Leaf {visibleIcons.leaf}</span>
-                      <span>Bulb {visibleIcons.lightbulb}</span>
-                      <span>Fact {visibleIcons.factory}</span>
-                      <span>Clock {visibleIcons.clock}</span>
+                      <span>{iconLabels.tower} {visibleIcons.tower}</span>
+                      <span>{useOfficialIconNames ? iconLabels.coin : 'Crown'} {visibleIcons.coin}</span>
+                      <span>{iconLabels.leaf} {visibleIcons.leaf}</span>
+                      <span>{useOfficialIconNames ? iconLabels.lightbulb : 'Bulb'} {visibleIcons.lightbulb}</span>
+                      <span>{useOfficialIconNames ? iconLabels.factory : 'Fact'} {visibleIcons.factory}</span>
+                      <span>{iconLabels.clock} {visibleIcons.clock}</span>
                     </div>
 
                     {/* 5 Color Stacks (clickable to inspect full stack) */}
