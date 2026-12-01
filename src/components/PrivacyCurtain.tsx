@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Award, Download, Eye, ScrollText, Search, TrendingUp } from 'lucide-react';
+import { Award, Eye, Search, TrendingUp } from 'lucide-react';
 import type { MatchChronologyEvent } from '../engine/types';
 import { useIconNaming } from '../contexts/IconNamingContext';
 
@@ -75,9 +75,9 @@ export const VictoryModal: React.FC<{
       <div className="max-w-lg w-full max-h-[90vh] flex flex-col rounded-2xl bg-[#27201B] border border-[#C88A1E]/50 p-6 text-[#F5EFE2] shadow-2xl space-y-4 overflow-hidden">
         <div className="shrink-0 flex items-start justify-between gap-3">
           <div className="flex-1 min-w-0">
-            <div className="flex items-center justify-between gap-2 text-xs font-semibold uppercase tracking-wider text-[#F6C945]">
-              <span>Victory · {reason.replace('_', ' ')}</span>
-              <span className="font-mono-num text-[#C8B9A6]">{totalTurns} Turns</span>
+            <div className="space-y-0.5 text-xs font-semibold uppercase tracking-wider">
+              <div className="text-[#F6C945]">Victory · {reason.replace('_', ' ')}</div>
+              <div className="font-mono-num text-[#C8B9A6]">{totalTurns} Turns</div>
             </div>
             <h2 className="font-display text-2xl font-bold mt-1 text-balance">{formatText(summary)}</h2>
           </div>
@@ -171,14 +171,9 @@ export const VictoryModal: React.FC<{
           <button
             type="button"
             onClick={() => setShowChronicle((v) => !v)}
-            className={`min-h-[42px] rounded-lg border text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-              showChronicle
-                ? 'border-[#F6C945] bg-[#3A2D19] text-[#F6C945]'
-                : 'border-[#D9C7A3]/25 bg-[#1C1714] text-[#F5EFE2] hover:border-[#F6C945]'
-            }`}
+            className="min-h-[42px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] text-xs sm:text-sm font-semibold text-[#F5EFE2] hover:border-[#F6C945] cursor-pointer"
           >
-            <ScrollText className="w-4 h-4" />
-            <span>{showChronicle ? 'Summary' : 'Recap'}</span>
+            {showChronicle ? 'Summary' : 'Recap'}
           </button>
           <button
             type="button"
@@ -191,10 +186,9 @@ export const VictoryModal: React.FC<{
             type="button"
             onClick={onExportChronicle}
             disabled={!onExportChronicle}
-            className="min-h-[42px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] text-xs sm:text-sm font-semibold text-[#F5EFE2] hover:border-[#F6C945] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            className="min-h-[42px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] text-xs sm:text-sm font-semibold text-[#F5EFE2] hover:border-[#F6C945] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
           >
-            <Download className="w-4 h-4" />
-            <span>Export Chronicle</span>
+            Export Chronicle
           </button>
           <button
             type="button"
