@@ -1,15 +1,20 @@
 import { SPECIAL_ACHIEVEMENTS } from './constants';
 import type {
   ActionLogEntry,
+  GameVariant,
+  MatchChronologyEvent,
   PendingPrompt,
   PublicPlayerView,
   SpecialAchievementDef,
   SpecialAchievementId,
+  SpecialAchievementStatus,
+  SpecialAchievementStatusMap,
 } from './types';
 
 export interface SpecialAchievementDisplayRow {
   def: SpecialAchievementDef;
   available: boolean;
+  status: SpecialAchievementStatus;
   ownerName: string | null;
 }
 
@@ -19,23 +24,36 @@ export interface SpecialAchievementDisplayRow {
  */
 export function getSortedSpecialAchievements(
   availableIds: ReadonlyArray<SpecialAchievementId>,
-  players: ReadonlyArray<Pick<PublicPlayerView, 'name' | 'achievementBacks'>>
+  players: ReadonlyArray<Pick<PublicPlayerView, 'name' | 'achievementBacks'> & { id?: string }>,
+  statusMap?: SpecialAchievementStatusMap
 ): SpecialAchievementDisplayRow[] {
   const availableSet = new Set(availableIds);
-  const ownerBySpecial = new Map<SpecialAchievementId, string>();
+  const ownerBySpecial = new Map<SpecialAchievementId, { playerId: string; playerName: string }>();
   for (const p of players) {
     for (const a of p.achievementBacks) {
       if (a.kind === 'special' && a.specialId) {
-        ownerBySpecial.set(a.specialId, p.name);
+        ownerBySpecial.set(a.specialId, { playerId: p.id ?? '', playerName: p.name });
       }
     }
   }
 
-  const all = Object.values(SPECIAL_ACHIEVEMENTS).map<SpecialAchievementDisplayRow>((def) => ({
-    def,
-    available: availableSet.has(def.id),
-    ownerName: ownerBySpecial.get(def.id) ?? null,
-  }));
+  const all = Object.values(SPECIAL_ACHIEVEMENTS).map<SpecialAchievementDisplayRow>((def) => {
+    const owner = ownerBySpecial.get(def.id);
+    const status: SpecialAchievementStatus = statusMap
+      ? statusMap[def.id]
+      : availableSet.has(def.id)
+      ? { status: 'available' }
+      : owner
+      ? { status: 'claimed', playerId: owner.playerId, playerName: owner.playerName }
+      : { status: 'junked' };
+
+    return {
+      def,
+      available: status.status === 'available',
+      status,
+      ownerName: status.status === 'claimed' ? status.playerName : null,
+    };
+  });
 
   const availableRows = all.filter((r) => r.available);
   const unavailableRows = all.filter((r) => !r.available);
@@ -141,4 +159,77 @@ export function groupLogEntries(
     }
     return { turn, players: playerGroups };
   });
+}
+
+export interface MatchChroniclePlayerSummary {
+  id: string;
+  name: string;
+  teamId?: string;
+  score: number;
+  achievements: number;
+  highestTopAge: number;
+  isWinner: boolean;
+}
+
+export function formatMatchChronicleText(params: {
+  summary: string;
+  reason: string;
+  totalTurns: number;
+  variant: GameVariant;
+  seed?: number;
+  players: ReadonlyArray<MatchChroniclePlayerSummary>;
+  chronology: ReadonlyArray<MatchChronologyEvent>;
+  log: ReadonlyArray<ActionLogEntry>;
+}): string {
+  const { summary, reason, totalTurns, variant, seed, players, chronology, log } = params;
+  const variantLabel = variant === '1v1v1' ? '3p FFA' : variant;
+  const lines: string[] = [
+    'Innovation 4th Edition - Match Chronicle',
+    `Variant: ${variantLabel} | Turns: ${totalTurns}${seed !== undefined ? ` | Seed: ${seed}` : ''}`,
+    `Result: ${summary} (${reason.replace(/_/g, ' ')})`,
+    '',
+    'Final Standings:',
+  ];
+
+  for (const p of players) {
+    const teamTag = variant === '2v2' && p.teamId ? `[Team ${p.teamId}] ` : '';
+    const winTag = p.isWinner ? ' (Winner)' : '';
+    lines.push(
+      `- ${teamTag}${p.name}${winTag}: ${p.achievements} Ach, ${p.score} Pts, Highest Top Age ${p.highestTopAge}`
+    );
+  }
+
+  if (chronology.length > 0) {
+    lines.push('', 'Key Milestones:');
+    for (const ev of chronology) {
+      const text = ev.label.startsWith(ev.playerName)
+        ? ev.label
+        : `${ev.playerName} · ${ev.label}`;
+      lines.push(`- [Turn ${ev.turn}] ${text}`);
+    }
+  }
+
+  lines.push('', 'Turn-by-Turn Chronicle:');
+  const turnGroups = groupLogEntries(log, false);
+  for (const tg of turnGroups) {
+    lines.push('');
+    lines.push(tg.turn === 0 ? '=== Setup ===' : `=== Turn ${tg.turn} ===`);
+    for (const pg of tg.players) {
+      if (pg.actorId !== 'system') {
+        lines.push(`${pg.actorName}:`);
+      }
+      for (const { entry, subEntries } of pg.entries) {
+        const tag = entry.actionTag ? `[${entry.actionTag}] ` : '';
+        const msg = entry.message.replace(/\n+/g, ' ');
+        lines.push(`  ${tag}${msg}`);
+        for (const sub of subEntries) {
+          const subTag = sub.actionTag ? `[${sub.actionTag}] ` : '';
+          const subMsg = sub.message.replace(/\n+/g, ' ');
+          lines.push(`    - ${subTag}${subMsg}`);
+        }
+      }
+    }
+  }
+
+  return lines.join('\n') + '\n';
 }

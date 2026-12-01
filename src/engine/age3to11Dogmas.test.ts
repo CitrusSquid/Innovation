@@ -5,7 +5,14 @@ import { BASE_CARD_DATABASE, instantiateCard } from '../data/cards/catalog';
 import { chooseAIAction } from './ai';
 import { ALL_AGES } from './constants';
 import { applyAction, createGame, setManualEndTurn } from './engine';
-import { meldCardInstance, scoreCardInstance, splayPlayerColor } from './keywords';
+import {
+  claimSpecialAchievement,
+  eliminatePlayer,
+  junkSpecialAchievement,
+  meldCardInstance,
+  scoreCardInstance,
+  splayPlayerColor,
+} from './keywords';
 import { projectPlayerView } from './playerView';
 import { getTopCard } from './splay';
 import type { Age, CardInstance, GameState } from './types';
@@ -488,7 +495,7 @@ test('Age 10 B096-B105: Globalization, Self Service, Bioengineering, A.I victori
 });
 
 test('Age 11 B106-B115: Astrogeology, Fusion, Space Traffic elimination, Climatology, Solar Sailing, Escapism, Whataboutism', () => {
-  // B106 Astrogeology: askew splay trims stack to <=4 & >=8 hand wins
+  // B106 Astrogeology: aslant splay trims stack to <=4 & >=8 hand wins
   const sAstro = makePlayingState();
   for (let i = 0; i < 5; i++) meldCardInstance(sAstro, 'p1', byId('B001', `r_${i}`));
   meldCardInstance(sAstro, 'p1', byId('B106', 'p1_astro')); // top of red stack (6 cards)
@@ -542,7 +549,7 @@ test('Age 11 B106-B115: Astrogeology, Fusion, Space Traffic elimination, Climato
   const sSol = makePlayingState();
   for (let i = 0; i < 4; i++) meldCardInstance(sSol, 'p1', byId('B012', `b_${i}`));
   meldCardInstance(sSol, 'p1', byId('B113', 'p1_sol')); // 5th blue card
-  splayPlayerColor(sSol, 'p1', 'blue', 'aslant', 'Test'); // already askew so won't trim to 4!
+  splayPlayerColor(sSol, 'p1', 'blue', 'aslant', 'Test'); // already aslant so won't trim to 4!
   fillDeck(sSol, 11, ['B112']); // Blue [11] -> 6th blue card -> Solar Sailing wins!
   const rSol = applyAction(sSol, { type: 'dogma', playerId: 'p1', color: 'blue' });
   assert.equal(rSol.phase, 'gameover');
@@ -769,5 +776,141 @@ test('Audit regression: B111 Space Traffic continues steps after sharing elimina
   assert.equal(rSelf.actionsRemaining, 1);
   const p2After = applyAction(rSelf, { type: 'draw', playerId: 'p2' });
   assert.equal(p2After.actionsRemaining, 0);
+});
+
+test('Special Achievement status tracking, dogma claim logging (claimed/junked/already claimed), and Publications (B073) restore behavior', () => {
+  // 1. Initial status is available for all 5 in both GameState and PlayerView
+  const base = makePlayingState(4444);
+  const initView = projectPlayerView(base, 'p1');
+  for (const id of ['monument', 'empire', 'world', 'wonder', 'universe'] as const) {
+    assert.deepEqual(base.specialAchievementStatus?.[id], { status: 'available' });
+    assert.deepEqual(initView.specialAchievementStatus[id], { status: 'available' });
+  }
+
+  // 2. Claiming via Dogma records status + logs claim (via card)
+  const sMon = makePlayingState(4445);
+  meldCardInstance(sMon, 'p1', byId('B006', 'p1_mas')); // Masonry
+  meldCardInstance(sMon, 'p1', byId('B001', 'r1'));
+  meldCardInstance(sMon, 'p1', byId('B002', 'r2'));
+  meldCardInstance(sMon, 'p1', byId('B003', 'r3'));
+  const rMon = applyAction(sMon, { type: 'dogma', playerId: 'p1', color: 'yellow' });
+  assert.deepEqual(rMon.specialAchievementStatus?.monument, {
+    status: 'claimed',
+    playerId: 'p1',
+    playerName: 'P1',
+  });
+  assert.ok(
+    rMon.log.some(
+      (e) =>
+        e.actionTag === 'Achievement' &&
+        e.message.includes('Claimed Special Achievement: Monument') &&
+        e.message.includes('MASONRY')
+    )
+  );
+  assert.ok(rMon.log.some((e) => e.message.includes('claimed Special Achievement: Monument')));
+
+  // 3. Masonry when Monument is JUNKED vs ALREADY CLAIMED by another player
+  const sMonJunked = makePlayingState(4446);
+  junkSpecialAchievement(sMonJunked, 'monument');
+  assert.deepEqual(sMonJunked.specialAchievementStatus?.monument, { status: 'junked' });
+  meldCardInstance(sMonJunked, 'p1', byId('B006', 'p1_mas'));
+  meldCardInstance(sMonJunked, 'p1', byId('B001', 'r1'));
+  meldCardInstance(sMonJunked, 'p1', byId('B002', 'r2'));
+  meldCardInstance(sMonJunked, 'p1', byId('B003', 'r3'));
+  const rMonJunked = applyAction(sMonJunked, { type: 'dogma', playerId: 'p1', color: 'yellow' });
+  assert.ok(
+    rMonJunked.log.some((e) => e.message.includes('Unavailable as Monument has been junked.'))
+  );
+
+  const sMonClaimed = makePlayingState(4447);
+  claimSpecialAchievement(sMonClaimed, 'p2', 'monument');
+  meldCardInstance(sMonClaimed, 'p1', byId('B006', 'p1_mas'));
+  meldCardInstance(sMonClaimed, 'p1', byId('B001', 'r1'));
+  meldCardInstance(sMonClaimed, 'p1', byId('B002', 'r2'));
+  meldCardInstance(sMonClaimed, 'p1', byId('B003', 'r3'));
+  const rMonClaimed = applyAction(sMonClaimed, { type: 'dogma', playerId: 'p1', color: 'yellow' });
+  assert.ok(
+    rMonClaimed.log.some((e) => e.message.includes('Already claimed by P2.'))
+  );
+
+  // 4. Construction (Empire), Translation (World), Invention (Wonder), Astronomy (Universe) unavailable logs
+  const sCon = makePlayingState(4448);
+  junkSpecialAchievement(sCon, 'empire');
+  meldCardInstance(sCon, 'p1', byId('B016', 'p1_con'));
+  meldCardInstance(sCon, 'p1', byId('B004', 'p1_y'));
+  meldCardInstance(sCon, 'p1', byId('B008', 'p1_g'));
+  meldCardInstance(sCon, 'p1', byId('B012', 'p1_b'));
+  meldCardInstance(sCon, 'p1', byId('B014', 'p1_p'));
+  const rCon = applyAction(sCon, { type: 'dogma', playerId: 'p1', color: 'red' });
+  assert.ok(rCon.log.some((e) => e.message.includes('Unavailable as Empire has been junked.')));
+
+  const sTrans = makePlayingState(4449);
+  claimSpecialAchievement(sTrans, 'p2', 'world');
+  meldCardInstance(sTrans, 'p1', byId('B033', 'p1_trans')); // has coin
+  const rTrans = applyAction(sTrans, { type: 'dogma', playerId: 'p1', color: 'blue' });
+  assert.ok(rTrans.log.some((e) => e.message.includes('Already claimed by P2.')));
+
+  const sInv = makePlayingState(4450);
+  junkSpecialAchievement(sInv, 'wonder');
+  for (const col of ['red', 'yellow', 'green', 'blue', 'purple'] as const) {
+    meldCardInstance(sInv, 'p1', byId(col === 'red' ? 'B001' : col === 'yellow' ? 'B004' : col === 'green' ? 'B008' : col === 'blue' ? 'B010' : 'B014', `c1_${col}`));
+    meldCardInstance(sInv, 'p1', byId(col === 'red' ? 'B002' : col === 'yellow' ? 'B005' : col === 'green' ? 'B040' : col === 'blue' ? 'B012' : 'B015', `c2_${col}`));
+    splayPlayerColor(sInv, 'p1', col, 'right', 'Test');
+  }
+  const rInv = applyAction(sInv, { type: 'dogma', playerId: 'p1', color: 'green' });
+  assert.ok(rInv.log.some((e) => e.message.includes('Unavailable as Wonder has been junked.')));
+
+  const sAst = makePlayingState(4451);
+  claimSpecialAchievement(sAst, 'p2', 'universe');
+  meldCardInstance(sAst, 'p1', byId('B054', 'p1_ast'));
+  meldCardInstance(sAst, 'p1', byId('B056', 'p1_r6'));
+  fillDeck(sAst, 6, ['B058']); // Yellow [6] -> stops loop cleanly
+  const rAst = applyAction(sAst, { type: 'dogma', playerId: 'p1', color: 'purple' });
+  assert.ok(rAst.log.some((e) => e.message.includes('Already claimed by P2.')));
+
+  // 5. Publications (B073): only offers junked achievements for restore, never claimed ones
+  const sPub = makePlayingState(4452);
+  meldCardInstance(sPub, 'p1', byId('B073', 'p1_pub')); // Publications (blue)
+  claimSpecialAchievement(sPub, 'p2', 'monument'); // claimed -> must NOT be restorable
+  junkSpecialAchievement(sPub, 'empire'); // junked -> MUST be restorable
+  let rPub = applyAction(sPub, { type: 'dogma', playerId: 'p1', color: 'blue' });
+  const pubPrompt = rPub.pendingPrompts[0];
+  assert.equal(pubPrompt.kind, 'choose_option');
+  const optIds = pubPrompt.options.map((o) => o.id);
+  assert.ok(optIds.includes('restore_empire'));
+  assert.ok(!optIds.includes('restore_monument'));
+  assert.ok(!optIds.includes('junk_monument'));
+  assert.ok(!optIds.includes('junk_empire'));
+
+  // Forging restore_monument must throw and leave monument claimed by P2
+  assert.throws(() => {
+    applyAction(rPub, {
+      type: 'answer_prompt',
+      playerId: 'p1',
+      promptId: pubPrompt.id,
+      selectedOptionId: 'restore_monument',
+    });
+  });
+
+  // Valid restore_empire restores Empire from junk back to available
+  rPub = applyAction(rPub, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: pubPrompt.id,
+    selectedOptionId: 'restore_empire',
+  });
+  assert.deepEqual(rPub.specialAchievementStatus?.empire, { status: 'available' });
+  assert.ok(rPub.availableSpecialAchievements.includes('empire'));
+  assert.deepEqual(rPub.specialAchievementStatus?.monument, {
+    status: 'claimed',
+    playerId: 'p2',
+    playerName: 'P2',
+  });
+
+  // 6. Eliminating a player holding a special achievement marks it junked
+  const sElim = makePlayingState(4453);
+  claimSpecialAchievement(sElim, 'p2', 'world');
+  eliminatePlayer(sElim, 'p2');
+  assert.deepEqual(sElim.specialAchievementStatus?.world, { status: 'junked' });
 });
 

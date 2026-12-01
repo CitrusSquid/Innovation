@@ -3,6 +3,7 @@ import { ALL_AGES, ALL_COLORS, EMPIRE_ICONS, SPECIAL_ACHIEVEMENTS } from './cons
 import { applyAction, buildActiveCatalog, getLegalTurnOptions } from './engine';
 import {
   cloneGameState,
+  cloneSpecialAchievementStatusMap,
   computeScoreTotal,
   exchangeCards,
   junkDeck,
@@ -116,7 +117,7 @@ function getPromptFullText(prompt: NonNullable<GameState['pendingPrompts'][numbe
   return sub ? `${prompt.title} ${sub}` : prompt.title;
 }
 
-/** Strict splay hierarchy (worse to best): none < left < right < up < aslant (askew) */
+/** Strict splay hierarchy (worse to best): none < left < right < up < aslant */
 export const SPLAY_RANK: Record<SplayDirection, number> = {
   none: 0,
   left: 1,
@@ -188,10 +189,9 @@ function isGunpowderVisiblyKnown(view: PlayerView): boolean {
 }
 
 function parseSplayDirectionFromText(text: string): Exclude<SplayDirection, 'none'> | null {
-  const m = /\bsplay\s+(left|right|up|aslant|askew)\b/i.exec(text);
+  const m = /\bsplay\s+(left|right|up|aslant)\b/i.exec(text);
   if (!m) return null;
-  const raw = m[1].toLowerCase();
-  return raw === 'askew' ? 'aslant' : (raw as Exclude<SplayDirection, 'none'>);
+  return m[1].toLowerCase() as Exclude<SplayDirection, 'none'>;
 }
 
 /**
@@ -442,7 +442,7 @@ function scoreCardIconsForPlayer(
 
 /**
  * Evaluates a splay transition (both immediate icons exposed AND future-meld/tuck
- * capacity ordered strictly: left (1) < right (2) < up (3) < aslant/askew (4)).
+ * capacity ordered strictly: left (1) < right (2) < up (3) < aslant (4)).
  */
 export function computeSplayGainScore(
   stackCards: readonly CardInstance[],
@@ -730,6 +730,7 @@ export function buildFairPlaySimState(view: PlayerView, sampleIndex = 0): GameSt
     decks,
     standardAchievements,
     availableSpecialAchievements: [...view.availableSpecialAchievements],
+    specialAchievementStatus: cloneSpecialAchievementStatusMap(view.specialAchievementStatus),
     junk,
     revealedCardIds: [],
     setupSelections: {},
@@ -1848,7 +1849,7 @@ export function simulateDirectPromptState(
   }
 
   if (prompt.kind === 'choose_yes_no') {
-    const colorMatch = /\bsplay\s+(red|yellow|green|blue|purple)\s+(left|right|up|aslant|askew)\b/i.exec(
+    const colorMatch = /\bsplay\s+(red|yellow|green|blue|purple)\s+(left|right|up|aslant)\b/i.exec(
       fullText
     );
     if (action.confirmed) {
@@ -2023,8 +2024,16 @@ export function simulateDirectPromptState(
       if (optId.startsWith('junk_')) {
         const sp = optId.slice(5) as keyof typeof SPECIAL_ACHIEVEMENTS;
         sim.availableSpecialAchievements = sim.availableSpecialAchievements.filter((a) => a !== sp);
+        if (sim.specialAchievementStatus) sim.specialAchievementStatus[sp] = { status: 'junked' };
         bonus += 1;
       } else if (optId.startsWith('restore_')) {
+        const sp = optId.slice('restore_'.length) as keyof typeof SPECIAL_ACHIEVEMENTS;
+        if (sim.specialAchievementStatus?.[sp]?.status === 'junked') {
+          if (!sim.availableSpecialAchievements.includes(sp)) {
+            sim.availableSpecialAchievements.push(sp);
+          }
+          sim.specialAchievementStatus[sp] = { status: 'available' };
+        }
         bonus -= 1;
       }
     } else if (titleUpper.includes('OPTICS')) {
@@ -2135,6 +2144,14 @@ export function simulateDirectPromptState(
         me.board.red.cards.length === 3 &&
         sim.availableSpecialAchievements.includes('monument')
       ) {
+        sim.availableSpecialAchievements = sim.availableSpecialAchievements.filter((a) => a !== 'monument');
+        if (sim.specialAchievementStatus) {
+          sim.specialAchievementStatus.monument = {
+            status: 'claimed',
+            playerId: aiId,
+            playerName: me.name,
+          };
+        }
         me.achievements.push({ id: 'ach_sim_mon', kind: 'special', specialId: 'monument' });
       }
       return { sim, bonus: 0, simulated: true };
@@ -2424,7 +2441,7 @@ export function handleDirectPromptDecision(view: PlayerView, situ: SituationAsse
 
   if (prompt.kind === 'choose_yes_no') {
     const fullText = getPromptFullText(prompt);
-    const colorMatch = /\bsplay\s+(red|yellow|green|blue|purple)\s+(left|right|up|aslant|askew)\b/i.exec(
+    const colorMatch = /\bsplay\s+(red|yellow|green|blue|purple)\s+(left|right|up|aslant)\b/i.exec(
       fullText
     );
     if (colorMatch) {

@@ -1,8 +1,10 @@
-import { ALL_COLORS } from './constants';
+import { ALL_COLORS, SPECIAL_ACHIEVEMENTS } from './constants';
 import {
   appendLog,
+  claimSpecialAchievement,
   drawCardFromAge,
   getPlayer,
+  getSpecialAchievementStatus,
   junkCardInstance,
   meldCardInstance,
   removeCardFromHand,
@@ -28,6 +30,7 @@ import type {
   PlayerBoard,
   PlayerState,
   SplayDirection,
+  SpecialAchievementId,
   TurnAction,
 } from './types';
 
@@ -108,11 +111,9 @@ export function makePromptId(
 }
 
 export function parseSplayDirectionFromText(text: string): Exclude<SplayDirection, 'none'> | null {
-  const match = /\bsplay\b[^.]*?\b(left|right|up|aslant|askew)\b/i.exec(text);
+  const match = /\bsplay\b[^.]*?\b(left|right|up|aslant)\b/i.exec(text);
   if (!match) return null;
-  const raw = match[1].toLowerCase();
-  if (raw === 'askew') return 'aslant';
-  return raw as Exclude<SplayDirection, 'none'>;
+  return match[1].toLowerCase() as Exclude<SplayDirection, 'none'>;
 }
 
 export function transferCardFromHandToZone(
@@ -241,7 +242,7 @@ export function promptSplayColor(
   requiredCurrentSplay?: SplayDirection,
   subState?: DogmaSubState
 ): DogmaStepOutcome {
-  const dirLabel = splayDir === 'aslant' ? 'askew' : splayDir;
+  const dirLabel = splayDir;
   const eligibleColors = allowedColors.filter((color) => {
     const stack = execPlayer.board[color];
     if (!canSplayStack(stack, splayDir)) return false;
@@ -513,4 +514,63 @@ export function drawMultiple(
     if (res.card) drawn.push(res.card);
   }
   return { drawn, gameEnded: false };
+}
+
+/**
+ * Evaluates a Dogma special-achievement claim, logging either the claim or
+ * the exact unavailability reason (junked vs already claimed by another player).
+ */
+export function tryClaimSpecialAchievementFromDogma(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  execPlayer: PlayerState,
+  isDemand: boolean,
+  specialId: SpecialAchievementId,
+  cardName: string,
+  conditionMet: boolean,
+  metReason: string,
+  unmetMessage: string
+): boolean {
+  if (!conditionMet) {
+    logStep(state, ctx, execPlayer.id, isDemand, unmetMessage);
+    return false;
+  }
+
+  const achName = SPECIAL_ACHIEVEMENTS[specialId].name;
+  const status = getSpecialAchievementStatus(state, specialId);
+
+  if (status.status === 'available') {
+    const claimed = claimSpecialAchievement(state, execPlayer.id, specialId, {
+      viaCardName: cardName,
+    });
+    recordChange(ctx, execPlayer.id, isDemand, claimed);
+    logStep(
+      state,
+      ctx,
+      execPlayer.id,
+      isDemand,
+      `${metReason} — claimed Special Achievement: ${achName}!`
+    );
+    return claimed;
+  }
+
+  if (status.status === 'junked') {
+    logStep(
+      state,
+      ctx,
+      execPlayer.id,
+      isDemand,
+      `${metReason} — Unavailable as ${achName} has been junked.`
+    );
+    return false;
+  }
+
+  logStep(
+    state,
+    ctx,
+    execPlayer.id,
+    isDemand,
+    `${metReason} — ${achName} unavailable: Already claimed by ${status.playerName}.`
+  );
+  return false;
 }

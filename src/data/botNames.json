@@ -1,0 +1,49 @@
+{
+  "td_full": [
+    "Archivist",
+    "Oracle",
+    "Sovereign",
+    "Architect",
+    "Visionary",
+    "Grandmaster",
+    "Luminary"
+  ],
+  "td_hard": [
+    "Strategist",
+    "Chancellor",
+    "Tactician",
+    "Magistrate",
+    "Alchemist",
+    "Cartographer",
+    "Consul",
+    "Regent"
+  ],
+  "td_medium": [
+    "Curator",
+    "Scribe",
+    "Artisan",
+    "Merchant",
+    "Steward",
+    "Chronicler",
+    "Surveyor",
+    "Envoy"
+  ],
+  "td_easy": [
+    "Apprentice",
+    "Novice",
+    "Tinker",
+    "Acolyte",
+    "Squire",
+    "Student",
+    "Initiate",
+    "Peddler"
+  ],
+  "heuristic": [
+    "Automaton",
+    "Clockwork",
+    "Abacus",
+    "Relic",
+    "Pendulum",
+    "Sundial"
+  ]
+}

@@ -1,0 +1,66 @@
+[
+  {
+    "version": "1.9",
+    "summary": "Added explicit Special Achievement status tracking (available, junked, or claimed by player) across game state, player views, and UI modals; updated Dogma claim logging for all five Special Achievement effects (Masonry, Construction, Translation, Invention, and Astronomy) to record claims and explicitly log when an achievement is unavailable because it was junked or already claimed by another player; restricted Publications to only restore Special Achievements that are actually junked (never claimed ones); updated the Rules modal Special Achievements wording; increased all in-game functional icon sizes by 20% across cards, player icon bars, exposed stack strips, card inspector, and opponent move popups; read the title screen and changelog header version dynamically from the changelog data and fixed the extra bottom padding on the main menu card; redesigned the Victory/Defeat modal with a top-right magnifying glass Inspect Board button, a 2×2 action grid (Recap/Summary toggle, Title Screen, Export Chronicle .txt download, and unhighlighted Play Again with a fresh seed); aligned the UI Guide default tab to the active Horizontal/Desktop or Vertical/Mobile layout mode; added difficulty-specific random bot name pools via src/data/botNames.json so multiple bots always receive distinct names; standardized all splay labels and logs from \"askew\" to \"aslant\"; aligned the UI Guide header with the other main-menu submenus; removed the Eye icon from the mobile view switcher button; and reversed the Chronicle order toggle arrow so it points toward the newest entries."
+  },
+  {
+    "version": "1.8.1",
+    "summary": "Retrained all three TD(λ) neural networks (1v1, 3p FFA, and 2v2) with compact v4 fair-play features, widened 2v2 network capacity (256 hidden units), fresh-target trajectory replay, γ = 0.995 temporal discounting, and late-stage head-to-head Champion Gating across 30,000 self-play games (93.0% in 1v1, 74.0% in 3p FFA, and 86.5% in 2v2 vs. Heuristic); upgraded Full TD and Hard TD to multi-action Action-2 beam search with 2-action opponent counter-play and multiplayer 2nd-opponent threat probing; fixed fair-play mid-Dogma prompt continuation and pure no-op Dogma penalties; and rebalanced Easy / Medium / Hard / Full TD difficulty tiers; and added a Meld (“Meld Starting Card” during setup) button inside the Card Inspector when clicking your own hand card, with automatic cross-deselection between Meld and Dogma modes when clicking an own board pile or hand card."
+  },
+  {
+    "version": "1.8",
+    "summary": "Added Progressive Web App (PWA) support with offline Service Worker caching, app icons, and an in-app Install App option while preserving single-file offline HTML export; added an up/down arrow toggle in Chronicle to reverse log order (newest first by default); added a yellow Dogma action button inside the Card Inspector when inspecting your own active stack; revealed all hands and score piles when inspecting the board after a match ends; fixed stack inspection so switching directly between covered cards requires only a single click and hovering over desktop stack buttons previews that card; locked background scrolling behind open modals; and removed redundant hidden-back parenthetical text on opponent Hand and Score Pile summaries."
+  },
+  {
+    "version": "1.7",
+    "summary": "Reorganized the About screen into Changelog and AI submenus (moving TD AI Methodology, AI Arena, and TD AI Weights into the AI menu and removing the in-app training GUI link in favor of the standalone trainer page); gated Debug Tools behind a 5-second hold on the Settings button with a soft confirmation prompt; updated desktop Settings multi-option rows to place right-justified buttons inline beside their labels while keeping the stacked layout on mobile; and removed section and exit icons in Settings."
+  },
+  {
+    "version": "1.6.3",
+    "summary": "Enabled the Full Screen button on the Main Menu Settings screen as well as in-game Settings across desktop and mobile (hidden only on Apple iPhones), with equal-width unlit Full/Exit and Hand Compact/Expand toggles; adopted left-anchored modal headers with brass dividers and safe-area padding to clear central punch-hole cameras on Samsung devices; added smooth CSS scroll-snap swiping in Compact mobile mode (Decks left, Board center, Log right); displayed Special Achievements inline by default on mobile Decks with alt-card triggers, greyed-out claimed entries sorted to the bottom, no icons, and tighter spacing; added two-step Choose None / Skip confirmation on optional selection prompts and removed Confirm Selection (0); added per-card draw popups for repeated-draw Dogma cards (Metalworking, Colonialism, Astronomy, Reclamation, Space Traffic); added the Dogma icon inline beside Dogma text in Compact mode with tighter spacing and hand-card-style age badges; hid the hexagon icon on compacted mobile hand cards to save horizontal space; defaulted AI seats to Hard TD AI, removed hover tooltips on AI tier selectors, updated AI difficulty descriptions in the help guide, and updated the empty AI Chronicle tab note to “No Heuristic AI detected” when no Heuristic AI is present; and redesigned the Card Inspector popup to match the Dogma popup with click-anywhere dismissal (preserving clicks on cards and stack buttons)."
+  },
+  {
+    "version": "1.6.2",
+    "summary": "Updated the in-game Settings Full Screen button so it is only hidden on Apple iPhones and remains available on Macs, iPads, and all other supported devices."
+  },
+  {
+    "version": "1.6.1",
+    "summary": "Fixed desktop Dogma pop-up horizontal clipping across the card and Icon Counts & Effects panel; fixed AI Arena end-game inspection backdrop clicks jumping away instead of returning to the matches list; removed the Rules button from the in-game header (keeping Settings across all layouts); and refined Settings labels and button styling (Exit to Menu and Save Game)."
+  },
+  {
+    "version": "1.6",
+    "summary": "Enforced dark-only color-scheme meta and CSS rules across browsers; updated Auto orientation to default to Vertical and switch to Horizontal only when landscape (aspect ≥ 1.25) and wide (≥ 900px); updated Compact mobile card footers to always display all top-card icons when unsplayed and splayed icons plus top-card icons when splayed; extended mobile Decks and Log views to cover the bottom action dock; persisted every move immediately to localStorage across all modes; redesigned the Achievements modal with clean Age: Name rows, [points] [Age] badges, yellow eligibility highlights, and a Back button; fixed bottom-player active-turn board highlighting in 1v1 and AI vs AI; and added a standalone dev-only TD Training & Weights Studio GUI (excluded from offline HTML builds) for training new models without deleting existing weights, head-to-head multi-model benchmarking with PNG chart export, and selecting the primary bundled model."
+  },
+  {
+    "version": "1.5.1",
+    "summary": "Fixed opponent Score displays showing score card count instead of public score points total; added lighter yellow active highlights for Meld/Dogma buttons, lighter Achieve and End Turn arrow buttons, refined 1px Dogma card hover borders, muted 1px opponent last-action borders, and icon-count comparison boxes (light blue higher, muted yellow same/active, light red lower) in both the player icon bar and Dogma pop-up (below the card on mobile, to the right on desktop); ensured Dogma always requires clicking a target card on both desktop and mobile; tightened desktop 2v2/3p horizontal card spacing and added ellipsis truncation on desktop dogma text; streamlined mobile Card Database color filters onto one horizontal row; moved Score/Ach/H and Decks/Log into the 6th grid slot across Compact, Swipe, and Vertical mobile views with tighter spacing and Mobile Navigation Bar off by default; moved hand Sort/Compact and scroll controls right-justified onto the hand header line and enabled Compact hand in all modes; ordered hand summaries highest-to-lowest age; replaced splay words with directional arrows, matched exposed icon size to player icon bars with tighter spacing, and fixed fallback from individual icons to compressed summaries to ellipsis; added an in-game Full Screen button in Settings (disabled on Apple devices); and updated the Rules reference wording."
+  },
+  {
+    "version": "1.5",
+    "summary": "Unified desktop menu widths and removed Match Setup top title clutter; eliminated mobile modal top whitespace and tightened Card Database/Rules headers; made Compact mode the mobile default with Score/Ach/H buttons beside Purple; disabled hand swipe interference, added an in-game Mobile Navigation Bar toggle, strengthened match random seeding, added clickable AI Arena end-game board inspection, and added CLI progress reporting, specific card-victory tracking, and rolling game-end snapshot exports."
+  },
+  {
+    "version": "1.4",
+    "summary": "Included trained TD(λ) neural network weights (15k self-play games, 2k warm-start games, λ=0.7), added 5 AI difficulty tiers on Match Setup (Heuristic, Easy/Medium/Hard/Full TD AI), added headless in-app and CLI AI benchmarking, relocated TD AI weights under About, and overhauled mobile layout views (Large Swipe, Compact, Large Vertical), newest-first hand ordering with Age/Color/Name sorting, mobile hand compact toggle, double-tap mobile confirmations, and clean 2v2/mobile headers."
+  },
+  {
+    "version": "1.3.1",
+    "summary": "Fixed TD(λ) prompt scoring by simulating major prompt effects directly inside TD search without Heuristic delegation, upgraded to v3 turn-ownership features (1,229 inputs) with balanced lookahead/no-op penalties, removed all weight pruning (100% weight retention), and added mini-batch Adam (batch size 32) with Heuristic value distillation during warm-start."
+  },
+  {
+    "version": "1.3",
+    "summary": "Upgraded the TD(λ) neural AI to v2 card-aware features (1,225 inputs with exact top-card, splayed/buried stack, and hand card IDs across all modes), TD-native prompt and two-step Action-1 lookahead, stabilized full-strength warm-start/self-play training with higher weight retention, Windows multi-worker CLI compatibility, and card rule fixes across Statistics, Skyscrapers, Services, Near-Field Comm, Measurement, and Space Traffic."
+  },
+  {
+    "version": "1.2",
+    "summary": "Added TD(λ) 2-layer neural-network AI paired with 1-ply expectiminimax lookahead over draws, per-seat Heuristic/TD AI selection, offline trainer CLI with heuristic warm-start, and custom JSON weight loader in Settings."
+  },
+  {
+    "version": "1.1",
+    "summary": "Added 2v2 team mode (with 2v2 Dogma sharing/demand rules and team AI logic) and per-player Human/AI setup including AI vs AI with revealed cards."
+  },
+  {
+    "version": "1.0",
+    "summary": "V1.0, all ages and AI implemented."
+  }
+]

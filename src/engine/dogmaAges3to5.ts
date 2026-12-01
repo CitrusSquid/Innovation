@@ -1,4 +1,4 @@
-import { ALL_AGES, ALL_COLORS } from './constants';
+import { ALL_AGES, ALL_COLORS, SPECIAL_ACHIEVEMENTS } from './constants';
 import {
   applyMultiZoneWithOrderCheck,
   countColorsWithIcon,
@@ -11,10 +11,10 @@ import {
   recordDemandTransfer,
   recordRepeatDrawStep,
   transferCardFromHandToZone,
+  tryClaimSpecialAchievementFromDogma,
   type DogmaStepOutcome,
 } from './dogmaHelpers';
 import {
-  claimSpecialAchievement,
   computeScoreTotal,
   drawCardFromAge,
   exchangeCards,
@@ -49,6 +49,16 @@ import type {
   PlayerState,
   TurnAction,
 } from './types';
+
+function junkAllAvailableSpecialAchievements(state: GameState): string {
+  const specIds = [...state.availableSpecialAchievements];
+  for (const id of specIds) {
+    junkSpecialAchievement(state, id);
+  }
+  if (specIds.length === 0) return '0 special achievement(s)';
+  const names = specIds.map((id) => SPECIAL_ACHIEVEMENTS[id].name).join(', ');
+  return `${specIds.length} special achievement(s) (${names})`;
+}
 
 function finishOpticsTransfer(
   state: GameState,
@@ -636,17 +646,18 @@ export function startDogmaStepAges3to5(
         return 'awaiting_prompt';
       }
       const tops = getTopCards(execPlayer.board);
-      if (
-        tops.length > 0 &&
-        tops.every((c) => cardHasIcon(c, 'coin')) &&
-        state.availableSpecialAchievements.includes('world')
-      ) {
-        const claimed = claimSpecialAchievement(state, execPlayer.id, 'world');
-        recordChange(ctx, execPlayer.id, isDemand, claimed);
-        logStep(state, ctx, execPlayer.id, isDemand, 'Each top card has Coin — claimed World!');
-      } else {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Condition not met for World achievement.');
-      }
+      const allCoin = tops.length > 0 && tops.every((c) => cardHasIcon(c, 'coin'));
+      tryClaimSpecialAchievementFromDogma(
+        state,
+        ctx,
+        execPlayer,
+        isDemand,
+        'world',
+        cardName,
+        allCoin,
+        'Each top card has Coin',
+        'Condition not met for World achievement.'
+      );
       return 'completed';
     }
 
@@ -691,17 +702,13 @@ export function startDogmaStepAges3to5(
             ctx.activatingPlayerId,
             towerHand[0].instanceId
           );
-          const specIds = [...state.availableSpecialAchievements];
-          for (const id of specIds) {
-            junkSpecialAchievement(state, id);
-          }
-          const junkedCount = specIds.length;
+          const junkedSummary = junkAllAvailableSpecialAchievements(state);
           logStep(
             state,
             ctx,
             execPlayer.id,
             true,
-            `Transferred ${moved.name} [${moved.age}] to ${getPlayer(state, ctx.activatingPlayerId).name} and junked ${junkedCount} special achievement(s).`
+            `Transferred ${moved.name} [${moved.age}] to ${getPlayer(state, ctx.activatingPlayerId).name} and junked ${junkedSummary}.`
           );
           return 'completed';
         }
@@ -900,13 +907,17 @@ export function startDogmaStepAges3to5(
         );
       }
       const fiveSplayed = ALL_COLORS.every((c) => execPlayer.board[c].splay !== 'none');
-      if (fiveSplayed && state.availableSpecialAchievements.includes('wonder')) {
-        const claimed = claimSpecialAchievement(state, execPlayer.id, 'wonder');
-        recordChange(ctx, execPlayer.id, isDemand, claimed);
-        logStep(state, ctx, execPlayer.id, isDemand, 'Had 5 colors splayed — claimed Wonder!');
-      } else {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Did not claim Wonder (need 5 splayed colors).');
-      }
+      tryClaimSpecialAchievementFromDogma(
+        state,
+        ctx,
+        execPlayer,
+        isDemand,
+        'wonder',
+        cardName,
+        fiveSplayed,
+        'Had 5 colors splayed',
+        'Did not claim Wonder (need 5 splayed colors).'
+      );
       return 'completed';
     }
 
@@ -1429,17 +1440,18 @@ export function startDogmaStepAges3to5(
       const nonPurpleTops = (['red', 'yellow', 'green', 'blue'] as CardColor[])
         .map((col) => getTopCard(execPlayer.board[col]))
         .filter((c): c is CardInstance => c !== null);
-      if (
-        nonPurpleTops.length > 0 &&
-        nonPurpleTops.every((c) => c.age >= 6) &&
-        state.availableSpecialAchievements.includes('universe')
-      ) {
-        const claimed = claimSpecialAchievement(state, execPlayer.id, 'universe');
-        recordChange(ctx, execPlayer.id, isDemand, claimed);
-        logStep(state, ctx, execPlayer.id, isDemand, 'All non-purple top cards are >= 6 — claimed Universe!');
-      } else {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Did not claim Universe.');
-      }
+      const allSixPlus = nonPurpleTops.length > 0 && nonPurpleTops.every((c) => c.age >= 6);
+      tryClaimSpecialAchievementFromDogma(
+        state,
+        ctx,
+        execPlayer,
+        isDemand,
+        'universe',
+        cardName,
+        allSixPlus,
+        'All non-purple top cards are >= 6',
+        'Did not claim Universe (requires all non-purple top cards to be value 6 or higher).'
+      );
       return 'completed';
     }
 
@@ -1715,17 +1727,13 @@ export function resolvePromptAges3to5(
         ctx.activatingPlayerId,
         selectedIds[0]
       );
-      const specIds = [...state.availableSpecialAchievements];
-      for (const id of specIds) {
-        junkSpecialAchievement(state, id);
-      }
-      const junkedCount = specIds.length;
+      const junkedSummary = junkAllAvailableSpecialAchievements(state);
       logStep(
         state,
         ctx,
         stepExecPlayer.id,
         true,
-        `Transferred ${moved.name} [${moved.age}] to ${getPlayer(state, ctx.activatingPlayerId).name} and junked ${junkedCount} special achievement(s).`
+        `Transferred ${moved.name} [${moved.age}] to ${getPlayer(state, ctx.activatingPlayerId).name} and junked ${junkedSummary}.`
       );
       return 'completed';
     }

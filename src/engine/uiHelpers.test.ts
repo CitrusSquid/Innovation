@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { BASE_CARD_DATABASE, instantiateCard } from '../data/cards/catalog';
+import { CHANGELOG_ENTRIES, getLatestChangelogVersion, LATEST_VERSION } from '../data/changelog';
+import {
+  BOT_NAMES_BY_DIFFICULTY,
+  pickInitialBotNamesForSeats,
+  pickRandomBotName,
+} from './botNames';
 import { debugTriggerEndGame } from './debug';
 import { applyAction, createGame } from './engine';
 import { cloneGameState } from './keywords';
 import { DEFAULT_SETTINGS } from './settings';
 import type { ActionLogEntry, GameState, PendingPrompt, SpecialAchievementId } from './types';
 import {
+  formatMatchChronicleText,
   getSortedSpecialAchievements,
   getZeroSelectionSkipLabels,
   groupLogEntries,
@@ -73,8 +80,10 @@ test('getSortedSpecialAchievements places available first and claimed/junked at 
   const unavailable = rows.slice(2);
   assert.ok(unavailable.every((r) => !r.available));
   assert.equal(unavailable.find((r) => r.def.id === 'monument')?.ownerName, 'Alice');
+  assert.equal(unavailable.find((r) => r.def.id === 'monument')?.status.status, 'claimed');
   assert.equal(unavailable.find((r) => r.def.id === 'empire')?.ownerName, 'Bob');
   assert.equal(unavailable.find((r) => r.def.id === 'universe')?.ownerName, null);
+  assert.equal(unavailable.find((r) => r.def.id === 'universe')?.status.status, 'junked');
 
   for (const row of rows) {
     assert.ok(row.def.altCardName.length > 0);
@@ -360,4 +369,76 @@ test('sanitizeStandaloneHtml removes manifest and apple-touch-icon links while k
   assert.equal(cleaned.includes('manifest.webmanifest'), false);
   assert.equal(cleaned.includes('apple-touch-icon'), false);
   assert.equal(cleaned.includes('data:image/svg+xml'), true);
+});
+
+test('LATEST_VERSION reads dynamically from the first changelog entry', () => {
+  assert.ok(CHANGELOG_ENTRIES.length > 0);
+  assert.equal(LATEST_VERSION, CHANGELOG_ENTRIES[0].version);
+  assert.equal(
+    getLatestChangelogVersion([
+      { version: 'v2.0.1', summary: 'Next' },
+      { version: '1.8.1', summary: 'Prev' },
+    ]),
+    'v2.0.1'
+  );
+});
+
+test('botNames assigns difficulty-specific pools and unique names for multiple bots', () => {
+  assert.ok(BOT_NAMES_BY_DIFFICULTY.td_full.includes('Archivist'));
+  assert.ok(BOT_NAMES_BY_DIFFICULTY.td_hard.includes('Strategist'));
+  assert.ok(BOT_NAMES_BY_DIFFICULTY.td_medium.includes('Curator'));
+  assert.ok(BOT_NAMES_BY_DIFFICULTY.td_easy.includes('Apprentice'));
+  assert.ok(BOT_NAMES_BY_DIFFICULTY.heuristic.includes('Automaton'));
+
+  const picked = pickInitialBotNamesForSeats(
+    ['td_hard', 'td_hard', 'td_hard', 'td_hard'],
+    [true, true, true, true],
+    ['Player 1', 'Player 2', 'Player 3', 'Player 4'],
+    () => 0
+  );
+  assert.equal(new Set(picked).size, 4);
+  for (const name of picked) {
+    assert.ok(BOT_NAMES_BY_DIFFICULTY.td_hard.includes(name));
+  }
+
+  const allHeuristicExcluded = [...BOT_NAMES_BY_DIFFICULTY.heuristic];
+  const fallbackName = pickRandomBotName('heuristic', allHeuristicExcluded, () => 0);
+  assert.ok(!allHeuristicExcluded.includes(fallbackName));
+});
+
+test('formatMatchChronicleText formats standings, milestones, and chronological log entries', () => {
+  const txt = formatMatchChronicleText({
+    summary: 'Player 1 wins with 6 achievements!',
+    reason: 'achievements',
+    totalTurns: 12,
+    variant: '1v1',
+    seed: 12345,
+    players: [
+      { id: 'p1', name: 'Player 1', score: 24, achievements: 6, highestTopAge: 6, isWinner: true },
+      { id: 'p2', name: 'Strategist', score: 15, achievements: 4, highestTopAge: 5, isWinner: false },
+    ],
+    chronology: [
+      {
+        id: 'c1',
+        turn: 5,
+        kind: 'achievement',
+        playerId: 'p1',
+        playerName: 'Player 1',
+        label: 'Claimed Standard Age 1',
+        scoresByPlayer: { p1: 5, p2: 2 },
+        achievementsByPlayer: { p1: 1, p2: 0 },
+      },
+    ],
+    log: [
+      { id: 'l0', turn: 0, actorId: 'system', actorName: 'System', message: 'Match started' },
+      { id: 'l1', turn: 1, actorId: 'p1', actorName: 'Player 1', actionTag: 'Meld', message: 'Melded Archery' },
+      { id: 'l2', turn: 2, actorId: 'p2', actorName: 'Strategist', actionTag: 'Draw', message: 'Drew [1]' },
+    ],
+  });
+
+  assert.ok(txt.includes('Seed: 12345'));
+  assert.ok(txt.includes('Player 1 (Winner): 6 Ach, 24 Pts'));
+  assert.ok(txt.includes('[Turn 5] Player 1 · Claimed Standard Age 1'));
+  assert.ok(txt.indexOf('=== Turn 1 ===') < txt.indexOf('=== Turn 2 ==='));
+  assert.ok(txt.includes('[Meld] Melded Archery'));
 });

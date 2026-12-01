@@ -1107,8 +1107,8 @@ export function startDogmaStepAges9to11(
           isDemand,
           `Drew & revealed ${drawRes.card.name} (${col}); ${
             splayed
-              ? `splayed ${col} askew and moved ${movedCount} card(s) to hand`
-              : `could not splay ${col} askew`
+              ? `splayed ${col} aslant and moved ${movedCount} card(s) to hand`
+              : `could not splay ${col} aslant`
           }.`
         );
         return 'completed';
@@ -1308,7 +1308,7 @@ export function startDogmaStepAges9to11(
           isSharing ? 'Share' : 'Dogma',
           ctx.parentLogId
         );
-        steps.push(`tucked ${card.name} [11] (${col}), scored ${scored}, splayed ${col} askew`);
+        steps.push(`tucked ${card.name} [11] (${col}), scored ${scored}, splayed ${col} aslant`);
         const myScore = computeScoreTotal(execPlayer);
         const oppMaxScore = state.players
           .filter((p) => !p.eliminated && p.id !== execPlayer.id)
@@ -1323,7 +1323,7 @@ export function startDogmaStepAges9to11(
           card,
           repeats: willRepeat,
           badge: willRepeat ? 'Tucked · Keep Drawing' : 'Highest Score · Stop',
-          outcomeText: `Tucked ${card.name} [11] (${col}), scored ${scored}, splayed ${col} askew. ${
+          outcomeText: `Tucked ${card.name} [11] (${col}), scored ${scored}, splayed ${col} aslant. ${
             willRepeat
               ? 'Not highest score — repeating Space Traffic.'
               : 'Now highest score — effect ends.'

@@ -12,12 +12,12 @@ import {
   recordRepeatDrawStep,
   resolveMultiOrderPrompt,
   transferCardFromHandToZone,
+  tryClaimSpecialAchievementFromDogma,
   validateChooseCardsSelection,
   type DogmaStepOutcome,
 } from './dogmaHelpers';
 import {
   appendLog,
-  claimSpecialAchievement,
   drawCardFromAge,
   exchangeCards,
   getOpponents,
@@ -384,24 +384,18 @@ export function startDogmaStep(
         return 'awaiting_prompt';
       }
       // Ability 2: If you have exactly three red cards on your board, claim the Monument achievement.
-      if (
-        execPlayer.board.red.cards.length === 3 &&
-        state.availableSpecialAchievements.includes('monument')
-      ) {
-        const claimed = claimSpecialAchievement(state, execPlayer.id, 'monument');
-        recordChange(ctx, execPlayer.id, isDemand, claimed);
-        logStep(state, ctx, execPlayer.id, isDemand, 'Had 3 Red cards on board — claimed Monument!');
-      } else {
-        logStep(
-          state,
-          ctx,
-          execPlayer.id,
-          isDemand,
-          execPlayer.board.red.cards.length === 3
-            ? 'Monument already claimed.'
-            : `Has ${execPlayer.board.red.cards.length} Red card(s) (needs exactly 3 for Monument).`
-        );
-      }
+      const redCount = execPlayer.board.red.cards.length;
+      tryClaimSpecialAchievementFromDogma(
+        state,
+        ctx,
+        execPlayer,
+        isDemand,
+        'monument',
+        cardName,
+        redCount === 3,
+        'Had 3 Red cards on board',
+        `Has ${redCount} Red card(s) (needs exactly 3 for Monument).`
+      );
       return 'completed';
     }
 
@@ -739,25 +733,20 @@ export function startDogmaStep(
       const withFive = state.players.filter(
         (p) => !p.eliminated && getTopCards(p.board).length === 5
       );
-      if (
-        withFive.length === 1 &&
-        withFive[0].id === execPlayer.id &&
-        state.availableSpecialAchievements.includes('empire')
-      ) {
-        const claimed = claimSpecialAchievement(state, execPlayer.id, 'empire');
-        recordChange(ctx, execPlayer.id, isDemand, claimed);
-        logStep(state, ctx, execPlayer.id, isDemand, 'Only player with 5 top cards — claimed Empire!');
-      } else {
-        logStep(
-          state,
-          ctx,
-          execPlayer.id,
-          isDemand,
-          `Did not claim Empire (${getTopCards(execPlayer.board).length}/5 top cards${
-            withFive.length > 1 ? ', tied' : ''
-          }).`
-        );
-      }
+      const onlyFive = withFive.length === 1 && withFive[0].id === execPlayer.id;
+      tryClaimSpecialAchievementFromDogma(
+        state,
+        ctx,
+        execPlayer,
+        isDemand,
+        'empire',
+        cardName,
+        onlyFive,
+        'Only player with 5 top cards',
+        `Did not claim Empire (${getTopCards(execPlayer.board).length}/5 top cards${
+          withFive.length > 1 ? ', tied' : ''
+        }).`
+      );
       return 'completed';
     }
 
@@ -1134,7 +1123,7 @@ export function resolveDogmaPromptAnswer(
 
   // Generic splay prompt handler (only when no custom card-specific subState phase owns it)
   if (prompt.kind === 'choose_color' && prompt.splayDirection && !prevSubState) {
-    const dirLabel = prompt.splayDirection === 'aslant' ? 'askew' : prompt.splayDirection;
+    const dirLabel = prompt.splayDirection;
     const isSharing = execPlayer.id !== ctx.activatingPlayerId && !isDemand;
     if (action.selectedColor) {
       if (!prompt.options.includes(action.selectedColor)) {

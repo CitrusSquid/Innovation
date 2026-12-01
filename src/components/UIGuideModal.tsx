@@ -1,17 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown,
+  ArrowLeft,
   ArrowRight,
+  ArrowUp,
   ChevronLeft,
   ChevronRight,
-  Eye,
   Monitor,
   Settings,
   Smartphone,
   Trash2,
-  X,
 } from 'lucide-react';
 import { ALL_COLORS, ALL_FUNCTIONAL_ICONS } from '../engine/constants';
+import { computeIsHorizontalView, type LayoutMode } from '../engine/settings';
 import { getVisibleIconCounts } from '../engine/splay';
 import type {
   CardColor,
@@ -25,6 +25,7 @@ import { CardTile, ColorStackView } from './CardView';
 import { IconGlyph } from './IconGlyph';
 
 interface UIGuideModalProps {
+  layoutMode?: LayoutMode;
   onClose: () => void;
 }
 
@@ -306,8 +307,13 @@ const ScaledPreviewFrame: React.FC<ScaledPreviewFrameProps> = ({
   );
 };
 
-export const UIGuideModal: React.FC<UIGuideModalProps> = ({ onClose }) => {
-  const [mode, setMode] = useState<'desktop' | 'mobile'>('desktop');
+export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto', onClose }) => {
+  const [mode, setMode] = useState<'desktop' | 'mobile'>(() => {
+    if (typeof window === 'undefined') return 'desktop';
+    return computeIsHorizontalView(layoutMode, window.innerWidth, window.innerHeight)
+      ? 'desktop'
+      : 'mobile';
+  });
   const [selectedId, setSelectedId] = useState<number | null>(1);
 
   const legend = mode === 'desktop' ? DESKTOP_LEGEND : MOBILE_LEGEND;
@@ -468,7 +474,7 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ onClose }) => {
                     leaderCounts={sampleGame.leaderCounts}
                     comparisonIcon={sampleGame.comparisonIcon}
                     comparisonOutcome={sampleGame.aiCompOutcome}
-                    size={13}
+                    size={19}
                   />
                   <CalloutBadge
                     id={2}
@@ -516,7 +522,7 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ onClose }) => {
                   leaderCounts={sampleGame.leaderCounts}
                   comparisonIcon={sampleGame.comparisonIcon}
                   comparisonOutcome="tied"
-                  size={13}
+                  size={19}
                 />
               </div>
 
@@ -675,7 +681,7 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ onClose }) => {
                   className="w-6 h-6 rounded border border-[#D9C7A3]/20 bg-[#14110f] text-[#C8B9A6] flex items-center justify-center cursor-pointer"
                   aria-label="Chronicle order toggle preview"
                 >
-                  <ArrowDown size={12} />
+                  <ArrowUp size={12} />
                 </button>
               </div>
               <CalloutBadge
@@ -779,9 +785,8 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ onClose }) => {
               <button
                 type="button"
                 onClick={() => setSelectedId(9)}
-                className="px-2.5 py-1 rounded border border-[#F6C945]/50 bg-[#261E14] text-[#F6C945] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-2.5 py-1 rounded border border-[#F6C945]/50 bg-[#261E14] text-[#F6C945] text-xs font-medium inline-flex items-center cursor-pointer"
               >
-                <Eye size={13} />
                 <span>Compact</span>
               </button>
               <CalloutBadge
@@ -830,7 +835,7 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ onClose }) => {
                   leaderCounts={sampleGame.leaderCounts}
                   comparisonIcon={sampleGame.comparisonIcon}
                   comparisonOutcome={sampleGame.aiCompOutcome}
-                  size={11}
+                  size={16}
                   compact={true}
                 />
                 <CalloutBadge
@@ -902,7 +907,7 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ onClose }) => {
                 leaderCounts={sampleGame.leaderCounts}
                 comparisonIcon={sampleGame.comparisonIcon}
                 comparisonOutcome="tied"
-                size={11}
+                size={16}
                 compact={true}
               />
             </div>
@@ -1087,64 +1092,69 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ onClose }) => {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
+      className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-black/75 p-0 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="UI Guide"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-6xl bg-[#1C1714] border border-[#D9C7A3]/30 rounded-xl shadow-2xl flex flex-col max-h-[94vh] overflow-hidden"
+        className="w-full sm:max-w-6xl h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[94vh] flex flex-col rounded-none sm:rounded-xl bg-[#27201B] border border-[#D9C7A3]/25 text-[#F5EFE2] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-4 py-3 border-b border-[#D9C7A3]/15 bg-[#15110E] flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div>
-            <h2 className="font-display text-lg font-bold text-[#F5EFE2]">
-              UI Guide
-            </h2>
-            <p className="text-xs text-[#C8B9A6]">
-              Annotated mid-game overview. Click or hover over any numbered marker or legend entry to highlight it.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <div className="inline-flex rounded-lg border border-[#D9C7A3]/20 bg-[#120F0C] p-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('desktop');
-                  setSelectedId((prev) => (prev === 9 ? 1 : prev));
-                }}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                  mode === 'desktop'
-                    ? 'bg-[#D6A640] text-[#18120B] font-semibold'
-                    : 'text-[#C8B9A6] hover:text-[#F5EFE2]'
-                }`}
-              >
-                <Monitor size={14} />
-                <span>Desktop</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('mobile')}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                  mode === 'mobile'
-                    ? 'bg-[#D6A640] text-[#18120B] font-semibold'
-                    : 'text-[#C8B9A6] hover:text-[#F5EFE2]'
-                }`}
-              >
-                <Smartphone size={14} />
-                <span>Mobile</span>
-              </button>
-            </div>
-
+        <div className="flex items-center justify-between gap-2 px-safe pt-safe pb-2.5 sm:px-5 sm:py-3 border-b border-[#D9C7A3]/15 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={onClose}
-              className="w-8 h-8 rounded-lg border border-[#D9C7A3]/20 bg-[#1C1714] text-[#C8B9A6] hover:text-[#F5EFE2] flex items-center justify-center cursor-pointer"
-              aria-label="Close UI Guide"
+              aria-label="Back from UI Guide"
+              className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-lg border border-[#D9C7A3]/20 text-xs font-medium text-[#D9C7A3] hover:text-[#F5EFE2] hover:bg-[#F5EFE2]/10 cursor-pointer shrink-0"
             >
-              <X size={16} />
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back</span>
+            </button>
+            <span className="h-4 w-px bg-[#C88A1E]/40 shrink-0" aria-hidden="true" />
+            <h2 className="font-display text-base sm:text-xl font-bold leading-tight truncate">
+              UI Guide
+            </h2>
+          </div>
+
+          <div className="inline-flex rounded-lg border border-[#D9C7A3]/20 bg-[#120F0C] p-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('desktop');
+                setSelectedId((prev) => (prev === 9 ? 1 : prev));
+              }}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                mode === 'desktop'
+                  ? 'bg-[#D6A640] text-[#18120B] font-semibold'
+                  : 'text-[#C8B9A6] hover:text-[#F5EFE2]'
+              }`}
+            >
+              <Monitor size={14} />
+              <span>Desktop</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('mobile')}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                mode === 'mobile'
+                  ? 'bg-[#D6A640] text-[#18120B] font-semibold'
+                  : 'text-[#C8B9A6] hover:text-[#F5EFE2]'
+              }`}
+            >
+              <Smartphone size={14} />
+              <span>Mobile</span>
             </button>
           </div>
+        </div>
+
+        <div className="px-3 sm:px-5 py-1.5 border-b border-[#D9C7A3]/15 bg-[#1C1714]/65 shrink-0">
+          <p className="text-[11px] sm:text-xs text-[#C8B9A6]">
+            Annotated mid-game overview. Click or hover over any numbered marker or legend entry to highlight it.
+          </p>
         </div>
 
         {/* Body: Preview + Legend Sidebar */}

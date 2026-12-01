@@ -24,7 +24,7 @@ const SPLAY_LABELS: Record<SplayDirection, string> = {
   left: 'Splayed left',
   right: 'Splayed right',
   up: 'Splayed up',
-  aslant: 'Splayed askew',
+  aslant: 'Splayed aslant',
 };
 
 const SplayArrowIcon: React.FC<{ direction: SplayDirection; size?: number }> = ({
@@ -323,7 +323,7 @@ export const AbilityRows: React.FC<{
       ? 'px-1 py-0.5 gap-1 text-[9.8px] leading-[1.2]'
       : 'px-1 py-0.5 gap-1 text-[9px] sm:text-[9.5px] leading-[1.18]';
 
-  const denseGlyphSize = cardSize === 'large' ? 12 : cardSize === 'medium' ? 11 : 10;
+  const denseGlyphSize = cardSize === 'large' ? 14 : cardSize === 'medium' ? 13 : 12;
   const clampClass = getLineClampClass();
 
   return (
@@ -343,7 +343,7 @@ export const AbilityRows: React.FC<{
           >
             <IconGlyph
               slot={ab.icon}
-              size={isDense ? denseGlyphSize : 15}
+              size={isDense ? denseGlyphSize : 18}
               className="shrink-0 mt-[1px]"
             />
             <span className={`min-w-0 flex-1 ${clampClass}`}>
@@ -416,12 +416,12 @@ export const CardTile: React.FC<{
         ? 'h-[112px] sm:h-[120px]'
         : 'h-[100px] sm:h-[108px]';
     const iconSize = handCompact
-      ? 16
-      : cardSize === 'large'
       ? 19
+      : cardSize === 'large'
+      ? 23
       : cardSize === 'medium'
-      ? 17
-      : 16;
+      ? 20
+      : 19;
 
     return (
       <div className={`flex flex-col shrink-0 ${widthClass}`}>
@@ -496,7 +496,7 @@ export const CardTile: React.FC<{
               <>
                 {/* L-Shaped Body: Left pale TL column + Fixed-height Parchment Effects Box */}
                 <div className="flex min-h-0">
-                  <div className="w-6 sm:w-7 shrink-0 flex flex-col items-center pt-1.5 px-0.5">
+                  <div className="w-7 sm:w-8 shrink-0 flex flex-col items-center pt-1.5 px-0.5">
                     <IconGlyph slot={card.icons.tl} size={iconSize} />
                   </div>
                   <div
@@ -579,7 +579,7 @@ export const CardTile: React.FC<{
       {/* L-Shaped Body: Left pale TL column + Generous Parchment Effects Box */}
       <div className="flex flex-1 min-h-0">
         <div className="w-11 sm:w-12 shrink-0 flex flex-col items-center pt-3 px-1">
-          <IconGlyph slot={card.icons.tl} size={26} />
+          <IconGlyph slot={card.icons.tl} size={31} />
         </div>
         <div className="flex-1 min-w-0 bg-[#F5EFE2] rounded-bl-lg border-l border-b border-[#1F1A17]/15 p-3 min-h-[220px] flex flex-col justify-start gap-2">
           <AbilityRows
@@ -593,9 +593,9 @@ export const CardTile: React.FC<{
 
       {/* Bottom 3 Icon Slots (BL, BC, BR) */}
       <div className="flex items-center justify-between px-3.5 py-2.5">
-        <IconGlyph slot={card.icons.bl} size={26} />
-        <IconGlyph slot={card.icons.bc} size={26} />
-        <IconGlyph slot={card.icons.br} size={26} />
+        <IconGlyph slot={card.icons.bl} size={31} />
+        <IconGlyph slot={card.icons.bc} size={31} />
+        <IconGlyph slot={card.icons.br} size={31} />
       </div>
     </div>
   );
@@ -741,7 +741,7 @@ export const ColorStackView: React.FC<{
           </div>
 
           <div
-            className={`pl-[3px] pr-1 py-[1.5px] text-[9.5px] leading-tight flex items-center gap-[3px] min-w-0 ${
+            className={`pl-[3px] pr-1 py-[1px] text-[9.5px] leading-tight flex items-center gap-[3px] min-w-0 ${
               firstAbility?.isDemand
                 ? 'bg-[#2B221D] text-[#F5EFE2]'
                 : 'bg-[#F5EFE2] text-[#1F1A17]'
@@ -749,7 +749,7 @@ export const ColorStackView: React.FC<{
           >
             {firstAbility ? (
               <>
-                <IconGlyph slot={firstAbility.icon} size={11} className="shrink-0" />
+                <IconGlyph slot={firstAbility.icon} size={13} className="shrink-0" />
                 <span className="truncate min-w-0">
                   {firstAbility.isDemand ? (
                     <>
@@ -773,9 +773,9 @@ export const ColorStackView: React.FC<{
         >
           <div className="flex items-center gap-0.5 flex-1 min-w-0">
             {coveredCards.length > 0 && stack.splay !== 'none' && (
-              <SplayArrowIcon direction={stack.splay} size={11} />
+              <SplayArrowIcon direction={stack.splay} size={13} />
             )}
-            <ExposedIconsStrip exposedIconsList={exposedIconsList} iconSize={12} />
+            <ExposedIconsStrip exposedIconsList={exposedIconsList} iconSize={14} />
           </div>
           <span
             className="inline-flex items-center gap-[1px] font-mono-num text-[9px] text-[#B8A996] shrink-0"
@@ -833,15 +833,15 @@ export const ColorStackView: React.FC<{
   const iconSize =
     cardSize === 'large'
       ? ultraCompact
-        ? 14
-        : 17
+        ? 17
+        : 20
       : cardSize === 'medium'
       ? ultraCompact
-        ? 13
-        : 16
+        ? 16
+        : 19
       : ultraCompact
-      ? 12
-      : 15;
+      ? 14
+      : 18;
 
   if (!topCard) {
     return (
@@ -916,8 +916,8 @@ export const ColorStackView: React.FC<{
         <div className="flex min-h-0">
           <div
             className={`${
-              ultraCompact ? 'w-4' : 'w-5 sm:w-6'
-            } shrink-0 flex flex-col items-center pt-1 px-0.5`}
+              ultraCompact ? 'w-5 px-[1px]' : 'w-6 sm:w-7 px-0.5'
+            } shrink-0 flex flex-col items-center pt-1`}
           >
             <IconGlyph slot={topCard.icons.tl} size={iconSize} />
           </div>
@@ -949,11 +949,11 @@ export const ColorStackView: React.FC<{
       >
         <div className="flex items-center gap-0.5 flex-1 min-w-0">
           {coveredCards.length > 0 && stack.splay !== 'none' && (
-            <SplayArrowIcon direction={stack.splay} size={ultraCompact ? 11 : 12} />
+            <SplayArrowIcon direction={stack.splay} size={ultraCompact ? 13 : 14} />
           )}
           <ExposedIconsStrip
             exposedIconsList={exposedIconsList}
-            iconSize={ultraCompact ? 12 : 13}
+            iconSize={ultraCompact ? 14 : 16}
           />
         </div>
         <span

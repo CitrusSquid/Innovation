@@ -7,7 +7,6 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Eye,
   Pause,
   Play,
   Settings as SettingsIcon,
@@ -763,8 +762,13 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   const availableStandardAgeSet = new Set(view.standardAchievementBacks.map((b) => b.age));
 
   const sortedSpecialAchievements = useMemo(
-    () => getSortedSpecialAchievements(view.availableSpecialAchievements, view.players),
-    [view.availableSpecialAchievements, view.players]
+    () =>
+      getSortedSpecialAchievements(
+        view.availableSpecialAchievements,
+        view.players,
+        view.specialAchievementStatus
+      ),
+    [view.availableSpecialAchievements, view.players, view.specialAchievementStatus]
   );
 
   const renderSupplySectionContent = (inlineSpecials = false) => (
@@ -912,7 +916,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     counts: Record<FunctionalIcon, number>,
     size: number
   ) => (
-    <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-[11.5px] font-mono-num">
+    <div className="flex items-center gap-1 sm:gap-2 shrink-0 text-[11px] sm:text-[11.5px] font-mono-num">
       {ALL_FUNCTIONAL_ICONS.map((ic) => {
         let dogmaBoxClass = '';
         if (previewDogmaCard && ic === previewDogmaCard.featuredIcon) {
@@ -1046,9 +1050,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
               className="h-6 w-6 rounded border border-[#D9C7A3]/20 bg-[#1C1714] text-[#C8B9A6] hover:text-[#F5EFE2] hover:border-[#D9C7A3]/45 inline-flex items-center justify-center cursor-pointer shrink-0"
             >
               {logNewestFirst ? (
-                <ArrowDown className="w-3.5 h-3.5" />
-              ) : (
                 <ArrowUp className="w-3.5 h-3.5" />
+              ) : (
+                <ArrowDown className="w-3.5 h-3.5" />
               )}
             </button>
           )}
@@ -1295,9 +1299,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
               onClick={handleCycleMobileViewMode}
               aria-label={`Switch mobile layout view (current: ${currentMobileViewMeta.label})`}
               title={currentMobileViewMeta.title}
-              className="min-h-[30px] sm:min-h-[34px] w-[86px] sm:w-[92px] px-1.5 rounded-md border border-[#D9C7A3]/20 text-xs font-medium inline-flex items-center justify-center gap-1 hover:bg-[#F5EFE2]/10 cursor-pointer shrink-0"
+              className="min-h-[30px] sm:min-h-[34px] w-[76px] sm:w-[82px] px-1.5 rounded-md border border-[#D9C7A3]/20 text-xs font-medium inline-flex items-center justify-center hover:bg-[#F5EFE2]/10 cursor-pointer shrink-0"
             >
-              <Eye className="w-3.5 h-3.5 text-[#F6C945] shrink-0" />
               <span className="font-mono-num text-[11px]">{currentMobileViewMeta.label}</span>
             </button>
           )}
@@ -1558,7 +1561,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                           {renderPlayerIconStrip(
                             opp.id,
                             opp.visibleIcons,
-                            isLandscapeLayout && is2v2 ? 13 : 12
+                            isLandscapeLayout && is2v2 ? 19 : 17
                           )}
                         </div>
                         {(isLandscapeLayout || !useBoardCompact) && (
@@ -1590,7 +1593,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                           {achBtn}
                           {handBtn}
                         </div>
-                        {renderPlayerIconStrip(opp.id, opp.visibleIcons, 13)}
+                        {renderPlayerIconStrip(opp.id, opp.visibleIcons, 19)}
                       </div>
                     )}
 
@@ -1839,7 +1842,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                               <strong className="font-sans text-xs text-[#F5EFE2] truncate">
                                 {opp.name}
                               </strong>
-                              {renderPlayerIconStrip(opp.id, opp.visibleIcons, 12)}
+                              {renderPlayerIconStrip(opp.id, opp.visibleIcons, 17)}
                             </div>
                             <div className="font-mono-num text-[10.5px] text-[#C8B9A6] leading-tight">
                               Score {opp.scoreTotal} ·{' '}
@@ -1898,7 +1901,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                     {renderPlayerIconStrip(
                                       view.viewer.id,
                                       view.viewer.visibleIcons,
-                                      isLandscapeLayout && is2v2 ? 13 : 12
+                                      isLandscapeLayout && is2v2 ? 19 : 17
                                     )}
                                   </div>
                                   {(isLandscapeLayout || !isCompactMobile) && (
@@ -1933,7 +1936,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                   {renderPlayerIconStrip(
                                     view.viewer.id,
                                     view.viewer.visibleIcons,
-                                    14
+                                    20
                                   )}
                                 </div>
                               )}
@@ -2464,9 +2467,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                       className="h-6 w-6 rounded border border-[#D9C7A3]/20 bg-[#1C1714] text-[#C8B9A6] hover:text-[#F5EFE2] hover:border-[#D9C7A3]/45 inline-flex items-center justify-center cursor-pointer shrink-0"
                     >
                       {logNewestFirst ? (
-                        <ArrowDown className="w-3.5 h-3.5" />
-                      ) : (
                         <ArrowUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <ArrowDown className="w-3.5 h-3.5" />
                       )}
                     </button>
                   )}

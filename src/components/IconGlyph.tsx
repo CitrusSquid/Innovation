@@ -64,7 +64,7 @@ export const IconGlyph: React.FC<{
   slot: IconSlot;
   size?: number;
   className?: string;
-}> = ({ slot, size = 18, className = '' }) => {
+}> = ({ slot, size = 22, className = '' }) => {
   switch (slot) {
     case 'tower':
       return (

@@ -24,6 +24,16 @@ export type SpecialAchievementId =
   | 'wonder'
   | 'universe';
 
+export type SpecialAchievementStatus =
+  | { status: 'available' }
+  | { status: 'junked' }
+  | { status: 'claimed'; playerId: string; playerName: string };
+
+export type SpecialAchievementStatusMap = Record<
+  SpecialAchievementId,
+  SpecialAchievementStatus
+>;
+
 export type GameVariant = '1v1' | '1v1v1' | '2v2';
 
 export type ControlMode = 'vs_ai' | 'pass_and_play';
@@ -365,6 +375,7 @@ export interface GameState {
   decks: Record<Age, CardInstance[]>;
   standardAchievements: CardInstance[];
   availableSpecialAchievements: SpecialAchievementId[];
+  specialAchievementStatus?: SpecialAchievementStatusMap;
   junk: CardInstance[];
   /** Cards legally revealed to all players during the current action/turn */
   revealedCardIds: string[];
@@ -442,6 +453,7 @@ export interface PlayerView {
   deckCounts: Record<Age, number>;
   standardAchievementBacks: CardBack[];
   availableSpecialAchievements: SpecialAchievementId[];
+  specialAchievementStatus: SpecialAchievementStatusMap;
   junkCount: number;
   junkBacks: CardBack[];
   junkedStandardAges: Age[];

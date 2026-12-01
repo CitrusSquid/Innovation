@@ -63,6 +63,14 @@ export const ICON_LABELS: Record<FunctionalIcon, string> = {
   persona: 'Persona',
 };
 
+export const SPECIAL_ACHIEVEMENT_IDS: readonly SpecialAchievementId[] = [
+  'monument',
+  'empire',
+  'world',
+  'wonder',
+  'universe',
+];
+
 export const SPECIAL_ACHIEVEMENTS: Record<SpecialAchievementId, SpecialAchievementDef> = {
   monument: {
     id: 'monument',

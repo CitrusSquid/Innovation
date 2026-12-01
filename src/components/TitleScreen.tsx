@@ -12,6 +12,8 @@ import {
   Settings as SettingsIcon,
   Trash2,
 } from 'lucide-react';
+import { LATEST_VERSION } from '../data/changelog';
+import { pickInitialBotNamesForSeats, pickRandomBotName } from '../engine/botNames';
 import {
   AI_DIFFICULTY_PROFILES,
   getAIDifficultyProfile,
@@ -41,7 +43,13 @@ interface TitleScreenProps {
 }
 
 const DEFAULT_HUMAN_NAMES = ['Player 1', 'Player 2', 'Player 3', 'Player 4'] as const;
-const DEFAULT_AI_NAMES = ['AI Scholar', 'AI Archivist', 'AI Tactician', 'AI Consul'] as const;
+const DEFAULT_AI_IS_AI: [boolean, boolean, boolean, boolean] = [false, true, true, true];
+const DEFAULT_AI_BACKENDS: [
+  CanonicalAIBackend,
+  CanonicalAIBackend,
+  CanonicalAIBackend,
+  CanonicalAIBackend,
+] = ['td_hard', 'td_hard', 'td_hard', 'td_hard'];
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   autoSavedGame,
@@ -65,21 +73,23 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const [showPlaySetup, setShowPlaySetup] = useState(false);
   const [showDifficultyInfo, setShowDifficultyInfo] = useState(false);
   const [variant, setVariant] = useState<GameVariant>('1v1');
-  const [playerNames, setPlayerNames] = useState<[string, string, string, string]>([
-    'Player 1',
-    'AI Archivist',
-    'AI Tactician',
-    'AI Consul',
-  ]);
-  const [playerIsAI, setPlayerIsAI] = useState<[boolean, boolean, boolean, boolean]>([
-    false,
-    true,
-    true,
-    true,
-  ]);
+  const [playerIsAI, setPlayerIsAI] = useState<[boolean, boolean, boolean, boolean]>(DEFAULT_AI_IS_AI);
   const [playerAIBackends, setPlayerAIBackends] = useState<
     [CanonicalAIBackend, CanonicalAIBackend, CanonicalAIBackend, CanonicalAIBackend]
-  >(['td_hard', 'td_hard', 'td_hard', 'td_hard']);
+  >(DEFAULT_AI_BACKENDS);
+  const [playerNames, setPlayerNames] = useState<[string, string, string, string]>(() => {
+    const hasWeights = hasTrainedTDWeights('1v1');
+    const effective = DEFAULT_AI_BACKENDS.map((b) =>
+      !hasWeights && getAIDifficultyProfile(b).isTD ? 'heuristic' : b
+    );
+    return pickInitialBotNamesForSeats(effective, DEFAULT_AI_IS_AI, DEFAULT_HUMAN_NAMES);
+  });
+  const [manualNameSeats, setManualNameSeats] = useState<[boolean, boolean, boolean, boolean]>([
+    false,
+    false,
+    false,
+    false,
+  ]);
 
   const tdWeightsAvailable = useMemo(
     () => hasTrainedTDWeights(variant),
@@ -89,10 +99,18 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
   const activeSeatCount = variant === '1v1' ? 2 : variant === '1v1v1' ? 3 : 4;
 
+  const getEffectiveBackend = (b: CanonicalAIBackend): CanonicalAIBackend =>
+    !tdWeightsAvailable && getAIDifficultyProfile(b).isTD ? 'heuristic' : b;
+
   const setSeatName = (idx: number, val: string) => {
     setPlayerNames((prev) => {
       const next: [string, string, string, string] = [...prev];
       next[idx] = val;
+      return next;
+    });
+    setManualNameSeats((prev) => {
+      const next: [boolean, boolean, boolean, boolean] = [...prev];
+      next[idx] = val.trim().length > 0;
       return next;
     });
   };
@@ -103,16 +121,17 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       next[idx] = isAI;
       return next;
     });
-    setPlayerNames((prev) => {
-      const next: [string, string, string, string] = [...prev];
-      const current = prev[idx].trim();
-      if (isAI && (current === '' || current === DEFAULT_HUMAN_NAMES[idx])) {
-        next[idx] = DEFAULT_AI_NAMES[idx];
-      } else if (!isAI && (current === '' || current === DEFAULT_AI_NAMES[idx])) {
-        next[idx] = DEFAULT_HUMAN_NAMES[idx];
-      }
-      return next;
-    });
+    if (!manualNameSeats[idx] || playerNames[idx].trim() === '') {
+      const effectiveBackend = getEffectiveBackend(playerAIBackends[idx]);
+      setPlayerNames((prev) => {
+        const next: [string, string, string, string] = [...prev];
+        const otherNames = prev.filter((_, i) => i !== idx);
+        next[idx] = isAI
+          ? pickRandomBotName(effectiveBackend, otherNames)
+          : DEFAULT_HUMAN_NAMES[idx];
+        return next;
+      });
+    }
   };
 
   const setSeatAIBackend = (idx: number, backend: CanonicalAIBackend) => {
@@ -126,21 +145,40 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       next[idx] = backend;
       return next;
     });
+    if (playerIsAI[idx] && (!manualNameSeats[idx] || playerNames[idx].trim() === '')) {
+      const effectiveBackend = getEffectiveBackend(backend);
+      setPlayerNames((prev) => {
+        const next: [string, string, string, string] = [...prev];
+        const otherNames = prev.filter((_, i) => i !== idx);
+        next[idx] = pickRandomBotName(effectiveBackend, otherNames);
+        return next;
+      });
+    }
   };
 
-  const getEffectiveBackend = (b: CanonicalAIBackend): CanonicalAIBackend =>
-    !tdWeightsAvailable && getAIDifficultyProfile(b).isTD ? 'heuristic' : b;
-
   const launch = () => {
-    const names = playerNames.slice(0, activeSeatCount).map((raw, idx) => {
-      const trimmed = raw.trim().slice(0, 15);
-      if (trimmed) return trimmed;
-      return playerIsAI[idx] ? DEFAULT_AI_NAMES[idx] : DEFAULT_HUMAN_NAMES[idx];
-    });
     const aiFlags = playerIsAI.slice(0, activeSeatCount);
     const backends = playerAIBackends
       .slice(0, activeSeatCount)
       .map((b) => getEffectiveBackend(b));
+    const usedNames: string[] = [];
+    const names = playerNames.slice(0, activeSeatCount).map((raw, idx) => {
+      const trimmed = raw.trim().slice(0, 15);
+      if (!aiFlags[idx]) {
+        const resolved = trimmed || DEFAULT_HUMAN_NAMES[idx];
+        usedNames.push(resolved);
+        return resolved;
+      }
+      const isDuplicateAuto =
+        !manualNameSeats[idx] &&
+        usedNames.some((u) => u.toLowerCase() === trimmed.toLowerCase());
+      const resolved =
+        trimmed && !isDuplicateAuto
+          ? trimmed
+          : pickRandomBotName(backends[idx], usedNames);
+      usedNames.push(resolved);
+      return resolved;
+    });
     const humanCount = aiFlags.filter((x) => !x).length;
     onStartGame({
       variant,
@@ -185,8 +223,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
         {!showPlaySetup ? (
           <>
-          <section className="relative rounded-2xl bg-[#27201B] border border-[#D9C7A3]/20 p-6 shadow-2xl space-y-3">
-            <button
+          <section className="relative rounded-2xl bg-[#27201B] border border-[#D9C7A3]/20 p-6 shadow-2xl">
+            <div className="space-y-3">
+              <button
               type="button"
               onClick={() => setShowPlaySetup(true)}
               className="w-full min-h-[52px] rounded-xl bg-[#C88A1E] text-[#1C1714] font-bold text-base flex items-center justify-center gap-2 hover:bg-[#d89928] transition-colors shadow-lg cursor-pointer"
@@ -271,8 +310,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 </button>
               </div>
             )}
+            </div>
             <span className="pointer-events-none select-none absolute bottom-1.5 right-4 text-xs leading-none text-[#9E8F7E] font-mono-num">
-              1.8.1
+              {LATEST_VERSION}
             </span>
           </section>
           <footer className="text-center text-xs text-[#9E8F7E]">

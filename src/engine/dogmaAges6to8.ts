@@ -32,6 +32,7 @@ import {
   removeCardFromScore,
   removeTopCardFromBoard,
   resolveCardEffectVictory,
+  restoreSpecialAchievementFromJunk,
   returnCardInstance,
   scoreCardInstance,
   splayPlayerColor,
@@ -1521,19 +1522,20 @@ export function resolvePromptAges6to8(
       }
       if (action.selectedOptionId.startsWith('junk_')) {
         const id = action.selectedOptionId.slice('junk_'.length) as SpecialAchievementId;
-        if (junkSpecialAchievement(state, id)) {
-          recordChange(ctx, stepExecPlayer.id, isDemand, true);
-          logStep(state, ctx, stepExecPlayer.id, isDemand, `Junked special achievement ${SPECIAL_ACHIEVEMENTS[id].name}.`);
+        if (!junkSpecialAchievement(state, id)) {
+          throw new Error(`Invalid Publications option: ${action.selectedOptionId}`);
         }
+        recordChange(ctx, stepExecPlayer.id, isDemand, true);
+        logStep(state, ctx, stepExecPlayer.id, isDemand, `Junked special achievement ${SPECIAL_ACHIEVEMENTS[id].name}.`);
         return 'completed';
       }
       if (action.selectedOptionId.startsWith('restore_')) {
         const id = action.selectedOptionId.slice('restore_'.length) as SpecialAchievementId;
-        if (!state.availableSpecialAchievements.includes(id)) {
-          state.availableSpecialAchievements.push(id);
-          recordChange(ctx, stepExecPlayer.id, isDemand, true);
-          logStep(state, ctx, stepExecPlayer.id, isDemand, `Made ${SPECIAL_ACHIEVEMENTS[id].name} available again.`);
+        if (!restoreSpecialAchievementFromJunk(state, id)) {
+          throw new Error(`Invalid Publications option: ${action.selectedOptionId}`);
         }
+        recordChange(ctx, stepExecPlayer.id, isDemand, true);
+        logStep(state, ctx, stepExecPlayer.id, isDemand, `Made ${SPECIAL_ACHIEVEMENTS[id].name} available again from Junk.`);
         return 'completed';
       }
       throw new Error(`Invalid Publications option: ${action.selectedOptionId}`);

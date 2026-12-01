@@ -1,4 +1,10 @@
-import { ALL_AGES, ALL_COLORS, EMPIRE_ICONS, SPECIAL_ACHIEVEMENTS } from './constants';
+import {
+  ALL_AGES,
+  ALL_COLORS,
+  EMPIRE_ICONS,
+  SPECIAL_ACHIEVEMENTS,
+  SPECIAL_ACHIEVEMENT_IDS,
+} from './constants';
 import {
   countDemandTopCards,
   countWonderEligibleColors,
@@ -20,6 +26,8 @@ import type {
   PlayerState,
   SplayDirection,
   SpecialAchievementId,
+  SpecialAchievementStatus,
+  SpecialAchievementStatusMap,
 } from './types';
 
 function cloneBoardFast(board: PlayerBoard): PlayerBoard {
@@ -97,6 +105,13 @@ export function cloneGameState(state: GameState): GameState {
       decks,
       standardAchievements: [...state.standardAchievements],
       availableSpecialAchievements: [...state.availableSpecialAchievements],
+      ...(state.specialAchievementStatus
+        ? {
+            specialAchievementStatus: cloneSpecialAchievementStatusMap(
+              state.specialAchievementStatus
+            ),
+          }
+        : {}),
       junk: state.junk.length > 0 ? [...state.junk] : [],
       revealedCardIds: state.revealedCardIds.length > 0 ? [...state.revealedCardIds] : [],
       setupSelections: state.phase === 'setup' ? { ...state.setupSelections } : state.setupSelections,
@@ -129,6 +144,13 @@ export function cloneGameState(state: GameState): GameState {
     decks,
     standardAchievements: [...state.standardAchievements],
     availableSpecialAchievements: [...state.availableSpecialAchievements],
+    ...(state.specialAchievementStatus
+      ? {
+          specialAchievementStatus: cloneSpecialAchievementStatusMap(
+            state.specialAchievementStatus
+          ),
+        }
+      : {}),
     junk: [...state.junk],
     revealedCardIds: [...state.revealedCardIds],
     setupSelections: { ...state.setupSelections },
@@ -554,7 +576,7 @@ export function splayPlayerColor(
   if (stack.cards.length < 2) return false;
   if (stack.splay === direction) return false;
   stack.splay = direction;
-  const dirLabel = direction === 'aslant' ? 'askew' : direction;
+  const dirLabel = direction;
   appendLog(
     state,
     playerId,
@@ -725,6 +747,71 @@ export function junkStandardAchievementByAge(state: GameState, age: Age): CardIn
   return card;
 }
 
+export function createInitialSpecialAchievementStatus(): SpecialAchievementStatusMap {
+  return {
+    monument: { status: 'available' },
+    empire: { status: 'available' },
+    world: { status: 'available' },
+    wonder: { status: 'available' },
+    universe: { status: 'available' },
+  };
+}
+
+export function cloneSpecialAchievementStatusMap(
+  map: SpecialAchievementStatusMap
+): SpecialAchievementStatusMap {
+  return {
+    monument: { ...map.monument },
+    empire: { ...map.empire },
+    world: { ...map.world },
+    wonder: { ...map.wonder },
+    universe: { ...map.universe },
+  };
+}
+
+export function getSpecialAchievementStatus(
+  state: Pick<
+    GameState,
+    'availableSpecialAchievements' | 'players' | 'specialAchievementStatus'
+  >,
+  specialId: SpecialAchievementId
+): SpecialAchievementStatus {
+  const owner = state.players.find((p) =>
+    p.achievements.some((a) => a.specialId === specialId)
+  );
+  if (owner) {
+    return { status: 'claimed', playerId: owner.id, playerName: owner.name };
+  }
+  if (state.availableSpecialAchievements.includes(specialId)) {
+    return { status: 'available' };
+  }
+  return { status: 'junked' };
+}
+
+export function getAllSpecialAchievementStatuses(
+  state: Pick<
+    GameState,
+    'availableSpecialAchievements' | 'players' | 'specialAchievementStatus'
+  >
+): SpecialAchievementStatusMap {
+  const out = {} as SpecialAchievementStatusMap;
+  for (const id of SPECIAL_ACHIEVEMENT_IDS) {
+    out[id] = getSpecialAchievementStatus(state, id);
+  }
+  return out;
+}
+
+function setSpecialAchievementStatus(
+  state: GameState,
+  specialId: SpecialAchievementId,
+  status: SpecialAchievementStatus
+): void {
+  if (!state.specialAchievementStatus) {
+    state.specialAchievementStatus = getAllSpecialAchievementStatuses(state);
+  }
+  state.specialAchievementStatus[specialId] = status;
+}
+
 export function junkSpecialAchievement(
   state: GameState,
   specialId: SpecialAchievementId
@@ -732,15 +819,27 @@ export function junkSpecialAchievement(
   const idx = state.availableSpecialAchievements.indexOf(specialId);
   if (idx === -1) return false;
   state.availableSpecialAchievements.splice(idx, 1);
+  setSpecialAchievementStatus(state, specialId, { status: 'junked' });
+  return true;
+}
+
+export function restoreSpecialAchievementFromJunk(
+  state: GameState,
+  specialId: SpecialAchievementId
+): boolean {
+  if (getSpecialAchievementStatus(state, specialId).status !== 'junked') {
+    return false;
+  }
+  if (!state.availableSpecialAchievements.includes(specialId)) {
+    state.availableSpecialAchievements.push(specialId);
+  }
+  setSpecialAchievementStatus(state, specialId, { status: 'available' });
   return true;
 }
 
 export function getJunkedSpecialAchievements(state: GameState): SpecialAchievementId[] {
-  const allSpecials: SpecialAchievementId[] = ['monument', 'empire', 'world', 'wonder', 'universe'];
-  return allSpecials.filter(
-    (id) =>
-      !state.availableSpecialAchievements.includes(id) &&
-      !state.players.some((p) => p.achievements.some((a) => a.specialId === id))
+  return SPECIAL_ACHIEVEMENT_IDS.filter(
+    (id) => getSpecialAchievementStatus(state, id).status === 'junked'
   );
 }
 
@@ -759,6 +858,9 @@ export function eliminatePlayer(state: GameState, playerId: string): void {
   }
   for (const ach of player.achievements) {
     if (ach.card) state.junk.push(ach.card);
+    if (ach.kind === 'special' && ach.specialId) {
+      setSpecialAchievementStatus(state, ach.specialId, { status: 'junked' });
+    }
   }
   player.achievements = [];
 
@@ -822,12 +924,18 @@ export function qualifiesForSpecialAchievement(
 export function claimSpecialAchievement(
   state: GameState,
   playerId: string,
-  specialId: SpecialAchievementId
+  specialId: SpecialAchievementId,
+  options?: { viaCardName?: string; parentLogId?: string }
 ): boolean {
   const idx = state.availableSpecialAchievements.indexOf(specialId);
   if (idx === -1) return false;
   state.availableSpecialAchievements.splice(idx, 1);
   const player = getPlayer(state, playerId);
+  setSpecialAchievementStatus(state, specialId, {
+    status: 'claimed',
+    playerId: player.id,
+    playerName: player.name,
+  });
   player.achievements.push({
     id: `ach_special_${specialId}`,
     kind: 'special',
@@ -838,11 +946,13 @@ export function claimSpecialAchievement(
     playerId,
     `Special Achievement: ${SPECIAL_ACHIEVEMENTS[specialId].name}`
   );
+  const viaSuffix = options?.viaCardName ? ` (via ${options.viaCardName})` : '';
   appendLog(
     state,
     playerId,
-    `Claimed Special Achievement: ${SPECIAL_ACHIEVEMENTS[specialId].name}.`,
-    'Achievement'
+    `Claimed Special Achievement: ${SPECIAL_ACHIEVEMENTS[specialId].name}${viaSuffix}.`,
+    'Achievement',
+    options?.parentLogId
   );
   return true;
 }

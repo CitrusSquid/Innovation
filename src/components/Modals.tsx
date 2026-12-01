@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { AVAILABLE_DATABASE_AGES, BASE_CARD_DATABASE, instantiateCard } from '../data/cards/catalog';
+import { CHANGELOG_ENTRIES, LATEST_VERSION } from '../data/changelog';
 import { getSpecialAchievementProgressLabel } from '../engine/ai';
 import {
   AGE_NAMES,
@@ -99,8 +100,7 @@ export const DogmaPromptModal: React.FC<{
   ) : null;
 
   if (prompt.kind === 'choose_color') {
-    const targetLabel =
-      prompt.splayDirection === 'aslant' ? 'askew' : prompt.splayDirection;
+    const targetLabel = prompt.splayDirection;
     const skipLabels = getZeroSelectionSkipLabels(prompt);
 
     return (
@@ -127,7 +127,7 @@ export const DogmaPromptModal: React.FC<{
           <div className="space-y-2">
             {prompt.options.map((color) => {
               const stack = board[color];
-              const currentLabel = stack.splay === 'aslant' ? 'askew' : stack.splay;
+              const currentLabel = stack.splay;
               const theme = COLOR_THEMES[color];
               return (
                 <button
@@ -766,7 +766,7 @@ const SplayedPileVisual: React.FC<{
             className="relative mx-auto max-w-full cursor-default"
             style={{ width: `${stageW}px`, height: `${stageH}px` }}
             role="group"
-            aria-label={`Overlapping ${stack.color} pile (${stack.splay === 'aslant' ? 'askew' : stack.splay})`}
+            aria-label={`Overlapping ${stack.color} pile (${stack.splay})`}
             onClick={(e) => e.stopPropagation()}
           >
             {cards.map((c, idx) => {
@@ -824,7 +824,7 @@ const SplayedPileVisual: React.FC<{
                   {/* L-Shaped Middle with Full Unclipped Prose */}
                   <div className="flex flex-1 min-h-0">
                     <div className="w-9 sm:w-10 shrink-0 flex flex-col items-center pt-2">
-                      <IconGlyph slot={c.icons.tl} size={22} />
+                      <IconGlyph slot={c.icons.tl} size={26} />
                     </div>
                     <div className="flex-1 min-w-0 bg-[#F5EFE2] rounded-bl-md border-l border-b border-[#1F1A17]/15 p-2 flex flex-col gap-1.5 overflow-y-auto">
                       {c.abilities.length > 0 ? (
@@ -839,7 +839,7 @@ const SplayedPileVisual: React.FC<{
                                   : 'bg-[#E9DFC9] text-[#1F1A17] border border-[#1F1A17]/10'
                               }`}
                             >
-                              <IconGlyph slot={ab.icon} size={13} className="shrink-0 mt-[1px]" />
+                              <IconGlyph slot={ab.icon} size={16} className="shrink-0 mt-[1px]" />
                               <span className="min-w-0">
                                 {ab.isDemand ? (
                                   <>
@@ -865,9 +865,9 @@ const SplayedPileVisual: React.FC<{
 
                   {/* Bottom 3 Icons (BL, BC, BR) */}
                   <div className="flex items-center justify-between px-2.5 py-1.5 shrink-0">
-                    <IconGlyph slot={c.icons.bl} size={22} />
-                    <IconGlyph slot={c.icons.bc} size={22} />
-                    <IconGlyph slot={c.icons.br} size={22} />
+                    <IconGlyph slot={c.icons.bl} size={26} />
+                    <IconGlyph slot={c.icons.bc} size={26} />
+                    <IconGlyph slot={c.icons.br} size={26} />
                   </div>
                 </button>
               );
@@ -959,7 +959,7 @@ const STACK_SPLAY_TEXT: Record<ColorStack['splay'], string> = {
   left: 'Splayed left',
   right: 'Splayed right',
   up: 'Splayed up',
-  aslant: 'Splayed askew',
+  aslant: 'Splayed aslant',
 };
 
 export const CardInspectorModal: React.FC<{
@@ -1035,7 +1035,7 @@ export const CardInspectorModal: React.FC<{
             <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 pt-0.5 text-[11px] text-[#D9C7A3]">
               {nonZeroStackIcons.map((ic) => (
                 <span key={ic} className="inline-flex items-center gap-1 font-mono-num">
-                  <IconGlyph slot={ic} size={14} />
+                  <IconGlyph slot={ic} size={17} />
                   <strong className="text-[#F6C945]">{stackIcons[ic]}</strong>
                 </span>
               ))}
@@ -1247,7 +1247,7 @@ export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => (
           <h3 className="font-display font-bold text-[#F6C945]">Special Achievements</h3>
           <p className="mt-1">
             Won as soon as the player is eligible, and count towards achievements along with standard
-            achievements. Dogma effects may also claim them.
+            achievements. Each Special Achievement can alternatively be claimed through a dogma effect.
           </p>
           <ul className="mt-1.5 list-disc pl-5 space-y-1">
             {Object.values(SPECIAL_ACHIEVEMENTS).map((sa) => (
@@ -1988,7 +1988,9 @@ export const AboutModal: React.FC<{
             </h2>
           </div>
           {subView === 'changelog' && (
-            <span className="font-mono-num text-xs text-[#9E8F7E] shrink-0">v1.8</span>
+            <span className="font-mono-num text-xs text-[#9E8F7E] shrink-0">
+              v{LATEST_VERSION}
+            </span>
           )}
         </div>
 
@@ -2166,196 +2168,19 @@ export const AboutModal: React.FC<{
 
           {subView === 'changelog' && (
             <div className="rounded-lg border border-[#D9C7A3]/15 bg-[#1C1714] p-3.5 text-xs text-[#D9C7A3] space-y-2.5">
-              <div>
-                <div className="font-mono-num font-bold text-[#F5EFE2] mb-0.5">v1.8.1</div>
-                <p>
-                  Retrained all three TD(λ) neural networks (1v1, 3p FFA, and 2v2) with compact v4
-                  fair-play features, widened 2v2 network capacity (256 hidden units), fresh-target
-                  trajectory replay, γ = 0.995 temporal discounting, and late-stage head-to-head
-                  Champion Gating across 30,000 self-play games (93.0% in 1v1, 74.0% in 3p FFA, and
-                  86.5% in 2v2 vs. Heuristic); upgraded Full TD and Hard TD to multi-action Action-2
-                  beam search with 2-action opponent counter-play and multiplayer 2nd-opponent
-                  threat probing; fixed fair-play mid-Dogma prompt continuation and pure no-op Dogma
-                  penalties; and rebalanced Easy / Medium / Hard / Full TD difficulty tiers; and
-                  added a Meld (&ldquo;Meld Starting Card&rdquo; during setup) button inside the
-                  Card Inspector when clicking your own hand card, with automatic cross-deselection
-                  between Meld and Dogma modes when clicking an own board pile or hand card.
-                </p>
-              </div>
-              <div className="pt-2 border-t border-[#D9C7A3]/10">
-                <div className="font-mono-num font-bold text-[#F5EFE2] mb-0.5">v1.8</div>
-                <p>
-                  Added Progressive Web App (PWA) support with offline Service Worker caching, app
-                  icons, and an in-app Install App option while preserving single-file offline HTML
-                  export; added an up/down arrow toggle in Chronicle to reverse log order
-                  (newest first by default); added a yellow Dogma action button inside the Card
-                  Inspector when inspecting your own active stack; revealed all hands and score
-                  piles when inspecting the board after a match ends; fixed stack inspection so
-                  switching directly between covered cards requires only a single click and hovering
-                  over desktop stack buttons previews that card; locked background scrolling behind
-                  open modals; and removed redundant hidden-back parenthetical text on opponent Hand
-                  and Score Pile summaries.
-                </p>
-              </div>
-              <div className="pt-2 border-t border-[#D9C7A3]/10">
-                <div className="font-mono-num font-bold text-[#F5EFE2] mb-0.5">v1.7</div>
-                <p>
-                  Reorganized the About screen into Changelog and AI submenus (moving TD AI
-                  Methodology, AI Arena, and TD AI Weights into the AI menu and removing the in-app
-                  training GUI link in favor of the standalone trainer page); gated Debug Tools behind
-                  a 5-second hold on the Settings button with a soft confirmation prompt; updated
-                  desktop Settings multi-option rows to place right-justified buttons inline beside
-                  their labels while keeping the stacked layout on mobile; and removed section and
-                  exit icons in Settings.
-                </p>
-              </div>
-              <div className="pt-2 border-t border-[#D9C7A3]/10">
-                <div className="font-mono-num font-bold text-[#F5EFE2] mb-0.5">v1.6.3</div>
-                  <p>
-                    Enabled the Full Screen button on the Main Menu Settings screen as well as
-                    in-game Settings across desktop and mobile (hidden only on Apple iPhones), with
-                    equal-width unlit Full/Exit and Hand Compact/Expand toggles; adopted
-                    left-anchored modal headers with brass dividers and safe-area padding to clear
-                    central punch-hole cameras on Samsung devices; added smooth CSS scroll-snap
-                    swiping in Compact mobile mode (Decks left, Board center, Log right); displayed
-                    Special Achievements inline by default on mobile Decks with alt-card triggers,
-                    greyed-out claimed entries sorted to the bottom, no icons, and tighter spacing;
-                    added two-step Choose None / Skip confirmation on optional selection prompts
-                    and removed Confirm Selection (0); added per-card draw popups for repeated-draw
-                    Dogma cards (Metalworking, Colonialism, Astronomy, Reclamation, Space Traffic);
-                    added the Dogma icon inline beside Dogma text in Compact mode with tighter
-                    spacing and hand-card-style age badges; hid the hexagon icon on compacted
-                    mobile hand cards to save horizontal space; defaulted AI seats to Hard TD AI,
-                    removed hover tooltips on AI tier selectors, updated AI difficulty descriptions
-                    in the help guide, and updated the empty AI Chronicle tab note to &ldquo;No
-                    Heuristic AI detected&rdquo; when no Heuristic AI is present; and redesigned
-                    the Card Inspector popup to match the Dogma popup with click-anywhere dismissal
-                    (preserving clicks on cards and stack buttons).
-                  </p>
+              {CHANGELOG_ENTRIES.map((entry, idx) => (
+                <div
+                  key={entry.version}
+                  className={idx > 0 ? 'pt-2 border-t border-[#D9C7A3]/10' : undefined}
+                >
+                  <div className="font-mono-num font-bold text-[#F5EFE2] mb-0.5">
+                    v{entry.version}
+                  </div>
+                  <p>{entry.summary}</p>
                 </div>
-                <div className="pt-2 border-t border-[#D9C7A3]/10">
-                  <div className="font-mono-num font-bold text-[#F5EFE2] mb-0.5">v1.6.2</div>
-                  <p>
-                    Updated the in-game Settings Full Screen button so it is only hidden on Apple
-                    iPhones and remains available on Macs, iPads, and all other supported devices.
-                  </p>
-                </div>
-                <div className="pt-2 border-t border-[#D9C7A3]/10">
-                  <div className="font-mono-num font-bold text-[#F5EFE2] mb-0.5">v1.6.1</div>
-                  <p>
-                    Fixed desktop Dogma pop-up horizontal clipping across the card and Icon Counts
-                    &amp; Effects panel; fixed AI Arena end-game inspection backdrop clicks jumping
-                    away instead of returning to the matches list; removed the Rules button from the
-                    in-game header (keeping Settings across all layouts); and refined Settings
-                    labels and button styling (Exit to Menu and Save Game).
-                  </p>
-                </div>
-                <div className="pt-2 border-t border-[#D9C7A3]/10">
-                  <div className="font-mono-num font-bold text-[#F5EFE2] mb-0.5">v1.6</div>
-                  <p>
-                    Enforced dark-only color-scheme meta and CSS rules across browsers; updated Auto
-                    orientation to default to Vertical and switch to Horizontal only when landscape
-                    (aspect ≥ 1.25) and wide (≥ 900px); updated Compact mobile card footers to
-                    always display all top-card icons when unsplayed and splayed icons plus top-card
-                    icons when splayed; extended mobile Decks and Log views to cover the bottom
-                    action dock; persisted every move immediately to localStorage across all modes;
-                    redesigned the Achievements modal with clean Age: Name rows, [points] [Age]
-                    badges, yellow eligibility highlights, and a Back button; fixed bottom-player
-                    active-turn board highlighting in 1v1 and AI vs AI; and added a standalone
-                    dev-only TD Training &amp; Weights Studio GUI (excluded from offline HTML builds)
-                    for training new models without deleting existing weights, head-to-head
-                    multi-model benchmarking with PNG chart export, and selecting the primary bundled
-                    model.
-                  </p>
-                </div>
-                <div className="pt-2 border-t border-[#D9C7A3]/10">
-                  <div className="font-mono-num font-bold text-[#F5EFE2] mb-0.5">v1.5.1</div>
-                  <p>
-                    Fixed opponent Score displays showing score card count instead of public score
-                    points total; added lighter yellow active highlights for Meld/Dogma buttons,
-                    lighter Achieve and End Turn arrow buttons, refined 1px Dogma card hover borders,
-                    muted 1px opponent last-action borders, and icon-count comparison boxes (light
-                    blue higher, muted yellow same/active, light red lower) in both the player icon
-                    bar and Dogma pop-up (below the card on mobile, to the right on desktop);
-                    ensured Dogma always requires clicking a target card on both desktop and
-                    mobile; tightened desktop 2v2/3p horizontal card spacing and added ellipsis
-                    truncation on desktop dogma text; streamlined mobile Card Database color filters
-                    onto one horizontal row; moved Score/Ach/H and Decks/Log into the 6th grid slot
-                    across Compact, Swipe, and Vertical mobile views with tighter spacing and Mobile
-                    Navigation Bar off by default; moved hand Sort/Compact and scroll controls
-                    right-justified onto the hand header line and enabled Compact hand in all
-                    modes; ordered hand summaries highest-to-lowest age; replaced splay words with
-                    directional arrows, matched exposed icon size to player icon bars with tighter
-                    spacing, and fixed fallback from individual icons to compressed summaries to
-                    ellipsis; added an in-game Full Screen button in Settings (disabled on Apple
-                    devices); and updated the Rules reference wording.
-                  </p>
-                </div>
-                <div className="pt-2 border-t border-[#D9C7A3]/10">
-                  <div className="font-mono-num font-bold text-[#F5EFE2] mb-0.5">v1.5</div>
-                  <p>
-                    Unified desktop menu widths and removed Match Setup top title clutter; eliminated
-                    mobile modal top whitespace and tightened Card Database/Rules headers; made Compact
-                    mode the mobile default with Score/Ach/H buttons beside Purple; disabled hand swipe
-                    interference, added an in-game Mobile Navigation Bar toggle, strengthened match
-                    random seeding, added clickable AI Arena end-game board inspection, and added CLI
-                    progress reporting, specific card-victory tracking, and rolling game-end snapshot
-                    exports.
-                  </p>
-                </div>
-                <div className="pt-2 border-t border-[#D9C7A3]/10">
-                  <div className="font-mono-num font-bold text-[#F5EFE2] mb-0.5">v1.4</div>
-                  <p>
-                    Included trained TD(λ) neural network weights (15k self-play games, 2k warm-start
-                    games, λ=0.7), added 5 AI difficulty tiers on Match Setup (Heuristic, Easy/Medium/Hard/Full
-                    TD AI), added headless in-app and CLI AI benchmarking, relocated TD AI weights
-                    under About, and overhauled mobile layout views (Large Swipe, Compact, Large
-                    Vertical), newest-first hand ordering with Age/Color/Name sorting, mobile hand
-                    compact toggle, double-tap mobile confirmations, and clean 2v2/mobile headers.
-                  </p>
-                </div>
-                <div className="pt-2 border-t border-[#D9C7A3]/10">
-                  <div className="font-mono-num font-bold text-[#F5EFE2] mb-0.5">v1.3.1</div>
-                  <p>
-                    Fixed TD(λ) prompt scoring by simulating major prompt effects directly inside TD
-                    search without Heuristic delegation, upgraded to v3 turn-ownership features
-                    (1,229 inputs) with balanced lookahead/no-op penalties, removed all weight
-                    pruning (100% weight retention), and added mini-batch Adam (batch size 32) with
-                    Heuristic value distillation during warm-start.
-                  </p>
-                </div>
-                <div className="pt-2 border-t border-[#D9C7A3]/10">
-                  <div className="font-mono-num font-bold text-[#F5EFE2] mb-0.5">v1.3</div>
-                  <p>
-                    Upgraded the TD(λ) neural AI to v2 card-aware features (1,225 inputs with exact
-                    top-card, splayed/buried stack, and hand card IDs across all modes), TD-native
-                    prompt and two-step Action-1 lookahead, stabilized full-strength warm-start/self-play
-                    training with higher weight retention, Windows multi-worker CLI compatibility, and
-                    card rule fixes across Statistics, Skyscrapers, Services, Near-Field Comm,
-                    Measurement, and Space Traffic.
-                  </p>
-                </div>
-                <div className="pt-2 border-t border-[#D9C7A3]/10">
-                  <div className="font-mono-num font-bold text-[#F5EFE2] mb-0.5">v1.2</div>
-                  <p>
-                    Added TD(λ) 2-layer neural-network AI paired with 1-ply expectiminimax lookahead
-                    over draws, per-seat Heuristic/TD AI selection, offline trainer CLI with heuristic
-                    warm-start, and custom JSON weight loader in Settings.
-                  </p>
-                </div>
-                <div className="pt-2 border-t border-[#D9C7A3]/10">
-                  <div className="font-mono-num font-bold text-[#F5EFE2] mb-0.5">v1.1</div>
-                  <p>
-                    Added 2v2 team mode (with 2v2 Dogma sharing/demand rules and team AI logic) and
-                    per-player Human/AI setup including AI vs AI with revealed cards.
-                  </p>
-                </div>
-                <div className="pt-2 border-t border-[#D9C7A3]/10">
-                  <div className="font-mono-num font-bold text-[#F5EFE2] mb-0.5">v1.0</div>
-                  <p>V1.0, all ages and AI implemented.</p>
-                </div>
-              </div>
-            )}
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -2455,7 +2280,7 @@ export const OpponentMoveModal: React.FC<{
                     </span>
                     <span className="inline-flex items-center gap-1 shrink-0 font-mono-num">
                       <span className="inline-flex items-center gap-0.5 text-[#F5EFE2]">
-                        <IconGlyph slot={notice.featuredIcon!} size={10} />
+                        <IconGlyph slot={notice.featuredIcon!} size={12} />
                         {p.iconCount}
                       </span>
                       <span className={`font-semibold ${tone.text}`}>{p.shortStatus}</span>
@@ -2468,7 +2293,7 @@ export const OpponentMoveModal: React.FC<{
             {/* Desktop: structured vertical list to the right of the card */}
             <div className="hidden sm:flex sm:flex-col sm:w-[220px] shrink-0 gap-1.5">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#C8B9A6] pb-1 border-b border-[#D9C7A3]/15">
-                <IconGlyph slot={notice.featuredIcon} size={13} />
+                <IconGlyph slot={notice.featuredIcon} size={16} />
                 <span>Icon Counts &amp; Effects</span>
               </div>
               {notice.dogmaParticipants.map((p) => {
@@ -2487,7 +2312,7 @@ export const OpponentMoveModal: React.FC<{
                       </div>
                     </div>
                     <div className="inline-flex items-center gap-1 font-mono-num text-xs font-bold text-[#F5EFE2] shrink-0">
-                      <IconGlyph slot={notice.featuredIcon!} size={14} />
+                      <IconGlyph slot={notice.featuredIcon!} size={17} />
                       <span>{p.iconCount}</span>
                     </div>
                   </div>
@@ -2684,14 +2509,8 @@ export const JunkPileModal: React.FC<{
   if (!open) return null;
 
   const ageCounts = groupCountByAge(view.junkBacks);
-  const claimedSpecials = new Set<SpecialAchievementId>();
-  for (const p of view.players) {
-    for (const a of p.achievementBacks) {
-      if (a.kind === 'special' && a.specialId) claimedSpecials.add(a.specialId);
-    }
-  }
   const junkedSpecials = (Object.keys(SPECIAL_ACHIEVEMENTS) as SpecialAchievementId[]).filter(
-    (id) => !view.availableSpecialAchievements.includes(id) && !claimedSpecials.has(id)
+    (id) => view.specialAchievementStatus[id].status === 'junked'
   );
   const junkedStandard = [...view.junkedStandardAges].sort((a, b) => a - b);
 
@@ -2797,7 +2616,8 @@ export const SpecialAchievementsModal: React.FC<{
 
   const sortedSpecials = getSortedSpecialAchievements(
     view.availableSpecialAchievements,
-    view.players
+    view.players,
+    view.specialAchievementStatus
   );
 
   return (

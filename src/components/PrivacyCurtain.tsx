@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Award, Eye, ScrollText, TrendingUp } from 'lucide-react';
+import { Award, Download, Eye, ScrollText, Search, TrendingUp } from 'lucide-react';
 import type { MatchChronologyEvent } from '../engine/types';
 
 export const PrivacyCurtain: React.FC<{
@@ -46,9 +46,21 @@ export const VictoryModal: React.FC<{
   is2v2?: boolean;
   chronology: MatchChronologyEvent[];
   onInspectBoard?: () => void;
+  onExportChronicle?: () => void;
   onPlayAgain: () => void;
   onReturnTitle: () => void;
-}> = ({ summary, reason, totalTurns, players, is2v2 = false, chronology, onInspectBoard, onPlayAgain, onReturnTitle }) => {
+}> = ({
+  summary,
+  reason,
+  totalTurns,
+  players,
+  is2v2 = false,
+  chronology,
+  onInspectBoard,
+  onExportChronicle,
+  onPlayAgain,
+  onReturnTitle,
+}) => {
   const [showChronicle, setShowChronicle] = useState(false);
 
   return (
@@ -59,12 +71,25 @@ export const VictoryModal: React.FC<{
       aria-label="Match Results"
     >
       <div className="max-w-lg w-full max-h-[90vh] flex flex-col rounded-2xl bg-[#27201B] border border-[#C88A1E]/50 p-6 text-[#F5EFE2] shadow-2xl space-y-4 overflow-hidden">
-        <div className="shrink-0">
-          <div className="flex items-center justify-between gap-2 text-xs font-semibold uppercase tracking-wider text-[#F6C945]">
-            <span>Victory · {reason.replace('_', ' ')}</span>
-            <span className="font-mono-num text-[#C8B9A6]">{totalTurns} Turns</span>
+        <div className="shrink-0 flex items-start justify-between gap-3">
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold uppercase tracking-wider text-[#F6C945]">
+              <span>Victory · {reason.replace('_', ' ')}</span>
+              <span className="font-mono-num text-[#C8B9A6]">{totalTurns} Turns</span>
+            </div>
+            <h2 className="font-display text-2xl font-bold mt-1 text-balance">{summary}</h2>
           </div>
-          <h2 className="font-display text-2xl font-bold mt-1 text-balance">{summary}</h2>
+          {onInspectBoard && (
+            <button
+              type="button"
+              onClick={onInspectBoard}
+              aria-label="Inspect board state"
+              title="Inspect board state"
+              className="min-h-[34px] min-w-[34px] shrink-0 rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] text-[#D9C7A3] hover:text-[#F6C945] hover:border-[#F6C945] flex items-center justify-center cursor-pointer"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         {!showChronicle ? (
@@ -137,48 +162,43 @@ export const VictoryModal: React.FC<{
           </div>
         )}
 
-        <div className="space-y-2 pt-1 shrink-0">
-          <div className={`grid ${onInspectBoard ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
-            {onInspectBoard && (
-              <button
-                type="button"
-                onClick={onInspectBoard}
-                className="min-h-[42px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] text-xs sm:text-sm font-semibold text-[#F5EFE2] hover:border-[#F6C945] inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Eye className="w-4 h-4" />
-                <span>Inspect Board</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setShowChronicle((v) => !v)}
-              className={`min-h-[42px] rounded-lg border text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                showChronicle
-                  ? 'border-[#F6C945] bg-[#3A2D19] text-[#F6C945]'
-                  : 'border-[#D9C7A3]/25 bg-[#1C1714] text-[#F5EFE2] hover:border-[#F6C945]'
-              }`}
-            >
-              <ScrollText className="w-4 h-4" />
-              <span>{showChronicle ? 'Summary' : 'Chronicle'}</span>
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={onReturnTitle}
-              className="min-h-[44px] rounded-lg border border-[#D9C7A3]/25 text-xs sm:text-sm font-medium text-[#F5EFE2] hover:bg-[#F5EFE2]/10 cursor-pointer"
-            >
-              Title Screen
-            </button>
-            <button
-              type="button"
-              data-start="true"
-              onClick={onPlayAgain}
-              className="min-h-[44px] rounded-lg bg-[#C88A1E] text-[#1C1714] text-xs sm:text-sm font-bold hover:bg-[#d89928] cursor-pointer"
-            >
-              Play Again
-            </button>
-          </div>
+        <div className="grid grid-cols-2 gap-2 pt-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowChronicle((v) => !v)}
+            className={`min-h-[42px] rounded-lg border text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+              showChronicle
+                ? 'border-[#F6C945] bg-[#3A2D19] text-[#F6C945]'
+                : 'border-[#D9C7A3]/25 bg-[#1C1714] text-[#F5EFE2] hover:border-[#F6C945]'
+            }`}
+          >
+            <ScrollText className="w-4 h-4" />
+            <span>{showChronicle ? 'Summary' : 'Recap'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onReturnTitle}
+            className="min-h-[42px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] text-xs sm:text-sm font-semibold text-[#F5EFE2] hover:border-[#F6C945] cursor-pointer"
+          >
+            Title Screen
+          </button>
+          <button
+            type="button"
+            onClick={onExportChronicle}
+            disabled={!onExportChronicle}
+            className="min-h-[42px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] text-xs sm:text-sm font-semibold text-[#F5EFE2] hover:border-[#F6C945] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+          >
+            <Download className="w-4 h-4" />
+            <span>Export Chronicle</span>
+          </button>
+          <button
+            type="button"
+            data-start="true"
+            onClick={onPlayAgain}
+            className="min-h-[42px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] text-xs sm:text-sm font-semibold text-[#F5EFE2] hover:border-[#F6C945] cursor-pointer"
+          >
+            Play Again
+          </button>
         </div>
       </div>
     </div>

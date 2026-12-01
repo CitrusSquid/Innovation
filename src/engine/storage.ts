@@ -1,3 +1,4 @@
+import { getAllSpecialAchievementStatuses } from './keywords';
 import type { GameState } from './types';
 
 const AUTO_SAVE_KEY = 'innovation_4e_autosave_v1';
@@ -41,7 +42,11 @@ export function deserializeGameState(raw: string): GameState {
   ) {
     throw new Error('Invalid Innovation save state JSON.');
   }
-  return parsed as GameState;
+  const state = parsed as GameState;
+  if (!state.specialAchievementStatus) {
+    state.specialAchievementStatus = getAllSpecialAchievementStatuses(state);
+  }
+  return state;
 }
 
 export function saveAutoMatch(state: GameState): void {

@@ -1,3 +1,4 @@
+import { getAllSpecialAchievementStatuses } from './keywords';
 import { getHighestTopCardAge, getVisibleIconCounts } from './splay';
 import type {
   Age,
@@ -208,6 +209,7 @@ export function projectPlayerView(
       source: 'standard',
     })),
     availableSpecialAchievements: [...state.availableSpecialAchievements],
+    specialAchievementStatus: getAllSpecialAchievementStatuses(state),
     junkCount: state.junk.length,
     junkBacks: state.junk.map(toBack),
     junkedStandardAges: state.junkedStandardAges ? [...state.junkedStandardAges] : [],

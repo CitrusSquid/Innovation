@@ -3,10 +3,13 @@ import { AGE_NAMES, SPECIAL_ACHIEVEMENTS } from './engine/constants';
 import { debugTakeAnyCard, debugTriggerEndGame } from './engine/debug';
 import { applyAction, createGame, setManualEndTurn } from './engine/engine';
 import { projectPlayerView } from './engine/playerView';
+import { generateRandomSeed } from './engine/rng';
 import { loadSettings, saveSettings, type AppSettings } from './engine/settings';
 import { getHighestTopCardAge, getVisibleIconCounts } from './engine/splay';
 import { clearAutoMatch, loadAutoMatch, saveAutoMatch } from './engine/storage';
 import { chooseActionForBackend } from './engine/tdWeights';
+import { formatMatchChronicleText } from './engine/uiHelpers';
+import { downloadTextFile } from './utils/offlineExport';
 import type {
   AIDecisionTrace,
   Age,
@@ -571,6 +574,13 @@ export function App() {
   const handleResumeAutoSave = useCallback(() => {
     const saved = loadAutoMatch();
     if (saved) {
+      setLastConfig({
+        variant: saved.variant,
+        controlMode: saved.controlMode,
+        playerNames: saved.players.map((p) => p.name),
+        playerIsAI: saved.players.map((p) => p.isAI),
+        playerAIBackends: saved.players.map((p) => p.aiBackend ?? 'heuristic'),
+      });
       setHandoffRevealedForKey('');
       setPendingOpponentNotice(null);
       setRepeatDrawQueue([]);
@@ -751,9 +761,39 @@ export function App() {
               }))}
               chronology={gameState.chronologyEvents ?? []}
               onInspectBoard={() => setVictoryHiddenForInspect(true)}
+              onExportChronicle={() => {
+                const playersSummary = gameState.players.map((p) => ({
+                  id: p.id,
+                  name: p.name,
+                  teamId: p.teamId,
+                  score: gameState.victory!.finalScores[p.id] ?? 0,
+                  achievements: gameState.victory!.finalAchievements[p.id] ?? 0,
+                  highestTopAge: Math.max(
+                    gameState.highestAgeReachedByPlayer?.[p.id] ?? 1,
+                    getHighestTopCardAge(p.board)
+                  ),
+                  isWinner: gameState.victory!.winnerPlayerIds.includes(p.id),
+                }));
+                const text = formatMatchChronicleText({
+                  summary: gameState.victory!.summary,
+                  reason: gameState.victory!.reason,
+                  totalTurns: gameState.turnNumber,
+                  variant: gameState.variant,
+                  seed: gameState.seed,
+                  players: playersSummary,
+                  chronology: gameState.chronologyEvents ?? [],
+                  log: gameState.log,
+                });
+                const stamp = new Date().toISOString().slice(0, 10);
+                downloadTextFile(
+                  `innovation-chronicle-${gameState.variant}-turn-${gameState.turnNumber}-${stamp}.txt`,
+                  text,
+                  'text/plain;charset=utf-8'
+                );
+              }}
               onPlayAgain={() => {
                 clearAutoMatch();
-                handleStartGame({ ...lastConfig, seed: undefined });
+                handleStartGame({ ...lastConfig, seed: generateRandomSeed() });
               }}
               onReturnTitle={() => {
                 clearAutoMatch();
@@ -771,7 +811,12 @@ export function App() {
 
       {showRulesModal && <RulesModal onClose={() => setShowRulesModal(false)} />}
 
-      {showUIGuideModal && <UIGuideModal onClose={() => setShowUIGuideModal(false)} />}
+      {showUIGuideModal && (
+        <UIGuideModal
+          layoutMode={settings.layoutMode}
+          onClose={() => setShowUIGuideModal(false)}
+        />
+      )}
 
       {showCardBrowser && <CardBrowserModal onClose={() => setShowCardBrowser(false)} />}
 
@@ -855,6 +900,13 @@ export function App() {
         <SaveLoadModal
           currentState={gameState}
           onLoadState={(loaded) => {
+            setLastConfig({
+              variant: loaded.variant,
+              controlMode: loaded.controlMode,
+              playerNames: loaded.players.map((p) => p.name),
+              playerIsAI: loaded.players.map((p) => p.isAI),
+              playerAIBackends: loaded.players.map((p) => p.aiBackend ?? 'heuristic'),
+            });
             setHandoffRevealedForKey('');
             setPendingOpponentNotice(null);
             setRepeatDrawQueue([]);
