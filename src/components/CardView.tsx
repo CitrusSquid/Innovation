@@ -270,7 +270,7 @@ export const AbilityRows: React.FC<{
   if (abilities.length === 0) {
     const isDense = mode !== 'full';
     return (
-      <div className="flex flex-col justify-between h-full text-[#6E6053]">
+      <div className="w-full flex flex-col justify-between h-full text-[#6E6053]">
         <span className={isDense ? 'text-[9.5px] leading-tight' : 'text-xs leading-snug'}>
           {isDense ? 'No dogma effect' : 'No dogma effects.'}
         </span>
@@ -330,14 +330,14 @@ export const AbilityRows: React.FC<{
   const clampClass = getLineClampClass();
 
   return (
-    <div className={isDense ? 'space-y-0.5' : 'space-y-2'}>
+    <div className={`w-full ${isDense ? 'space-y-0.5' : 'space-y-2'}`}>
       {abilities.map((ab) => {
         const displayText = formatText(ab.text);
         const demandBody = displayText.replace(/^I DEMAND\s*/i, '');
         return (
           <div
             key={ab.index}
-            className={`rounded flex items-start overflow-hidden ${
+            className={`w-full rounded flex items-start overflow-hidden ${
               isDense ? denseTextClass : 'px-2.5 py-2 gap-2 text-[12.5px] leading-[1.35]'
             } ${
               ab.isDemand
@@ -558,7 +558,7 @@ export const CardTile: React.FC<{
 
   return (
     <div
-      className="relative flex flex-col rounded-xl border border-[#1F1A17]/80 overflow-hidden w-full max-w-[344px] sm:max-w-[368px] select-none shadow-lg"
+      className="relative flex flex-col rounded-xl border border-[#1F1A17]/80 overflow-hidden w-[344px] sm:w-[368px] max-w-full select-none shadow-lg"
       style={{
         backgroundColor: theme.soft,
         color: '#1F1A17',

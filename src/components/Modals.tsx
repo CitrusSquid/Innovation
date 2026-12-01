@@ -1294,7 +1294,10 @@ export const CardInspectorModal: React.FC<{
           showDogmaParticipants && topStackCard && dogmaParticipants ? (
             <div className="flex flex-col sm:flex-row sm:items-start sm:justify-center gap-2.5 sm:gap-4">
               <div className="w-full sm:flex-1 sm:min-w-0 flex justify-center">
-                <div onClick={(e) => e.stopPropagation()} className="cursor-default">
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-[344px] sm:max-w-[368px] cursor-default"
+                >
                   <CardTile card={stack.cards[0]} />
                 </div>
               </div>
@@ -1306,7 +1309,10 @@ export const CardInspectorModal: React.FC<{
             </div>
           ) : (
             <div className="flex justify-center">
-              <div onClick={(e) => e.stopPropagation()} className="cursor-default">
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-[344px] sm:max-w-[368px] cursor-default"
+              >
                 <CardTile card={stack.cards[0]} />
               </div>
             </div>
@@ -1315,7 +1321,10 @@ export const CardInspectorModal: React.FC<{
 
         {card && (
           <div className="flex justify-center">
-            <div onClick={(e) => e.stopPropagation()} className="cursor-default">
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[344px] sm:max-w-[368px] cursor-default"
+            >
               <CardTile card={card} />
             </div>
           </div>
