@@ -17,12 +17,15 @@ import {
   claimSpecialAchievement,
   cloneGameState,
   meldCardInstance,
+  scoreCardInstance,
 } from './keywords';
 import { DEFAULT_SETTINGS } from './settings';
 import type { ActionLogEntry, GameState, PendingPrompt, SpecialAchievementId } from './types';
 import {
   collectAchievementNotices,
+  collectSequentialPopupEvents,
   computeDogmaParticipantStatuses,
+  createSequentialPopupBaseline,
   flushPendingDogmaNotice,
   formatMatchChronicleText,
   getSortedSpecialAchievements,
@@ -608,4 +611,241 @@ test('formatIconText and getIconLabels map all official names while preserving P
     formatIconText(sample, true),
     'Clockwise: check Authority, authority, Prosperity, Prosperity, Health, Concept, Industry, Efficiency, and Persona.'
   );
+});
+
+test('Escapism -> Near-Field Comm -> Fusion emits ordered selfExecuteEvents, Chain Achievement, and details', () => {
+  const state = makePlayingState(6101, false);
+  const p0 = state.players[0];
+  const p1 = state.players[1];
+
+  for (const c of ['red', 'yellow', 'green', 'blue', 'purple'] as const) {
+    p0.board[c] = { color: c, cards: [], splay: 'none' };
+    p1.board[c] = { color: c, cards: [], splay: 'none' };
+  }
+
+  meldCardInstance(state, p0.id, instantiateCard(getCardDefById('B114'), 'p0_esc')); // Escapism [11]
+  const nfcHand = instantiateCard(getCardDefById('B108'), 'p0_nfc'); // Near-Field Comm [11]
+  const solarHand = instantiateCard(getCardDefById('B113'), 'p0_sol'); // Solar Sailing [11]
+  p0.hand = [nfcHand, solarHand];
+  scoreCardInstance(state, p0.id, instantiateCard(getCardDefById('B107'), 'p0_fus_score')); // Fusion [11]
+
+  const beforePick = applyAction(state, { type: 'dogma', playerId: p0.id, color: 'purple' });
+  assert.equal(beforePick.pendingPrompts[0]?.kind, 'choose_cards');
+  assert.equal(beforePick.selfExecuteEvents?.length ?? 0, 0);
+
+  const baseline = createSequentialPopupBaseline(beforePick);
+  const afterPick = applyAction(beforePick, {
+    type: 'answer_prompt',
+    playerId: p0.id,
+    promptId: beforePick.pendingPrompts[0].id,
+    selectedCardIds: [nfcHand.instanceId],
+  });
+
+  // Fusion paused on choosing next value (10 or 9) after auto-scoring Escapism [11]
+  assert.equal(afterPick.pendingPrompts[0]?.kind, 'choose_value');
+  assert.ok(afterPick.pendingPrompts[0]?.title.includes('FUSION'));
+
+  const seqEvents = collectSequentialPopupEvents(baseline, afterPick, {
+    showOpponentMoves: 'dogma',
+    achievementPopups: true,
+  });
+  assert.equal(seqEvents.length, 3);
+
+  assert.equal(seqEvents[0].kind, 'self_execute');
+  if (seqEvents[0].kind === 'self_execute') {
+    assert.equal(seqEvents[0].event.card.defId, 'B108');
+    assert.equal(seqEvents[0].event.sourceCardName, 'ESCAPISM');
+    assert.equal(seqEvents[0].event.depth, 1);
+    assert.equal(seqEvents[0].event.chainTriggered, false);
+    assert.equal(seqEvents[0].event.hasNonDemandAbilities, true);
+    assert.ok(seqEvents[0].event.details.some((d) => d.includes('FUSION')));
+  }
+
+  assert.equal(seqEvents[1].kind, 'achievement');
+  if (seqEvents[1].kind === 'achievement') {
+    assert.equal(seqEvents[1].notice.kind, 'chain');
+    assert.equal(seqEvents[1].notice.title, 'Chain Achievement · Age 11');
+  }
+
+  assert.equal(seqEvents[2].kind, 'self_execute');
+  if (seqEvents[2].kind === 'self_execute') {
+    assert.equal(seqEvents[2].event.card.defId, 'B107');
+    assert.equal(seqEvents[2].event.sourceCardName, 'NEAR-FIELD COMM');
+    assert.equal(seqEvents[2].event.depth, 2);
+    assert.equal(seqEvents[2].event.chainTriggered, true);
+    assert.ok(seqEvents[2].event.details.some((d) => d.includes('Scored top ESCAPISM [11]')));
+  }
+});
+
+test('Self-execute handles demand-only cards and repeat-draw cards in causal order, and respects fastSimulation', () => {
+  // Case A: Demand-only card (Whataboutism B115) via Escapism with 1 card in hand
+  const sDemandOnly = makePlayingState(6201, false);
+  for (const c of ['red', 'yellow', 'green', 'blue', 'purple'] as const) {
+    sDemandOnly.players[0].board[c] = { color: c, cards: [], splay: 'none' };
+    sDemandOnly.players[1].board[c] = { color: c, cards: [], splay: 'none' };
+  }
+  meldCardInstance(sDemandOnly, 'p1', instantiateCard(getCardDefById('B114'), 'esc'));
+  sDemandOnly.players[0].hand = [instantiateCard(getCardDefById('B115'), 'what_only')];
+  const baseA = createSequentialPopupBaseline(sDemandOnly);
+  const afterA = applyAction(sDemandOnly, { type: 'dogma', playerId: 'p1', color: 'purple' });
+  const eventsA = collectSequentialPopupEvents(baseA, afterA);
+  assert.equal(eventsA.length, 1);
+  assert.equal(eventsA[0].kind, 'self_execute');
+  if (eventsA[0].kind === 'self_execute') {
+    assert.equal(eventsA[0].event.card.defId, 'B115');
+    assert.equal(eventsA[0].event.hasNonDemandAbilities, false);
+    assert.ok(eventsA[0].event.details.some((d) => d.includes('No non-demand abilities')));
+  }
+
+  // Case B: Escapism self-executing Astronomy (B054) emits SelfExecute BEFORE RepeatDraw steps and Universe
+  const sRepeat = makePlayingState(6202, false);
+  for (const c of ['red', 'yellow', 'green', 'blue', 'purple'] as const) {
+    sRepeat.players[0].board[c] = { color: c, cards: [], splay: 'none' };
+    sRepeat.players[1].board[c] = { color: c, cards: [], splay: 'none' };
+  }
+  meldCardInstance(sRepeat, 'p1', instantiateCard(getCardDefById('B114'), 'esc_rep'));
+  sRepeat.players[0].hand = [instantiateCard(getCardDefById('B054'), 'astro_hand')];
+  sRepeat.decks[6] = [
+    instantiateCard(getCardDefById('B062'), 'd6_blue'), // Atomic Theory (blue -> repeats)
+    instantiateCard(getCardDefById('B056'), 'd6_red'), // Industrialization (red -> stops)
+    ...sRepeat.decks[6],
+  ];
+  const baseB = createSequentialPopupBaseline(sRepeat);
+  const afterB = applyAction(sRepeat, { type: 'dogma', playerId: 'p1', color: 'purple' });
+  const eventsB = collectSequentialPopupEvents(baseB, afterB);
+  assert.equal(eventsB.length, 4);
+  assert.equal(eventsB[0].kind, 'self_execute');
+  assert.equal(eventsB[1].kind, 'repeat_draw');
+  assert.equal(eventsB[2].kind, 'repeat_draw');
+  assert.equal(eventsB[3].kind, 'achievement');
+  if (eventsB[3].kind === 'achievement') {
+    assert.equal(eventsB[3].notice.kind, 'special');
+    assert.ok(eventsB[3].notice.title.includes('Universe'));
+  }
+
+  // Case C: fastSimulation skips selfExecuteEvents and popup seq metadata, and cloneGameState stays immutable
+  const sFast = makePlayingState(6203, true);
+  for (const c of ['red', 'yellow', 'green', 'blue', 'purple'] as const) {
+    sFast.players[0].board[c] = { color: c, cards: [], splay: 'none' };
+    sFast.players[1].board[c] = { color: c, cards: [], splay: 'none' };
+  }
+  meldCardInstance(sFast, 'p1', instantiateCard(getCardDefById('B114'), 'esc_fast'));
+  sFast.players[0].hand = [instantiateCard(getCardDefById('B115'), 'what_fast')];
+  const afterFast = applyAction(sFast, { type: 'dogma', playerId: 'p1', color: 'purple' });
+  assert.equal(afterFast.selfExecuteEvents?.length ?? 0, 0);
+  assert.equal(afterFast.popupSeqCounter, undefined);
+
+  const snapA = cloneGameState(afterA);
+  if (afterA.selfExecuteEvents && afterA.selfExecuteEvents[0]) {
+    afterA.selfExecuteEvents[0].details.push('mutated');
+  }
+  assert.equal(snapA.selfExecuteEvents?.[0].details.includes('mutated'), false);
+});
+
+test('AI self-execute buffers behind OpponentMoveModal, excludes child sub-logs, and respects showOpponentMoves off', () => {
+  const base = createGame({
+    variant: '1v1',
+    controlMode: 'vs_ai',
+    playerNames: ['Human', 'AI Bot'],
+    seed: 6301,
+  });
+  base.phase = 'playing';
+  base.pendingPrompts = [];
+  base.currentPlayerIndex = 1;
+  base.actionsRemaining = 2;
+  for (const c of ['red', 'yellow', 'green', 'blue', 'purple'] as const) {
+    base.players[0].board[c] = { color: c, cards: [], splay: 'none' };
+    base.players[1].board[c] = { color: c, cards: [], splay: 'none' };
+  }
+
+  // Ensure Human has 1 achievement so Self Service Ability 1 doesn't win immediately (0 >= 2*0)
+  base.players[0].achievements = [{ id: 'h_ach_1', kind: 'standard', age: 1 }];
+  // AI Bot has Self Service (B101, green) + Computers (B092, blue) on board, plus 2 red cards so Computers prompts splay
+  const selfSrv = instantiateCard(getCardDefById('B101'), 'ai_ss');
+  meldCardInstance(base, 'p2', selfSrv);
+  meldCardInstance(base, 'p2', instantiateCard(getCardDefById('B092'), 'ai_comp')); // Blue
+  meldCardInstance(base, 'p2', instantiateCard(getCardDefById('B001'), 'ai_r1'));
+  meldCardInstance(base, 'p2', instantiateCard(getCardDefById('B002'), 'ai_r2'));
+  base.decks[10] = [instantiateCard(getCardDefById('B097'), 'd10_rob'), ...base.decks[10]]; // Robotics (has factory -> self-executes!)
+  base.decks[10].splice(1, 0, instantiateCard(getCardDefById('B099'), 'd10_stem')); // Stem Cells (no factory/clock)
+
+  const baseline = createSequentialPopupBaseline(base);
+  const afterDogma = applyAction(base, { type: 'dogma', playerId: 'p2', color: 'green' });
+  const parentEntry = afterDogma.log.find(
+    (e) => e.actorId === 'p2' && e.message.startsWith('Activated Dogma on')
+  )!;
+  const tracker: PendingDogmaNoticeTracker = {
+    parentLogId: parentEntry.id,
+    actorId: 'p2',
+    actorName: 'AI Bot',
+    title: 'Dogma - SELF SERVICE',
+    card: selfSrv,
+    featuredIcon: 'coin',
+    dogmaParticipants: [],
+    shownLogIds: new Set<string>(),
+    popupBaseline: baseline,
+  };
+
+  // Self Service prompts AI to pick between Computers (blue) and Red top card -> OpponentMoveModal waits
+  assert.equal(afterDogma.pendingPrompts[0]?.playerId, 'p2');
+  const mid = flushPendingDogmaNotice(tracker, afterDogma, { excludeSelfExecuteSubEntries: true });
+  assert.equal(mid.details, null);
+  assert.equal(mid.done, false);
+
+  const compId = afterDogma.players[1].board.blue.cards[0].instanceId;
+  const afterPickComp = applyAction(afterDogma, {
+    type: 'answer_prompt',
+    playerId: 'p2',
+    promptId: afterDogma.pendingPrompts[0].id,
+    selectedCardIds: [compId],
+  });
+  // Computers pauses on splay red up prompt -> OpponentMoveModal still waits
+  assert.equal(afterPickComp.pendingPrompts[0]?.playerId, 'p2');
+  const mid2 = flushPendingDogmaNotice(tracker, afterPickComp, {
+    excludeSelfExecuteSubEntries: true,
+  });
+  assert.equal(mid2.details, null);
+  assert.equal(mid2.done, false);
+
+  const afterPrompt = applyAction(afterPickComp, {
+    type: 'answer_prompt',
+    playerId: 'p2',
+    promptId: afterPickComp.pendingPrompts[0].id,
+    selectedColor: 'red',
+  });
+
+  const end = flushPendingDogmaNotice(tracker, afterPrompt, { excludeSelfExecuteSubEntries: true });
+  assert.equal(end.done, true);
+  assert.ok(end.details);
+  // Dogma - SELF SERVICE shows Self Service's own log, NOT Computers/Robotics child logs
+  assert.ok(end.details.some((d) => d.includes('Selected COMPUTERS')));
+  assert.equal(
+    end.details.some((d) => d.includes('Splayed red up')),
+    false
+  );
+
+  // When Opponent Move Popups != 'off', both AI self-executes and Chain Achievement appear in order
+  const seqDefault = collectSequentialPopupEvents(baseline, afterPrompt, {
+    showOpponentMoves: 'dogma',
+    achievementPopups: true,
+  });
+  assert.equal(seqDefault.length, 3);
+  assert.equal(seqDefault[0].kind, 'self_execute');
+  if (seqDefault[0].kind === 'self_execute') {
+    assert.equal(seqDefault[0].event.card.defId, 'B092');
+    assert.ok(seqDefault[0].event.details.some((d) => d.includes('Splayed red up')));
+  }
+  assert.equal(seqDefault[1].kind, 'achievement');
+  assert.equal(seqDefault[2].kind, 'self_execute');
+  if (seqDefault[2].kind === 'self_execute') {
+    assert.equal(seqDefault[2].event.card.defId, 'B097');
+    assert.ok(seqDefault[2].event.details.some((d) => d.includes('Scored top')));
+  }
+
+  // When Opponent Move Popups === 'off', AI self-executes are suppressed
+  const seqOff = collectSequentialPopupEvents(baseline, afterPrompt, {
+    showOpponentMoves: 'off',
+    achievementPopups: true,
+  });
+  assert.equal(seqOff.some((e) => e.kind === 'self_execute'), false);
 });

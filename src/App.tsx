@@ -8,11 +8,13 @@ import { getHighestTopCardAge, getVisibleIconCounts } from './engine/splay';
 import { clearAutoMatch, loadAutoMatch, saveAutoMatch } from './engine/storage';
 import { chooseActionForBackend } from './engine/tdWeights';
 import {
-  collectAchievementNotices,
+  collectSequentialPopupEvents,
   computeDogmaParticipantStatuses,
+  createSequentialPopupBaseline,
   flushPendingDogmaNotice,
   formatMatchChronicleText,
   type PendingDogmaNoticeTracker,
+  type SequentialPopupEvent,
 } from './engine/uiHelpers';
 import { IconNamingProvider } from './contexts/IconNamingContext';
 import { downloadTextFile } from './utils/offlineExport';
@@ -22,6 +24,7 @@ import type {
   GameConfig,
   GameState,
   RepeatDrawStepEvent,
+  SelfExecuteEvent,
   TurnAction,
 } from './engine/types';
 import { useDragScroll } from './hooks/useDragScroll';
@@ -35,6 +38,7 @@ import {
   RepeatDrawModal,
   RulesModal,
   SaveLoadModal,
+  SelfExecuteModal,
   type AchievementPopupNotice,
   type OpponentMoveNotice,
 } from './components/Modals';
@@ -44,13 +48,47 @@ import { TabletopView } from './components/TabletopView';
 import { TitleScreen } from './components/TitleScreen';
 import { UIGuideModal } from './components/UIGuideModal';
 
-function collectRepeatDrawEvents(
-  prevState: GameState,
-  nextState: GameState
-): RepeatDrawStepEvent[] {
-  const prevLen = prevState.repeatDrawEvents?.length ?? 0;
-  const nextList = nextState.repeatDrawEvents ?? [];
-  return nextList.slice(prevLen);
+type AppPopupItem =
+  | { id: string; kind: 'opponent_move'; notice: OpponentMoveNotice }
+  | { id: string; kind: 'self_execute'; event: SelfExecuteEvent }
+  | { id: string; kind: 'repeat_draw'; event: RepeatDrawStepEvent }
+  | { id: string; kind: 'achievement'; notice: AchievementPopupNotice };
+
+function toAppPopupItems(events: SequentialPopupEvent[]): AppPopupItem[] {
+  return events.map((item) => {
+    if (item.kind === 'self_execute') {
+      return { id: `se_${item.event.id}`, kind: 'self_execute', event: item.event };
+    }
+    if (item.kind === 'repeat_draw') {
+      return { id: `rd_${item.event.id}`, kind: 'repeat_draw', event: item.event };
+    }
+    return { id: `ach_${item.notice.id}`, kind: 'achievement', notice: item.notice };
+  });
+}
+
+function collectPopupItemsFromBaseline(
+  baseline: ReturnType<typeof createSequentialPopupBaseline>,
+  nextState: GameState,
+  settings: Pick<AppSettings, 'showOpponentMoves' | 'achievementPopups'>,
+  suppressPopups: boolean
+): AppPopupItem[] {
+  return toAppPopupItems(
+    collectSequentialPopupEvents(baseline, nextState, {
+      showOpponentMoves: settings.showOpponentMoves,
+      achievementPopups: settings.achievementPopups,
+      suppressPopups,
+    })
+  );
+}
+
+function isPopupForActor(item: AppPopupItem, actorId: string, actorName: string): boolean {
+  if (item.kind === 'self_execute' || item.kind === 'repeat_draw') {
+    return item.event.actorId === actorId;
+  }
+  if (item.kind === 'opponent_move') {
+    return item.notice.actorName === actorName;
+  }
+  return item.notice.playerName === actorName;
 }
 
 function buildDogmaNoticeTracker(
@@ -214,10 +252,7 @@ export function App() {
   const [aiAutoMode, setAiAutoMode] = useState<boolean>(true);
   const [aiPaused, setAiPaused] = useState<boolean>(false);
   const [victoryHiddenForInspect, setVictoryHiddenForInspect] = useState<boolean>(false);
-  const [pendingOpponentNotice, setPendingOpponentNotice] =
-    useState<OpponentMoveNotice | null>(null);
-  const [repeatDrawQueue, setRepeatDrawQueue] = useState<RepeatDrawStepEvent[]>([]);
-  const [achievementQueue, setAchievementQueue] = useState<AchievementPopupNotice[]>([]);
+  const [popupQueue, setPopupQueue] = useState<AppPopupItem[]>([]);
   const [aiTraces, setAiTraces] = useState<AIDecisionTrace[]>([]);
   const [debugToast, setDebugToast] = useState<string | null>(null);
   const debugToastTimerRef = useRef<number | null>(null);
@@ -233,22 +268,17 @@ export function App() {
     };
   }, []);
 
-  const enqueueRepeatDraws = useCallback((events: RepeatDrawStepEvent[]) => {
-    if (events.length === 0) return;
-    setRepeatDrawQueue((prev) => {
-      const seen = new Set(prev.map((e) => e.id));
-      const fresh = events.filter((e) => !seen.has(e.id));
+  const enqueuePopups = useCallback((items: AppPopupItem[]) => {
+    if (items.length === 0) return;
+    setPopupQueue((prev) => {
+      const seen = new Set(prev.map((item) => item.id));
+      const fresh = items.filter((item) => !seen.has(item.id));
       return fresh.length > 0 ? [...prev, ...fresh] : prev;
     });
   }, []);
 
-  const enqueueAchievements = useCallback((notices: AchievementPopupNotice[]) => {
-    if (notices.length === 0) return;
-    setAchievementQueue((prev) => {
-      const seen = new Set(prev.map((n) => n.id));
-      const fresh = notices.filter((n) => !seen.has(n.id));
-      return fresh.length > 0 ? [...prev, ...fresh] : prev;
-    });
+  const dismissActivePopup = useCallback(() => {
+    setPopupQueue((prev) => prev.slice(1));
   }, []);
 
   const handleUpdateSettings = useCallback(
@@ -343,9 +373,7 @@ export function App() {
       (gameState.phase === 'playing' &&
         gameState.actionsRemaining <= 0 &&
         gameState.pendingPrompts.length === 0) ||
-      pendingOpponentNotice !== null ||
-      repeatDrawQueue.length > 0 ||
-      achievementQueue.length > 0 ||
+      popupQueue.length > 0 ||
       showSettingsModal ||
       showSaveModal
     ) {
@@ -381,39 +409,49 @@ export function App() {
       }
 
       const suppressPopups = isAllAI && aiAutoMode;
-      const newRepeatDraws = !suppressPopups
-        ? collectRepeatDrawEvents(gameState, nextState)
-        : [];
-      const achNotices = !suppressPopups
-        ? collectAchievementNotices(gameState, nextState, settings.achievementPopups)
-        : [];
+      const batch: AppPopupItem[] = [];
 
-      let notice: OpponentMoveNotice | null = null;
-      if (settings.showOpponentMoves !== 'off' && !suppressPopups) {
-        if (aiAction.type === 'dogma') {
-          const tracker = buildDogmaNoticeTracker(
-            gameState,
-            nextState,
-            actor.id,
-            aiAction.color
-          );
-          if (tracker) {
-            const flushed = flushPendingDogmaNotice(tracker, nextState);
-            if (flushed.details !== null) {
-              notice = trackerToNotice(tracker, flushed.details, nextState);
-            }
-            activeAIDogmaTrackerRef.current = flushed.done ? null : tracker;
-          }
-        } else if (aiAction.type === 'answer_prompt' && activeAIDogmaTrackerRef.current) {
-          const tracker = activeAIDogmaTrackerRef.current;
-          const flushed = flushPendingDogmaNotice(tracker, nextState);
+      if (!suppressPopups) {
+        const defaultBaseline = createSequentialPopupBaseline(gameState);
+        const tracker =
+          aiAction.type === 'dogma' && settings.showOpponentMoves !== 'off'
+            ? buildDogmaNoticeTracker(gameState, nextState, actor.id, aiAction.color)
+            : aiAction.type === 'answer_prompt' && settings.showOpponentMoves !== 'off'
+            ? activeAIDogmaTrackerRef.current
+            : null;
+
+        if (tracker && !tracker.popupBaseline) {
+          tracker.popupBaseline = defaultBaseline;
+        }
+
+        if (tracker) {
+          const flushed = flushPendingDogmaNotice(tracker, nextState, {
+            excludeSelfExecuteSubEntries: true,
+          });
           if (flushed.details !== null) {
-            notice = trackerToNotice(tracker, flushed.details, nextState);
+            const notice = trackerToNotice(tracker, flushed.details, nextState);
+            batch.push({ id: `opp_${notice.id}`, kind: 'opponent_move', notice });
+            batch.push(
+              ...collectPopupItemsFromBaseline(
+                tracker.popupBaseline ?? defaultBaseline,
+                nextState,
+                settings,
+                suppressPopups
+              )
+            );
+            tracker.popupBaseline = createSequentialPopupBaseline(nextState);
           }
-          if (flushed.done) {
+          activeAIDogmaTrackerRef.current = flushed.done ? null : tracker;
+        } else {
+          if (aiAction.type === 'dogma' || settings.showOpponentMoves === 'off') {
             activeAIDogmaTrackerRef.current = null;
           }
-        } else {
+          const seqItems = collectPopupItemsFromBaseline(
+            defaultBaseline,
+            nextState,
+            settings,
+            suppressPopups
+          );
           const rawNotice = buildOpponentMoveNotice(
             gameState,
             nextState,
@@ -422,10 +460,13 @@ export function App() {
             settings.showOpponentMoves,
             suppressPopups
           );
-          notice =
-            rawNotice && rawNotice.kind === 'achieve' && achNotices.length > 0
-              ? null
-              : rawNotice;
+          const hasAch = seqItems.some((item) => item.kind === 'achievement');
+          const notice =
+            rawNotice && rawNotice.kind === 'achieve' && hasAch ? null : rawNotice;
+          if (notice) {
+            batch.push({ id: `opp_${notice.id}`, kind: 'opponent_move', notice });
+          }
+          batch.push(...seqItems);
         }
       } else {
         activeAIDogmaTrackerRef.current = null;
@@ -434,14 +475,8 @@ export function App() {
       saveAutoMatch(nextState);
       setAutoSavedGame(nextState);
       setGameState(nextState);
-      if (notice) {
-        setPendingOpponentNotice(notice);
-      }
-      if (newRepeatDraws.length > 0) {
-        enqueueRepeatDraws(newRepeatDraws);
-      }
-      if (achNotices.length > 0) {
-        enqueueAchievements(achNotices);
+      if (batch.length > 0) {
+        enqueuePopups(batch);
       }
     }, 420);
 
@@ -452,11 +487,8 @@ export function App() {
     isAllAI,
     aiAutoMode,
     aiPaused,
-    pendingOpponentNotice,
-    repeatDrawQueue.length,
-    achievementQueue.length,
-    enqueueRepeatDraws,
-    enqueueAchievements,
+    popupQueue.length,
+    enqueuePopups,
     showSettingsModal,
     showSaveModal,
     settings.debugUnlocked,
@@ -476,10 +508,8 @@ export function App() {
         manualEndTurnForAI: allAI && !useAutoMode && manual,
       });
       setHandoffRevealedForKey('');
-      setPendingOpponentNotice(null);
+      setPopupQueue([]);
       activeAIDogmaTrackerRef.current = null;
-      setRepeatDrawQueue([]);
-      setAchievementQueue([]);
       setAiTraces([]);
       setAiPaused(false);
       setVictoryHiddenForInspect(false);
@@ -521,10 +551,8 @@ export function App() {
         playerAIBackends: saved.players.map((p) => p.aiBackend ?? 'heuristic'),
       });
       setHandoffRevealedForKey('');
-      setPendingOpponentNotice(null);
+      setPopupQueue([]);
       activeAIDogmaTrackerRef.current = null;
-      setRepeatDrawQueue([]);
-      setAchievementQueue([]);
       setVictoryHiddenForInspect(false);
       setAiPaused(false);
       const manual = !settings.autoEndTurn;
@@ -545,43 +573,58 @@ export function App() {
         saveAutoMatch(next);
         setAutoSavedGame(next);
         setGameState(next);
-        const newRepeatDraws = collectRepeatDrawEvents(prev, next);
-        if (newRepeatDraws.length > 0) {
-          enqueueRepeatDraws(newRepeatDraws);
-        }
         const suppressPopups = next.players.every((p) => p.isAI) && aiAutoMode;
-        const achNotices = !suppressPopups
-          ? collectAchievementNotices(prev, next, settings.achievementPopups)
-          : [];
-        if (achNotices.length > 0) {
-          enqueueAchievements(achNotices);
-        }
-        if (
-          action.type === 'answer_prompt' &&
-          activeAIDogmaTrackerRef.current &&
-          settings.showOpponentMoves !== 'off' &&
-          !suppressPopups
-        ) {
+        const seqItems = collectPopupItemsFromBaseline(
+          createSequentialPopupBaseline(prev),
+          next,
+          {
+            showOpponentMoves: settings.showOpponentMoves,
+            achievementPopups: settings.achievementPopups,
+          },
+          suppressPopups
+        );
+        const batch: AppPopupItem[] = [...seqItems];
+
+        if (action.type === 'answer_prompt' && activeAIDogmaTrackerRef.current && !suppressPopups) {
           const tracker = activeAIDogmaTrackerRef.current;
-          const flushed = flushPendingDogmaNotice(tracker, next);
-          if (flushed.details !== null && flushed.details.length > 0) {
-            setPendingOpponentNotice(trackerToNotice(tracker, flushed.details, next));
-          }
-          if (flushed.done) {
+          if (settings.showOpponentMoves !== 'off') {
+            const flushed = flushPendingDogmaNotice(tracker, next, {
+              excludeSelfExecuteSubEntries: true,
+              skipEmitIfOnlyActorId: action.playerId,
+            });
+            if (flushed.details !== null && flushed.details.length > 0) {
+              const notice = trackerToNotice(tracker, flushed.details, next);
+              const oppPopup: AppPopupItem = {
+                id: `opp_${notice.id}`,
+                kind: 'opponent_move',
+                notice,
+              };
+              const oppStartIdx = batch.findIndex((item) =>
+                isPopupForActor(item, tracker.actorId, tracker.actorName)
+              );
+              if (oppStartIdx === -1) {
+                batch.push(oppPopup);
+              } else {
+                batch.splice(oppStartIdx, 0, oppPopup);
+              }
+            }
+            tracker.popupBaseline = createSequentialPopupBaseline(next);
+            if (flushed.done) {
+              activeAIDogmaTrackerRef.current = null;
+            }
+          } else {
             activeAIDogmaTrackerRef.current = null;
           }
+        }
+
+        if (batch.length > 0) {
+          enqueuePopups(batch);
         }
       } catch (err) {
         console.error('Action rejected:', err);
       }
     },
-    [
-      aiAutoMode,
-      settings.achievementPopups,
-      settings.showOpponentMoves,
-      enqueueRepeatDraws,
-      enqueueAchievements,
-    ]
+    [aiAutoMode, settings.achievementPopups, settings.showOpponentMoves, enqueuePopups]
   );
 
   // Track active human viewer across pass-and-play turns
@@ -655,6 +698,8 @@ export function App() {
     [viewerId]
   );
 
+  const activePopup = popupQueue[0] ?? null;
+
   return (
     <IconNamingProvider useOfficialIconNames={settings.useOfficialIconNames}>
       {!gameState || !playerView ? (
@@ -685,6 +730,7 @@ export function App() {
             aiTraces={aiTraces}
             aiAutoMode={aiAutoMode}
             isAiPaused={aiPaused}
+            suppressPrompts={activePopup !== null}
             onToggleAiPause={() => setAiPaused((p) => !p)}
             onReopenVictory={() => setVictoryHiddenForInspect(false)}
             onAction={handleAction}
@@ -706,9 +752,7 @@ export function App() {
           {gameState.phase === 'gameover' &&
             gameState.victory &&
             !victoryHiddenForInspect &&
-            pendingOpponentNotice === null &&
-            repeatDrawQueue.length === 0 &&
-            achievementQueue.length === 0 && (
+            activePopup === null && (
             <VictoryModal
               summary={gameState.victory.summary}
               reason={gameState.victory.reason}
@@ -766,10 +810,8 @@ export function App() {
               onReturnTitle={() => {
                 clearAutoMatch();
                 setAutoSavedGame(null);
-                setPendingOpponentNotice(null);
+                setPopupQueue([]);
                 activeAIDogmaTrackerRef.current = null;
-                setRepeatDrawQueue([]);
-                setAchievementQueue([]);
                 setVictoryHiddenForInspect(false);
                 setGameState(null);
               }}
@@ -831,10 +873,8 @@ export function App() {
             saveAutoMatch(gameState);
             setAutoSavedGame(gameState);
           }
-          setPendingOpponentNotice(null);
+          setPopupQueue([]);
           activeAIDogmaTrackerRef.current = null;
-          setRepeatDrawQueue([]);
-          setAchievementQueue([]);
           setVictoryHiddenForInspect(false);
           setAiPaused(false);
           setGameState(null);
@@ -847,23 +887,28 @@ export function App() {
       />
 
       <OpponentMoveModal
-        notice={pendingOpponentNotice}
-        onDismiss={() => setPendingOpponentNotice(null)}
+        notice={activePopup?.kind === 'opponent_move' ? activePopup.notice : null}
+        onDismiss={dismissActivePopup}
+      />
+
+      <SelfExecuteModal
+        event={activePopup?.kind === 'self_execute' ? activePopup.event : null}
+        onDismiss={dismissActivePopup}
       />
 
       <RepeatDrawModal
-        event={pendingOpponentNotice === null ? (repeatDrawQueue[0] ?? null) : null}
-        remainingCount={Math.max(0, repeatDrawQueue.length - 1)}
-        onDismiss={() => setRepeatDrawQueue((prev) => prev.slice(1))}
+        event={activePopup?.kind === 'repeat_draw' ? activePopup.event : null}
+        remainingCount={
+          activePopup?.kind === 'repeat_draw'
+            ? popupQueue.slice(1).filter((item) => item.kind === 'repeat_draw').length
+            : 0
+        }
+        onDismiss={dismissActivePopup}
       />
 
       <AchievementPopupModal
-        notice={
-          pendingOpponentNotice === null && repeatDrawQueue.length === 0
-            ? (achievementQueue[0] ?? null)
-            : null
-        }
-        onDismiss={() => setAchievementQueue((prev) => prev.slice(1))}
+        notice={activePopup?.kind === 'achievement' ? activePopup.notice : null}
+        onDismiss={dismissActivePopup}
       />
 
       {showSaveModal && (
@@ -878,10 +923,8 @@ export function App() {
               playerAIBackends: loaded.players.map((p) => p.aiBackend ?? 'heuristic'),
             });
             setHandoffRevealedForKey('');
-            setPendingOpponentNotice(null);
+            setPopupQueue([]);
             activeAIDogmaTrackerRef.current = null;
-            setRepeatDrawQueue([]);
-            setAchievementQueue([]);
             setAiTraces([]);
             setVictoryHiddenForInspect(false);
             setAiPaused(false);

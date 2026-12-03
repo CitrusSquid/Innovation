@@ -223,6 +223,7 @@ export interface DogmaStep {
   sourceCardName?: string;
   sourceAbility?: CardAbility;
   selfExecuteDepth?: number;
+  selfExecuteEventId?: string;
 }
 
 export interface DogmaSubState {
@@ -268,6 +269,8 @@ export interface DogmaExecutionContext {
   selfExecuteDepth: number;
   /** Parent log entry ID for nesting Dogma sub-results under Action 1 / Action 2 */
   parentLogId?: string;
+  /** Transient cursor into state.log used to capture per-self-execute step details */
+  stepLogCursor?: number;
 }
 
 export interface ActionLogEntry {
@@ -278,6 +281,7 @@ export interface ActionLogEntry {
   actionTag?: string;
   message: string;
   parentLogId?: string;
+  selfExecuteEventId?: string;
 }
 
 export interface VictoryResult {
@@ -321,6 +325,7 @@ export interface MatchChronologyEvent {
 
 export interface RepeatDrawStepEvent {
   id: string;
+  seq?: number;
   turn: number;
   actorId: string;
   actorName: string;
@@ -331,6 +336,23 @@ export interface RepeatDrawStepEvent {
   repeats: boolean;
   badge: string;
   outcomeText: string;
+}
+
+export interface SelfExecuteEvent {
+  id: string;
+  seq: number;
+  turn: number;
+  actorId: string;
+  actorName: string;
+  isSharing: boolean;
+  sourceCardDefId: string;
+  sourceCardName: string;
+  triggerSummary?: string;
+  card: CardInstance;
+  depth: number;
+  chainTriggered: boolean;
+  hasNonDemandAbilities: boolean;
+  details: string[];
 }
 
 export interface AIDecisionTrace {
@@ -394,6 +416,9 @@ export interface GameState {
   highestAgeReachedByPlayer?: Record<string, number>;
   chronologyEvents?: MatchChronologyEvent[];
   repeatDrawEvents?: RepeatDrawStepEvent[];
+  selfExecuteEvents?: SelfExecuteEvent[];
+  achievementPopupSeqs?: Record<string, number>;
+  popupSeqCounter?: number;
   log: ActionLogEntry[];
   victory: VictoryResult | null;
 }

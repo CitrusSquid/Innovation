@@ -1,4 +1,5 @@
 import { AGE_NAMES, ALL_COLORS, formatIconText, SPECIAL_ACHIEVEMENTS } from './constants';
+import type { ShowOpponentMovesMode } from './settings';
 import type {
   ActionLogEntry,
   Age,
@@ -10,6 +11,8 @@ import type {
   MatchChronologyEvent,
   PendingPrompt,
   PublicPlayerView,
+  RepeatDrawStepEvent,
+  SelfExecuteEvent,
   SpecialAchievementDef,
   SpecialAchievementId,
   SpecialAchievementStatus,
@@ -286,24 +289,24 @@ export interface AchievementNoticeSummary {
   subtitle?: string;
 }
 
-/**
- * Collects newly awarded achievement popup notices between two states.
- * Respects `achievementPopupsEnabled`; when enabled, Special Achievements still pop up on gameover.
- */
-export function collectAchievementNotices(
-  prevState: GameState,
+export function collectAchievementIdSet(state: GameState): Set<string> {
+  const ids = new Set<string>();
+  for (const p of state.players) {
+    for (const a of p.achievements) ids.add(a.id);
+  }
+  return ids;
+}
+
+function collectAchievementNoticesFromSeenIds(
+  seenIds: ReadonlySet<string>,
   nextState: GameState,
   achievementPopupsEnabled = true
 ): AchievementNoticeSummary[] {
   if (!achievementPopupsEnabled) return [];
-  const prevIds = new Set<string>();
-  for (const p of prevState.players) {
-    for (const a of p.achievements) prevIds.add(a.id);
-  }
   const notices: AchievementNoticeSummary[] = [];
   for (const p of nextState.players) {
     for (const a of p.achievements) {
-      if (prevIds.has(a.id)) continue;
+      if (seenIds.has(a.id)) continue;
       if (a.kind === 'special' && a.specialId) {
         const meta = SPECIAL_ACHIEVEMENTS[a.specialId];
         notices.push({
@@ -335,6 +338,97 @@ export function collectAchievementNotices(
     }
   }
   return notices;
+}
+
+/**
+ * Collects newly awarded achievement popup notices between two states.
+ * Respects `achievementPopupsEnabled`; when enabled, Special Achievements still pop up on gameover.
+ */
+export function collectAchievementNotices(
+  prevState: GameState,
+  nextState: GameState,
+  achievementPopupsEnabled = true
+): AchievementNoticeSummary[] {
+  if (!achievementPopupsEnabled) return [];
+  return collectAchievementNoticesFromSeenIds(
+    collectAchievementIdSet(prevState),
+    nextState,
+    achievementPopupsEnabled
+  );
+}
+
+export interface SequentialPopupBaseline {
+  selfExecuteCount: number;
+  repeatDrawCount: number;
+  seenAchievementIds: ReadonlySet<string>;
+}
+
+export type SequentialPopupEvent =
+  | { kind: 'self_execute'; seq: number; event: SelfExecuteEvent }
+  | { kind: 'repeat_draw'; seq: number; event: RepeatDrawStepEvent }
+  | { kind: 'achievement'; seq: number; notice: AchievementNoticeSummary };
+
+export function createSequentialPopupBaseline(state: GameState): SequentialPopupBaseline {
+  return {
+    selfExecuteCount: state.selfExecuteEvents?.length ?? 0,
+    repeatDrawCount: state.repeatDrawEvents?.length ?? 0,
+    seenAchievementIds: collectAchievementIdSet(state),
+  };
+}
+
+/**
+ * Collects newly recorded Self-Execute, Repeat-Draw, and Achievement popups since `baseline`,
+ * sorted in exact causal chronological order by engine sequence number.
+ */
+export function collectSequentialPopupEvents(
+  baseline: SequentialPopupBaseline,
+  nextState: GameState,
+  options: {
+    showOpponentMoves?: ShowOpponentMovesMode;
+    achievementPopups?: boolean;
+    suppressPopups?: boolean;
+  } = {}
+): SequentialPopupEvent[] {
+  const {
+    showOpponentMoves = 'dogma',
+    achievementPopups = true,
+    suppressPopups = false,
+  } = options;
+  if (suppressPopups) return [];
+
+  const events: SequentialPopupEvent[] = [];
+
+  const newSelfExecutes = (nextState.selfExecuteEvents ?? []).slice(baseline.selfExecuteCount);
+  for (const ev of newSelfExecutes) {
+    const actorIsAI = nextState.players.find((p) => p.id === ev.actorId)?.isAI ?? false;
+    if (actorIsAI && showOpponentMoves === 'off') continue;
+    events.push({ kind: 'self_execute', seq: ev.seq, event: ev });
+  }
+
+  const newRepeatDraws = (nextState.repeatDrawEvents ?? []).slice(baseline.repeatDrawCount);
+  for (const ev of newRepeatDraws) {
+    events.push({
+      kind: 'repeat_draw',
+      seq: ev.seq ?? Number.MAX_SAFE_INTEGER,
+      event: ev,
+    });
+  }
+
+  const achNotices = collectAchievementNoticesFromSeenIds(
+    baseline.seenAchievementIds,
+    nextState,
+    achievementPopups
+  );
+  for (const notice of achNotices) {
+    events.push({
+      kind: 'achievement',
+      seq: nextState.achievementPopupSeqs?.[notice.id] ?? Number.MAX_SAFE_INTEGER,
+      notice,
+    });
+  }
+
+  events.sort((a, b) => a.seq - b.seq);
+  return events;
 }
 
 export interface DogmaParticipantStatus {
@@ -467,6 +561,8 @@ export interface PendingDogmaNoticeTracker {
   featuredIcon: FunctionalIcon;
   dogmaParticipants: DogmaParticipantStatus[];
   shownLogIds: Set<string>;
+  hasEmittedInitialNotice?: boolean;
+  popupBaseline?: SequentialPopupBaseline;
 }
 
 /**
@@ -475,7 +571,11 @@ export interface PendingDogmaNoticeTracker {
  */
 export function flushPendingDogmaNotice(
   tracker: PendingDogmaNoticeTracker,
-  nextState: GameState
+  nextState: GameState,
+  options?: {
+    excludeSelfExecuteSubEntries?: boolean;
+    skipEmitIfOnlyActorId?: string;
+  }
 ): {
   details: string[] | null;
   done: boolean;
@@ -489,16 +589,31 @@ export function flushPendingDogmaNotice(
     return { details: null, done: false };
   }
 
-  const subEntries = nextState.log.filter(
+  const allSubEntries = nextState.log.filter(
     (e) => e.parentLogId === tracker.parentLogId && !tracker.shownLogIds.has(e.id)
   );
-  const shouldEmit = tracker.shownLogIds.size === 0 || subEntries.length > 0;
-  for (const entry of subEntries) {
+  let visibleSubEntries = options?.excludeSelfExecuteSubEntries
+    ? allSubEntries.filter((e) => !e.selfExecuteEventId)
+    : allSubEntries;
+
+  if (options?.skipEmitIfOnlyActorId && tracker.hasEmittedInitialNotice) {
+    visibleSubEntries = visibleSubEntries.filter(
+      (e) => e.actorId !== options.skipEmitIfOnlyActorId
+    );
+  }
+
+  const isFirstEmission = !tracker.hasEmittedInitialNotice && tracker.shownLogIds.size === 0;
+  const shouldEmit = isFirstEmission || visibleSubEntries.length > 0;
+
+  for (const entry of allSubEntries) {
     tracker.shownLogIds.add(entry.id);
+  }
+  if (shouldEmit) {
+    tracker.hasEmittedInitialNotice = true;
   }
 
   return {
-    details: shouldEmit ? subEntries.map((e) => e.message) : null,
+    details: shouldEmit ? visibleSubEntries.map((e) => e.message) : null,
     done: nextState.activeDogma === null,
   };
 }

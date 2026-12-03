@@ -306,14 +306,15 @@ function executeEscapismOnCard(
   for (const c of equalHand) returnCardInstance(state, c);
   const res = drawMultiple(state, execPlayer.id, 3, picked.age, 'hand');
   if (res.gameEnded) return 'gameover';
+  const summary = `Revealed & junked ${picked.name} [${picked.age}], returned ${equalHand.length} [${picked.age}], and drew ${res.drawn.length} [${picked.age}].`;
   logStep(
     state,
     ctx,
     execPlayer.id,
     isDemand,
-    `Revealed & junked ${picked.name} [${picked.age}], returned ${equalHand.length} [${picked.age}], and drew ${res.drawn.length} [${picked.age}].`
+    summary
   );
-  if (enqueueSelfExecute(state, ctx, execPlayer, picked)) {
+  if (enqueueSelfExecute(state, ctx, execPlayer, picked, summary)) {
     return 'gameover';
   }
   return 'completed';
@@ -587,8 +588,9 @@ export function startDogmaStepAges9to11(
         const card = removeCardFromHand(execPlayer, execPlayer.hand[0].instanceId);
         meldCardInstance(state, execPlayer.id, card);
         recordChange(ctx, execPlayer.id, isDemand, true);
-        logStep(state, ctx, execPlayer.id, isDemand, `Melded ${card.name} [${card.age}].`);
-        if (enqueueSelfExecute(state, ctx, execPlayer, card)) return 'gameover';
+        const summary = `Melded ${card.name} [${card.age}] from hand.`;
+        logStep(state, ctx, execPlayer.id, isDemand, summary);
+        if (enqueueSelfExecute(state, ctx, execPlayer, card, summary)) return 'gameover';
         return 'completed';
       }
       ctx.subState = { phase: 'satellites_meld' };
@@ -616,8 +618,9 @@ export function startDogmaStepAges9to11(
       if (drawRes.gameEnded) return 'gameover';
       if (!drawRes.card) return 'completed';
       recordChange(ctx, execPlayer.id, isDemand, true);
-      logStep(state, ctx, execPlayer.id, isDemand, `Drew & melded ${drawRes.card.name} [${drawRes.card.age}].`);
-      if (enqueueSelfExecute(state, ctx, execPlayer, drawRes.card)) return 'gameover';
+      const summary = `Drew & melded ${drawRes.card.name} [${drawRes.card.age}].`;
+      logStep(state, ctx, execPlayer.id, isDemand, summary);
+      if (enqueueSelfExecute(state, ctx, execPlayer, drawRes.card, summary)) return 'gameover';
       return 'completed';
     }
 
@@ -778,7 +781,8 @@ export function startDogmaStepAges9to11(
       recordChange(ctx, execPlayer.id, isDemand, true);
       logStep(state, ctx, execPlayer.id, isDemand, `Drew & melded ${drawRes.card.name} [${drawRes.card.age}].`);
       if (cardHasIcon(drawRes.card, 'factory') || cardHasIcon(drawRes.card, 'clock')) {
-        if (enqueueSelfExecute(state, ctx, execPlayer, drawRes.card)) return 'gameover';
+        const summary = `Drew & melded ${drawRes.card.name} [${drawRes.card.age}] (has Factory/Clock).`;
+        if (enqueueSelfExecute(state, ctx, execPlayer, drawRes.card, summary)) return 'gameover';
       }
       return 'completed';
     }
@@ -918,7 +922,9 @@ export function startDogmaStepAges9to11(
         return 'completed';
       }
       if (tops.length === 1) {
-        if (enqueueSelfExecute(state, ctx, execPlayer, tops[0])) return 'gameover';
+        const summary = `Selected ${tops[0].name} [${tops[0].age}] on board.`;
+        logStep(state, ctx, execPlayer.id, isDemand, summary);
+        if (enqueueSelfExecute(state, ctx, execPlayer, tops[0], summary)) return 'gameover';
         return 'completed';
       }
       ctx.subState = { phase: 'self_service_pick' };
@@ -1012,18 +1018,13 @@ export function startDogmaStepAges9to11(
       const d2 = drawCardFromAge(state, execPlayer.id, 9, 'meld');
       if (d2.gameEnded) return 'gameover';
       if (d1.card || d2.card) recordChange(ctx, execPlayer.id, isDemand, true);
-      logStep(
-        state,
-        ctx,
-        execPlayer.id,
-        isDemand,
-        `Drew & melded ${[d1.card, d2.card]
-          .filter(Boolean)
-          .map((c) => `${c!.name} [${c!.age}]`)
-          .join(', ')}.`
-      );
+      const summary = `Drew & melded ${[d1.card, d2.card]
+        .filter(Boolean)
+        .map((c) => `${c!.name} [${c!.age}]`)
+        .join(', ')}.`;
+      logStep(state, ctx, execPlayer.id, isDemand, summary);
       if (d2.card) {
-        if (enqueueSelfExecute(state, ctx, execPlayer, d2.card)) return 'gameover';
+        if (enqueueSelfExecute(state, ctx, execPlayer, d2.card, summary)) return 'gameover';
       }
       return 'completed';
     }
@@ -1165,7 +1166,9 @@ export function startDogmaStepAges9to11(
       const highest = execPlayer.scorePile.filter((c) => c.age === maxAge);
       if (highest.length === 1) {
         state.revealedCardIds.push(highest[0].instanceId);
-        if (enqueueSelfExecute(state, ctx, execPlayer, highest[0])) return 'gameover';
+        const summary = `Revealed ${highest[0].name} [${highest[0].age}] (highest card in score pile).`;
+        logStep(state, ctx, execPlayer.id, isDemand, summary);
+        if (enqueueSelfExecute(state, ctx, execPlayer, highest[0], summary)) return 'gameover';
         return 'completed';
       }
       ctx.subState = { phase: 'nfc_self_exec' };
@@ -1685,8 +1688,9 @@ export function resolvePromptAges9to11(
       const card = removeCardFromHand(stepExecPlayer, selectedIds[0]);
       meldCardInstance(state, stepExecPlayer.id, card);
       recordChange(ctx, stepExecPlayer.id, isDemand, true);
-      logStep(state, ctx, stepExecPlayer.id, isDemand, `Melded ${card.name} [${card.age}].`);
-      if (enqueueSelfExecute(state, ctx, stepExecPlayer, card)) return 'gameover';
+      const summary = `Melded ${card.name} [${card.age}] from hand.`;
+      logStep(state, ctx, stepExecPlayer.id, isDemand, summary);
+      if (enqueueSelfExecute(state, ctx, stepExecPlayer, card, summary)) return 'gameover';
       return 'completed';
     }
 
@@ -1824,7 +1828,9 @@ export function resolvePromptAges9to11(
       const target = (prompt.kind === 'choose_cards'
         ? prompt.candidates.find((c) => c.instanceId === selectedIds[0])
         : undefined)!;
-      if (enqueueSelfExecute(state, ctx, stepExecPlayer, target)) return 'gameover';
+      const summary = `Selected ${target.name} [${target.age}] on board.`;
+      logStep(state, ctx, stepExecPlayer.id, isDemand, summary);
+      if (enqueueSelfExecute(state, ctx, stepExecPlayer, target, summary)) return 'gameover';
       return 'completed';
     }
 
@@ -1906,7 +1912,9 @@ export function resolvePromptAges9to11(
         ? prompt.candidates.find((c) => c.instanceId === selectedIds[0])
         : undefined)!;
       state.revealedCardIds.push(target.instanceId);
-      if (enqueueSelfExecute(state, ctx, stepExecPlayer, target)) return 'gameover';
+      const summary = `Revealed ${target.name} [${target.age}] (highest card in score pile).`;
+      logStep(state, ctx, stepExecPlayer.id, isDemand, summary);
+      if (enqueueSelfExecute(state, ctx, stepExecPlayer, target, summary)) return 'gameover';
       return 'completed';
     }
 

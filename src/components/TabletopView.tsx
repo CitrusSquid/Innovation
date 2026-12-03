@@ -65,6 +65,7 @@ interface TabletopViewProps {
   aiTraces: AIDecisionTrace[];
   aiAutoMode?: boolean;
   isAiPaused?: boolean;
+  suppressPrompts?: boolean;
   onToggleAiPause?: () => void;
   onReopenVictory?: () => void;
   onAction: (action: TurnAction) => void;
@@ -285,6 +286,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   aiTraces,
   aiAutoMode = true,
   isAiPaused = false,
+  suppressPrompts = false,
   onToggleAiPause,
   onReopenVictory,
   onAction,
@@ -2517,9 +2519,10 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
 
       {/* Dogma Choice Prompt Modal */}
       <DogmaPromptModal
-        prompt={isPromptMinimized ? null : view.pendingPromptForViewer}
+        prompt={suppressPrompts || isPromptMinimized ? null : view.pendingPromptForViewer}
         viewerId={view.viewerId}
         board={view.viewer.board}
+        activeDogma={view.activeDogmaForViewer}
         onInspectBoard={() => {
           if (view.pendingPromptForViewer) {
             setMinimizedPromptId(view.pendingPromptForViewer.id);

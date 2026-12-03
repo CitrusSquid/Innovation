@@ -5,9 +5,7 @@ import {
   FolderOpen,
   Maximize2,
   Minimize2,
-  PlusCircle,
   Search,
-  Trophy,
   X,
 } from 'lucide-react';
 import { ALL_AGES } from '../engine/constants';
@@ -452,9 +450,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           onDebugEndGame('win');
                           onClose();
                         }}
-                        className="min-h-[36px] px-3 rounded-md bg-[#235B34] hover:bg-[#2c6f41] text-[#F5EFE2] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        className="min-h-[36px] px-3 rounded-md bg-[#235B34] hover:bg-[#2c6f41] text-[#F5EFE2] text-xs font-semibold inline-flex items-center justify-center cursor-pointer whitespace-nowrap"
                       >
-                        <Trophy className="w-3.5 h-3.5" />
                         <span>Debug Win</span>
                       </button>
                       <button
@@ -463,16 +460,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           onDebugEndGame('lose');
                           onClose();
                         }}
-                        className="min-h-[36px] px-3 rounded-md bg-[#8E2920] hover:bg-[#a63329] text-[#F5EFE2] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        className="min-h-[36px] px-3 rounded-md bg-[#8E2920] hover:bg-[#a63329] text-[#F5EFE2] text-xs font-semibold inline-flex items-center justify-center cursor-pointer whitespace-nowrap"
                       >
                         <span>Debug Lose</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => setShowTakeCardPicker(true)}
-                        className="min-h-[36px] px-3 rounded-md border border-[#C88A1E] bg-[#3A2D19] hover:bg-[#4d3b21] text-[#F6C945] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        className="min-h-[36px] px-3 rounded-md border border-[#D9C7A3]/20 bg-[#27201B] hover:bg-[#342B24] text-[#F5EFE2] text-xs font-semibold inline-flex items-center justify-center cursor-pointer whitespace-nowrap transition-colors"
                       >
-                        <PlusCircle className="w-3.5 h-3.5" />
                         <span>Take Any Card</span>
                       </button>
                     </div>

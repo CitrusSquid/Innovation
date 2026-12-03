@@ -120,6 +120,17 @@ export function cloneGameState(state: GameState): GameState {
       actionStats: { ...state.actionStats },
       ...(state.junkedStandardAges ? { junkedStandardAges: [...state.junkedStandardAges] } : {}),
       ...(state.repeatDrawEvents ? { repeatDrawEvents: [...state.repeatDrawEvents] } : {}),
+      ...(state.selfExecuteEvents
+        ? {
+            selfExecuteEvents: state.selfExecuteEvents.map((ev) => ({
+              ...ev,
+              details: [...ev.details],
+            })),
+          }
+        : {}),
+      ...(state.achievementPopupSeqs
+        ? { achievementPopupSeqs: { ...state.achievementPopupSeqs } }
+        : {}),
       log: state.log,
       victory: state.victory
         ? {
@@ -169,6 +180,17 @@ export function cloneGameState(state: GameState): GameState {
       : {}),
     ...(state.junkedStandardAges ? { junkedStandardAges: [...state.junkedStandardAges] } : {}),
     ...(state.repeatDrawEvents ? { repeatDrawEvents: [...state.repeatDrawEvents] } : {}),
+    ...(state.selfExecuteEvents
+      ? {
+          selfExecuteEvents: state.selfExecuteEvents.map((ev) => ({
+            ...ev,
+            details: [...ev.details],
+          })),
+        }
+      : {}),
+    ...(state.achievementPopupSeqs
+      ? { achievementPopupSeqs: { ...state.achievementPopupSeqs } }
+      : {}),
     ...(state.highestAgeReachedByPlayer
       ? { highestAgeReachedByPlayer: { ...state.highestAgeReachedByPlayer } }
       : {}),
@@ -191,6 +213,20 @@ export function cloneGameState(state: GameState): GameState {
         }
       : null,
   };
+}
+
+export function allocatePopupSeq(state: GameState): number {
+  const next = (state.popupSeqCounter ?? 0) + 1;
+  state.popupSeqCounter = next;
+  return next;
+}
+
+export function recordAchievementPopupSeq(state: GameState, achievementId: string): void {
+  if (state.fastSimulation) return;
+  if (!state.achievementPopupSeqs) {
+    state.achievementPopupSeqs = {};
+  }
+  state.achievementPopupSeqs[achievementId] = allocatePopupSeq(state);
 }
 
 const FAST_EMPTY_LOG_ENTRY: ActionLogEntry = {
@@ -936,11 +972,13 @@ export function claimSpecialAchievement(
     playerId: player.id,
     playerName: player.name,
   });
+  const achId = `ach_special_${specialId}`;
   player.achievements.push({
-    id: `ach_special_${specialId}`,
+    id: achId,
     kind: 'special',
     specialId,
   });
+  recordAchievementPopupSeq(state, achId);
   recordChronologyAchievement(
     state,
     playerId,
@@ -1071,6 +1109,7 @@ export function triggerChainRuleIfNested(
     card: drawRes.card,
   };
   player.achievements.push(ach);
+  recordAchievementPopupSeq(state, ach.id);
   recordChronologyAchievement(
     state,
     playerId,

@@ -1,5 +1,6 @@
 import { ALL_COLORS, COLOR_LABELS, SPECIAL_ACHIEVEMENTS } from './constants';
 import {
+  allocatePopupSeq,
   appendLog,
   claimSpecialAchievement,
   drawCardFromAge,
@@ -26,6 +27,7 @@ import type {
   CardColor,
   CardInstance,
   DogmaExecutionContext,
+  DogmaStep,
   DogmaSubState,
   FunctionalIcon,
   GameState,
@@ -60,6 +62,30 @@ export function logStep(
   );
 }
 
+export function flushStepLogsToSelfExecute(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  step?: DogmaStep
+): void {
+  if (state.fastSimulation) {
+    ctx.stepLogCursor = state.log.length;
+    return;
+  }
+  const start = ctx.stepLogCursor ?? state.log.length;
+  const eventId = step?.selfExecuteEventId;
+  if (eventId && start < state.log.length) {
+    const ev = state.selfExecuteEvents?.find((item) => item.id === eventId);
+    for (let i = start; i < state.log.length; i++) {
+      const entry = state.log[i];
+      state.log[i] = { ...entry, selfExecuteEventId: eventId };
+      if (ev) {
+        ev.details.push(entry.message);
+      }
+    }
+  }
+  ctx.stepLogCursor = state.log.length;
+}
+
 export function recordRepeatDrawStep(
   state: GameState,
   params: {
@@ -81,6 +107,7 @@ export function recordRepeatDrawStep(
   const idx = state.repeatDrawEvents.length;
   state.repeatDrawEvents.push({
     id: `rdraw_${state.turnNumber}_${idx}_${params.card.instanceId}`,
+    seq: allocatePopupSeq(state),
     turn: state.turnNumber,
     ...params,
   });
@@ -298,14 +325,26 @@ export function enqueueSelfExecute(
   state: GameState,
   ctx: DogmaExecutionContext,
   execPlayer: PlayerState,
-  targetCard: CardInstance
+  targetCard: CardInstance,
+  triggerSummary?: string
 ): boolean {
-  const currentDepth = ctx.steps[ctx.currentStepIndex]?.selfExecuteDepth ?? ctx.selfExecuteDepth ?? 0;
+  const currentStep = ctx.steps[ctx.currentStepIndex];
+  const currentDepth = currentStep?.selfExecuteDepth ?? ctx.selfExecuteDepth ?? 0;
   ctx.selfExecuteDepth = currentDepth;
+  flushStepLogsToSelfExecute(state, ctx, currentStep);
+
+  const chainLogStart = state.log.length;
   const ended = triggerChainRuleIfNested(state, execPlayer.id, ctx);
   if (ended || state.phase === 'gameover') {
     return true;
   }
+  if (!state.fastSimulation && currentStep?.selfExecuteEventId && chainLogStart < state.log.length) {
+    for (let i = chainLogStart; i < state.log.length; i++) {
+      state.log[i] = { ...state.log[i], selfExecuteEventId: currentStep.selfExecuteEventId };
+    }
+  }
+  ctx.stepLogCursor = state.log.length;
+
   const nonDemands = targetCard.abilities.filter((a) => !a.isDemand);
   if (nonDemands.length === 0) {
     logStep(
@@ -315,8 +354,32 @@ export function enqueueSelfExecute(
       false,
       `Self-executed ${targetCard.name} [${targetCard.age}] (no non-demand abilities).`
     );
+    flushStepLogsToSelfExecute(state, ctx, currentStep);
+    if (!state.fastSimulation) {
+      if (!state.selfExecuteEvents) {
+        state.selfExecuteEvents = [];
+      }
+      const idx = state.selfExecuteEvents.length;
+      state.selfExecuteEvents.push({
+        id: `se_${state.turnNumber}_${idx}_${targetCard.instanceId}`,
+        seq: allocatePopupSeq(state),
+        turn: state.turnNumber,
+        actorId: execPlayer.id,
+        actorName: execPlayer.name,
+        isSharing: execPlayer.id !== ctx.activatingPlayerId,
+        sourceCardDefId: currentStep?.sourceCardDefId ?? ctx.sourceCardDefId,
+        sourceCardName: currentStep?.sourceCardName ?? ctx.sourceCardName,
+        ...(triggerSummary ? { triggerSummary } : {}),
+        card: { ...targetCard },
+        depth: currentDepth + 1,
+        chainTriggered: currentDepth > 0,
+        hasNonDemandAbilities: false,
+        details: ['No non-demand abilities to execute (Demand effects and sharing are ignored).'],
+      });
+    }
     return false;
   }
+
   logStep(
     state,
     ctx,
@@ -324,6 +387,33 @@ export function enqueueSelfExecute(
     false,
     `Self-executing ${targetCard.name} [${targetCard.age}]...`
   );
+  flushStepLogsToSelfExecute(state, ctx, currentStep);
+
+  let selfExecuteEventId: string | undefined;
+  if (!state.fastSimulation) {
+    if (!state.selfExecuteEvents) {
+      state.selfExecuteEvents = [];
+    }
+    const idx = state.selfExecuteEvents.length;
+    selfExecuteEventId = `se_${state.turnNumber}_${idx}_${targetCard.instanceId}`;
+    state.selfExecuteEvents.push({
+      id: selfExecuteEventId,
+      seq: allocatePopupSeq(state),
+      turn: state.turnNumber,
+      actorId: execPlayer.id,
+      actorName: execPlayer.name,
+      isSharing: execPlayer.id !== ctx.activatingPlayerId,
+      sourceCardDefId: currentStep?.sourceCardDefId ?? ctx.sourceCardDefId,
+      sourceCardName: currentStep?.sourceCardName ?? ctx.sourceCardName,
+      ...(triggerSummary ? { triggerSummary } : {}),
+      card: { ...targetCard },
+      depth: currentDepth + 1,
+      chainTriggered: currentDepth > 0,
+      hasNonDemandAbilities: true,
+      details: [],
+    });
+  }
+
   const newSteps = nonDemands.map((ab) => ({
     abilityIndex: ab.index,
     executingPlayerId: execPlayer.id,
@@ -332,6 +422,7 @@ export function enqueueSelfExecute(
     sourceCardName: targetCard.name,
     sourceAbility: { ...ab },
     selfExecuteDepth: currentDepth + 1,
+    ...(selfExecuteEventId ? { selfExecuteEventId } : {}),
   }));
   ctx.steps.splice(ctx.currentStepIndex + 1, 0, ...newSteps);
   return false;

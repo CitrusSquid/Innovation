@@ -1,6 +1,7 @@
 import { BASE_CARD_DATABASE, instantiateCard } from '../data/cards/catalog';
 import { ALL_AGES, ALL_COLORS } from './constants';
 import { resolveDogmaPromptAnswer, startDogmaStep } from './dogmaEffects';
+import { flushStepLogsToSelfExecute } from './dogmaHelpers';
 import {
   appendLog,
   checkAchievementVictoryAtActionEnd,
@@ -12,6 +13,7 @@ import {
   drawCardFromAge,
   getPlayer,
   meldCardInstance,
+  recordAchievementPopupSeq,
   recordChronologyAchievement,
   removeCardFromHand,
 } from './keywords';
@@ -397,6 +399,7 @@ function advanceActiveDogma(state: GameState): void {
       continue;
     }
 
+    ctx.stepLogCursor = state.log.length;
     const outcome = startDogmaStep(
       state,
       ctx,
@@ -406,6 +409,7 @@ function advanceActiveDogma(state: GameState): void {
       stepDefId,
       stepCardName
     );
+    flushStepLogsToSelfExecute(state, ctx, step);
     if (outcome === 'gameover') {
       state.activeDogma = null;
       return;
@@ -492,7 +496,9 @@ export function applyAction(
     if (state.activeDogma) {
       const step = state.activeDogma.steps[state.activeDogma.currentStepIndex];
       state.activeDogma.selfExecuteDepth = step?.selfExecuteDepth ?? 0;
+      state.activeDogma.stepLogCursor = state.log.length;
       const outcome = resolveDogmaPromptAnswer(state, state.activeDogma, top, action);
+      flushStepLogsToSelfExecute(state, state.activeDogma, step);
       if (outcome === 'gameover') {
         state.activeDogma = null;
         return state;
@@ -565,12 +571,14 @@ export function applyAction(
     }
     const idx = state.standardAchievements.findIndex((c) => c.age === action.age);
     const achCard = state.standardAchievements.splice(idx, 1)[0];
+    const achId = `ach_std_${achCard.instanceId}`;
     currentPlayer.achievements.push({
-      id: `ach_std_${achCard.instanceId}`,
+      id: achId,
       kind: 'standard',
       age: achCard.age,
       card: achCard,
     });
+    recordAchievementPopupSeq(state, achId);
     recordChronologyAchievement(
       state,
       currentPlayer.id,

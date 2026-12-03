@@ -51,6 +51,7 @@ import type {
   CardInstance,
   ClaimedAchievement,
   ColorStack,
+  DogmaExecutionContext,
   FunctionalIcon,
   GameState,
   PendingPrompt,
@@ -58,6 +59,7 @@ import type {
   PlayerView,
   PublicPlayerView,
   RepeatDrawStepEvent,
+  SelfExecuteEvent,
   SpecialAchievementId,
   TurnAction,
 } from '../engine/types';
@@ -191,9 +193,10 @@ export const DogmaPromptModal: React.FC<{
   prompt: PendingPrompt | null;
   viewerId: string;
   board: PlayerBoard;
+  activeDogma?: DogmaExecutionContext | null;
   onAnswer: (action: TurnAction) => void;
   onInspectBoard?: () => void;
-}> = ({ prompt, viewerId, board, onAnswer, onInspectBoard }) => {
+}> = ({ prompt, viewerId, board, activeDogma, onAnswer, onInspectBoard }) => {
   const { formatText } = useIconNaming();
   const [selectedCardIds, setSelectedCardIds] = useState<string[]>([]);
   const [orderedIds, setOrderedIds] = useState<string[]>([]);
@@ -209,6 +212,9 @@ export const DogmaPromptModal: React.FC<{
 
   if (!prompt || prompt.kind === 'setup_meld') return null;
 
+  const activeStep = activeDogma?.steps[activeDogma.currentStepIndex];
+  const selfExecuteDepth = activeStep?.selfExecuteDepth ?? activeDogma?.selfExecuteDepth ?? 0;
+
   const inspectButton = onInspectBoard ? (
     <button
       type="button"
@@ -220,6 +226,30 @@ export const DogmaPromptModal: React.FC<{
       <Search className="w-4 h-4" />
     </button>
   ) : null;
+
+  const renderPromptHeader = (title: string, subtitle?: string) => (
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        {selfExecuteDepth > 0 && (
+          <div className="mb-1 flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center rounded-md border border-[#C88A1E] bg-[#3A2D19] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#F6C945]">
+              Self-Executing · Non-demand only
+              {selfExecuteDepth > 1 ? ` · Chain Depth ${selfExecuteDepth}` : ''}
+            </span>
+          </div>
+        )}
+        <h2 className="font-display text-lg font-bold text-[#F6C945]">
+          {formatText(title)}
+        </h2>
+        {subtitle && (
+          <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">
+            {formatText(subtitle)}
+          </p>
+        )}
+      </div>
+      {inspectButton}
+    </div>
+  );
 
   if (prompt.kind === 'choose_color') {
     const targetLabel = prompt.splayDirection;
@@ -236,19 +266,7 @@ export const DogmaPromptModal: React.FC<{
         }}
       >
         <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-xl bg-[#27201B] border border-[#C88A1E] p-5 text-[#F5EFE2] shadow-2xl space-y-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h2 className="font-display text-lg font-bold text-[#F6C945]">
-                {formatText(prompt.title)}
-              </h2>
-              {prompt.subtitle && (
-                <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">
-                  {formatText(prompt.subtitle)}
-                </p>
-              )}
-            </div>
-            {inspectButton}
-          </div>
+          {renderPromptHeader(prompt.title, prompt.subtitle)}
 
           <div className="space-y-2">
             {prompt.options.map((color) => {
@@ -358,19 +376,7 @@ export const DogmaPromptModal: React.FC<{
       >
         <div className="w-full sm:max-w-3xl max-h-[90vh] flex flex-col rounded-t-2xl sm:rounded-xl bg-[#27201B] border border-[#C88A1E] text-[#F5EFE2] shadow-2xl overflow-hidden">
           <div className="p-5 pb-3 border-b border-[#D9C7A3]/15 shrink-0">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h2 className="font-display text-lg font-bold text-[#F6C945]">
-                  {formatText(prompt.title)}
-                </h2>
-                {prompt.subtitle && (
-                  <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">
-                    {formatText(prompt.subtitle)}
-                  </p>
-                )}
-              </div>
-              {inspectButton}
-            </div>
+            {renderPromptHeader(prompt.title, prompt.subtitle)}
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#C8B9A6] font-mono-num">
               <span>
                 {formatText(prompt.sourceLabel)}
@@ -492,19 +498,7 @@ export const DogmaPromptModal: React.FC<{
         aria-label={prompt.title}
       >
         <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-xl bg-[#27201B] border border-[#C88A1E] p-5 text-[#F5EFE2] shadow-2xl space-y-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h2 className="font-display text-lg font-bold text-[#F6C945]">
-                {formatText(prompt.title)}
-              </h2>
-              {prompt.subtitle && (
-                <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">
-                  {formatText(prompt.subtitle)}
-                </p>
-              )}
-            </div>
-            {inspectButton}
-          </div>
+          {renderPromptHeader(prompt.title, prompt.subtitle)}
           <div className="flex flex-col sm:flex-row gap-2">
             <button
               type="button"
@@ -549,19 +543,7 @@ export const DogmaPromptModal: React.FC<{
         aria-label={prompt.title}
       >
         <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-xl bg-[#27201B] border border-[#C88A1E] p-5 text-[#F5EFE2] shadow-2xl space-y-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h2 className="font-display text-lg font-bold text-[#F6C945]">
-                {formatText(prompt.title)}
-              </h2>
-              {prompt.subtitle && (
-                <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">
-                  {formatText(prompt.subtitle)}
-                </p>
-              )}
-            </div>
-            {inspectButton}
-          </div>
+          {renderPromptHeader(prompt.title, prompt.subtitle)}
           <div className="flex flex-wrap gap-2">
             {prompt.options.map((val) => (
               <button
@@ -595,19 +577,7 @@ export const DogmaPromptModal: React.FC<{
         aria-label={prompt.title}
       >
         <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-xl bg-[#27201B] border border-[#C88A1E] p-5 text-[#F5EFE2] shadow-2xl space-y-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h2 className="font-display text-lg font-bold text-[#F6C945]">
-                {formatText(prompt.title)}
-              </h2>
-              {prompt.subtitle && (
-                <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">
-                  {formatText(prompt.subtitle)}
-                </p>
-              )}
-            </div>
-            {inspectButton}
-          </div>
+          {renderPromptHeader(prompt.title, prompt.subtitle)}
           <div className="space-y-2">
             {prompt.options.map((opt) => (
               <button
@@ -657,29 +627,19 @@ export const DogmaPromptModal: React.FC<{
         aria-label={prompt.title}
       >
         <div className="w-full sm:max-w-3xl max-h-[88vh] flex flex-col rounded-t-2xl sm:rounded-xl bg-[#27201B] border border-[#C88A1E] text-[#F5EFE2] shadow-2xl overflow-hidden">
-          <div className="p-5 pb-3 border-b border-[#D9C7A3]/15 flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h2 className="font-display text-lg font-bold text-[#F6C945]">
-                {formatText(prompt.title)}
-              </h2>
-              {prompt.subtitle && (
-                <p className="text-xs text-[#E5DAC5] mt-1 leading-relaxed">
-                  {formatText(prompt.subtitle)}
-                </p>
+          <div className="p-5 pb-3 border-b border-[#D9C7A3]/15">
+            {renderPromptHeader(prompt.title, prompt.subtitle)}
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-[#C8B9A6]">
+                Click cards in order from #1 (first / top) to #{prompt.cards.length} (last / bottom).
+              </p>
+              {prompt.cards.length > 1 && (
+                <CardSortOrderButton
+                  order={cardSortOrder}
+                  onToggle={() => setCardSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
+                />
               )}
-              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-[#C8B9A6]">
-                  Click cards in order from #1 (first / top) to #{prompt.cards.length} (last / bottom).
-                </p>
-                {prompt.cards.length > 1 && (
-                  <CardSortOrderButton
-                    order={cardSortOrder}
-                    onToggle={() => setCardSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
-                  />
-                )}
-              </div>
             </div>
-            {inspectButton}
           </div>
           <div className="flex-1 overflow-y-auto p-5">
             <div className="flex flex-wrap justify-center sm:justify-start gap-3">
@@ -2519,6 +2479,75 @@ export const OpponentMoveModal: React.FC<{
         {notice.details.length > 0 && (
           <div className="rounded-lg border border-[#D9C7A3]/15 bg-[#1C1714] p-3 space-y-1 text-xs text-[#D9C7A3] max-h-28 sm:max-h-36 overflow-y-auto">
             {notice.details.map((line, i) => (
+              <p key={i} className="leading-snug">
+                {formatText(line)}
+              </p>
+            ))}
+          </div>
+        )}
+
+        <p className="text-center text-[11px] text-[#9E8F7E]">Click anywhere to continue</p>
+      </div>
+    </div>
+  );
+};
+
+export const SelfExecuteModal: React.FC<{
+  event: SelfExecuteEvent | null;
+  onDismiss: () => void;
+}> = ({ event, onDismiss }) => {
+  const { formatText } = useIconNaming();
+  if (!event) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-[52] flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 cursor-pointer"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${event.card.name} Self-Executes`}
+      onClick={onDismiss}
+    >
+      <div className="w-full sm:max-w-md max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl bg-[#27201B] border border-[#C88A1E] p-4 sm:p-5 text-[#F5EFE2] shadow-2xl space-y-3">
+        <div className="text-center space-y-1">
+          <div className="text-[11px] font-mono-num uppercase tracking-wider text-[#C8B9A6]">
+            {event.actorName}
+            {event.isSharing ? ' (Share)' : ''} · Triggered by {event.sourceCardName}
+          </div>
+          <h2 className="font-display text-lg font-bold text-[#F6C945]">
+            {event.card.name} Self-Executes
+          </h2>
+          <div className="pt-0.5 flex flex-wrap justify-center gap-1.5">
+            <span
+              className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-[11px] font-semibold tracking-wide ${
+                event.hasNonDemandAbilities
+                  ? 'border-[#D9C7A3]/25 bg-[#1C1714] text-[#D9C7A3]'
+                  : 'border-[#D9C7A3]/20 bg-[#1C1714] text-[#9E8F7E]'
+              }`}
+            >
+              {event.hasNonDemandAbilities
+                ? 'Non-demand effects only · No sharing'
+                : 'No non-demand abilities'}
+            </span>
+            {event.chainTriggered && (
+              <span className="inline-flex items-center rounded-md border border-[#C88A1E] bg-[#3A2D19] px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-[#F6C945]">
+                Chain Rule · Depth {event.depth}
+              </span>
+            )}
+          </div>
+          {event.triggerSummary && (
+            <p className="pt-1 text-[11px] text-[#C8B9A6] leading-snug">
+              {formatText(`Via ${event.sourceCardName}: ${event.triggerSummary}`)}
+            </p>
+          )}
+        </div>
+
+        <div className="flex justify-center">
+          <CardTile card={event.card} />
+        </div>
+
+        {event.details.length > 0 && (
+          <div className="rounded-lg border border-[#D9C7A3]/15 bg-[#1C1714] p-3 space-y-1 text-xs text-[#D9C7A3] max-h-28 sm:max-h-36 overflow-y-auto">
+            {event.details.map((line, i) => (
               <p key={i} className="leading-snug">
                 {formatText(line)}
               </p>
