@@ -1,7 +1,7 @@
 [
   {
     "version": "1.9.4",
-    "summary": "Added a Colour Scheme selector in Settings (Classic, Obsidian, Graphite, Slate, Stone, and Amethyst) that updates colors across the main menu, match setup, rules, settings, modals, UI guide, and tabletop; changed the \"I DEMAND\" card text box to a very dark red-tinged brown so it no longer clashes with the background; and removed the button icons on the main menu for a clean text-only layout."
+    "summary": "Added a Colour Scheme button and radio-button submenu in Settings (Classic, Obsidian, Graphite, Slate, Stone, and Amethyst, with no descriptions or icons) that updates colors across the main menu, match setup, rules, settings, modals, UI guide, and tabletop; changed the \"I DEMAND\" card text box to a very dark red-tinged brown so it no longer clashes with the background; removed the button icons on the main menu for a clean text-only layout; and removed the yellow border from the PWA app icons."
   },
   {
     "version": "1.9.3",

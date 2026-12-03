@@ -140,6 +140,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onDebugTakeCard,
   onClose,
 }) => {
+  const [showColorSchemeMenu, setShowColorSchemeMenu] = useState(false);
   const [showTakeCardPicker, setShowTakeCardPicker] = useState(false);
   const [cardSearch, setCardSearch] = useState('');
   const [cardAgeFilter, setCardAgeFilter] = useState<'all' | Age>('all');
@@ -191,6 +192,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       // Ignore fullscreen errors cleanly on unsupported contexts
     }
   };
+
+  useEffect(() => {
+    if (!open) {
+      setShowColorSchemeMenu(false);
+    }
+  }, [open]);
 
   useEffect(() => {
     if (!settings.debugUnlocked && showTakeCardPicker) {
@@ -326,47 +333,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Display &amp; Layout
               </h3>
 
-              <div className="rounded-lg border border-t-border/18 bg-t-table px-3 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4">
-                <div className="min-w-0">
-                  <div className="text-[13px] sm:text-sm font-semibold text-t-text leading-snug">
-                    Colour Scheme
-                  </div>
-                  <div className="text-[11px] text-t-text-faint leading-tight">
-                    {activeScheme.label} — {activeScheme.description}
-                  </div>
-                </div>
-                <div
-                  className="grid grid-cols-3 gap-1.5 sm:shrink-0 sm:w-[276px]"
-                  role="group"
-                  aria-label="Colour Scheme"
-                >
-                  {COLOR_SCHEME_OPTIONS.map((scheme) => {
-                    const active = settings.colorScheme === scheme.id;
-                    return (
-                      <button
-                        key={scheme.id}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => onUpdateSettings({ colorScheme: scheme.id })}
-                        className={`min-h-[32px] px-1.5 rounded-md text-[11.5px] font-semibold border transition-colors cursor-pointer inline-flex items-center justify-center gap-1 whitespace-nowrap ${
-                          active
-                            ? 'bg-t-accent text-t-on-accent border-t-accent'
-                            : 'bg-t-panel text-t-text-muted border-t-border/20 hover:text-t-text hover:border-t-border/45'
-                        }`}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/40"
-                          style={{
-                            background: `linear-gradient(135deg, ${scheme.previewPanel} 50%, ${scheme.previewAccent} 50%)`,
-                          }}
-                        />
-                        <span>{scheme.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              <button
+                type="button"
+                onClick={() => setShowColorSchemeMenu(true)}
+                className="w-full flex items-center justify-between gap-3 rounded-lg border border-t-border/18 bg-t-table px-3 py-2 text-left hover:border-t-highlight/60 cursor-pointer transition-colors"
+              >
+                <span className="text-[13px] sm:text-sm font-semibold text-t-text leading-snug">
+                  Colour Scheme
+                </span>
+                <span className="px-2.5 py-1 rounded-md border border-t-border/20 bg-t-panel text-xs font-semibold text-t-text-muted shrink-0">
+                  {activeScheme.label}
+                </span>
+              </button>
 
               <SegmentedRow<CardSizeMode>
                 label="Card Size"
@@ -523,6 +501,71 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Colour Scheme Sub-Menu */}
+      {showColorSchemeMenu && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Colour Scheme"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowColorSchemeMenu(false);
+          }}
+        >
+          <div className="w-full max-w-sm flex flex-col rounded-xl bg-t-panel border border-t-border/25 text-t-text shadow-2xl overflow-hidden">
+            <div className="flex items-center gap-2.5 px-4 py-3 border-b border-t-border/15 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowColorSchemeMenu(false)}
+                aria-label="Back from Colour Scheme"
+                className="min-h-[34px] px-3 rounded-lg border border-t-border/20 text-xs font-medium text-t-text-muted hover:text-t-text hover:bg-t-text/10 cursor-pointer shrink-0"
+              >
+                Back
+              </button>
+              <span className="h-4 w-px bg-t-accent/40 shrink-0" aria-hidden="true" />
+              <h2 className="font-display text-base sm:text-lg font-bold truncate">
+                Colour Scheme
+              </h2>
+            </div>
+
+            <fieldset className="p-3 sm:p-4 space-y-1.5 border-0 m-0">
+              <legend className="sr-only">Colour Scheme</legend>
+              {COLOR_SCHEME_OPTIONS.map((scheme) => {
+                const active = settings.colorScheme === scheme.id;
+                return (
+                  <label
+                    key={scheme.id}
+                    className={`flex items-center gap-3 rounded-lg border px-3 py-2.5 cursor-pointer transition-colors ${
+                      active
+                        ? 'border-t-accent/70 bg-t-elevated text-t-text'
+                        : 'border-t-border/18 bg-t-table text-t-text-muted hover:text-t-text hover:border-t-border/45'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="colour-scheme"
+                      value={scheme.id}
+                      checked={active}
+                      onChange={() => onUpdateSettings({ colorScheme: scheme.id })}
+                      className="peer sr-only"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-t-highlight ${
+                        active ? 'border-t-accent' : 'border-t-text-faint'
+                      }`}
+                    >
+                      {active && <span className="w-2 h-2 rounded-full bg-t-accent" />}
+                    </span>
+                    <span className="text-sm font-semibold">{scheme.label}</span>
+                  </label>
+                );
+              })}
+            </fieldset>
+          </div>
+        </div>
+      )}
 
       {/* Debug Take Any Card Picker Modal */}
       {settings.debugUnlocked && showTakeCardPicker && inActiveMatch && onDebugTakeCard && (
