@@ -617,3 +617,24 @@ export function flushPendingDogmaNotice(
     done: nextState.activeDogma === null,
   };
 }
+
+/**
+ * Returns other players ordered clockwise from `viewerId` for mobile Swipe carousel panes:
+ * - 1v1: [Opponent #1]
+ * - 3p FFA: [Opponent #1, Opponent #2]
+ * - 2v2: [Opponent #1 (+1), Ally (+2), Opponent #2 (+3)]
+ */
+export function getSwipeModeOtherPlayers<T extends { id: string }>(
+  players: ReadonlyArray<T>,
+  viewerId: string
+): T[] {
+  const viewerIdx = players.findIndex((p) => p.id === viewerId);
+  if (viewerIdx < 0) {
+    return players.filter((p) => p.id !== viewerId);
+  }
+  const ordered: T[] = [];
+  for (let offset = 1; offset < players.length; offset++) {
+    ordered.push(players[(viewerIdx + offset) % players.length]);
+  }
+  return ordered;
+}

@@ -93,19 +93,19 @@ const MOBILE_LEGEND: UIGuideLegendItem[] = [
     id: 7,
     title: 'Decks and Achievements View',
     summary:
-      'Tap Decks in the 6th board slot (or swipe right in Compact mode) to view Age 1–11 deck counts, Junk, Standard Achievements, and Special Achievements.',
+      'Tap Decks in the 6th board slot (or swipe left from Your Board) to view Age 1–11 deck counts, Junk, Standard Achievements, and Special Achievements.',
   },
   {
     id: 8,
     title: 'Chronicle Log and Order Toggle',
     summary:
-      'Tap Log in the 6th board slot (or swipe left in Compact mode) to read match history. The up/down arrow at the top-right switches between Newest on top and Newest on bottom.',
+      'Tap Log in the 6th board slot (or swipe right across to the end) to read match history. The up/down arrow at the top-right switches between Newest on top and Newest on bottom.',
   },
   {
     id: 9,
     title: 'Mobile View Switcher',
     summary:
-      'Cycles between Compact (3-pane swipeable board, decks, and log), Swipe (full-size board with a Rivals tab), and Vertical (stacked full boards).',
+      'Cycles between Compact (3-pane swipeable compact boards, decks, and log), Vertical (3-pane swipeable full boards, decks, and log), and Swipe (swipeable Decks, Your Board, each Opponent/Ally, and Log).',
   },
 ];
 

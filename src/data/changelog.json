@@ -1,5 +1,9 @@
 [
   {
+    "version": "1.9.5",
+    "summary": "Split Text Size and Hand Card Size into independent Settings controls (Text Size scales board cards, compact slots, and text on hand cards, while Hand Card Size scales hand card dimensions); removed vertical gap between board cards and exposed icon strips in mobile Vertical and Swipe modes and tightened mobile vertical board spacing; converted mobile Vertical mode into the smooth 3-pane horizontal swipe carousel (Decks left, Board center, Log right); and rebuilt mobile Swipe mode as a smooth swipe carousel (Decks, Your Play Area, Opponent #1, Ally in 2v2, Opponent #2, Log) with a Compact/Vertical-style top player summary bar."
+  },
+  {
     "version": "1.9.4",
     "summary": "Added a Colour Scheme button and radio-button submenu in Settings (Classic, Obsidian, Graphite, Slate, Stone, and Amethyst, with no descriptions or icons) that updates colors across the main menu, match setup, rules, settings, modals, UI guide, and tabletop; changed the \"I DEMAND\" card text box to a very dark red-tinged brown so it no longer clashes with the background; removed the button icons on the main menu for a clean text-only layout; and removed the yellow border from the PWA app icons."
   },

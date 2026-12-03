@@ -29,6 +29,7 @@ import { normalizeAIBackend } from '../engine/tdWeights';
 import {
   computeDogmaParticipantStatuses,
   getSortedSpecialAchievements,
+  getSwipeModeOtherPlayers,
   groupLogEntries,
 } from '../engine/uiHelpers';
 import { useIconNaming } from '../contexts/IconNamingContext';
@@ -74,7 +75,7 @@ interface TabletopViewProps {
   onToggleDebugUnlock: () => void;
 }
 
-type MobileSectionTab = 'play' | 'opponents' | 'supply' | 'chronicle';
+type MobileSectionTab = 'supply' | 'play' | 'chronicle' | `player:${string}`;
 type ActionSelectionMode = 'none' | 'meld' | 'dogma';
 type PendingMobileConfirm =
   | { kind: 'draw' }
@@ -317,7 +318,6 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   const [showSpecialModal, setShowSpecialModal] = useState(false);
   const [mobileTab, setMobileTab] = useState<MobileSectionTab>('play');
   const [sidebarTab, setSidebarTab] = useState<'chronicle' | 'ai'>('chronicle');
-  const [activeOpponentIdx, setActiveOpponentIdx] = useState(0);
   const [showAchievePicker, setShowAchievePicker] = useState(false);
   const [actionMode, setActionMode] = useState<ActionSelectionMode>('none');
   const [hoveredDogmaColor, setHoveredDogmaColor] = useState<CardColor | null>(null);
@@ -327,8 +327,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   const [pendingMobileConfirm, setPendingMobileConfirm] =
     useState<PendingMobileConfirm | null>(null);
   const [minimizedPromptId, setMinimizedPromptId] = useState<string | null>(null);
-  const touchStartRef = useRef<{ x: number; y: number; t: number } | null>(null);
-  const compactCarouselRef = useRef<HTMLDivElement | null>(null);
+  const mobileCarouselRef = useRef<HTMLDivElement | null>(null);
   const carouselScrollTimerRef = useRef<number | null>(null);
   const desktopChronicleScrollRef = useRef<HTMLDivElement | null>(null);
   const mobileChronicleScrollRef = useRef<HTMLDivElement | null>(null);
@@ -446,7 +445,11 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   const opponents: PublicPlayerView[] = is2v2
     ? [allyPlayer, ...enemies2v2].filter((p): p is PublicPlayerView => Boolean(p))
     : view.players.filter((p) => p.id !== view.viewerId);
-  const safeOpponentIdx = Math.min(activeOpponentIdx, Math.max(0, opponents.length - 1));
+
+  const swipeOtherPlayers = useMemo(
+    () => getSwipeModeOtherPlayers(view.players, view.viewerId),
+    [view.players, view.viewerId]
+  );
 
   const getPlayerPanelSurfaceClass = (teamId: string, isActiveTurn: boolean) => {
     if (!is2v2) {
@@ -487,18 +490,38 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     viewportSize.height
   );
   const isNarrowHorizontal = isLandscapeLayout && viewportSize.width < 1024;
-  const isCompactCarousel = !isLandscapeLayout && settings.mobileViewMode === 'compact';
+  const isMobileCarousel = !isLandscapeLayout;
+  const isSwipeCarousel = !isLandscapeLayout && settings.mobileViewMode === 'large_swipe';
+
+  const mobileCarouselPanes = useMemo(() => {
+    const panes: Array<{
+      id: MobileSectionTab;
+      label: string;
+      player?: PublicPlayerView;
+    }> = [
+      { id: 'supply', label: 'Decks' },
+      { id: 'play', label: isSwipeCarousel ? 'You' : 'Play' },
+    ];
+    if (isSwipeCarousel) {
+      for (const opp of swipeOtherPlayers) {
+        panes.push({ id: `player:${opp.id}`, label: opp.name, player: opp });
+      }
+    }
+    panes.push({ id: 'chronicle', label: 'Log' });
+    return panes;
+  }, [isSwipeCarousel, swipeOtherPlayers]);
 
   const getCarouselPaneIndex = (tab: MobileSectionTab): number => {
-    if (tab === 'supply') return 0;
-    if (tab === 'chronicle') return 2;
-    return 1;
+    const idx = mobileCarouselPanes.findIndex((p) => p.id === tab);
+    if (idx >= 0) return idx;
+    const playIdx = mobileCarouselPanes.findIndex((p) => p.id === 'play');
+    return playIdx >= 0 ? playIdx : 0;
   };
 
   const navigateMobileTab = (tab: MobileSectionTab, instant = false) => {
     setMobileTab(tab);
-    if (isCompactCarousel && compactCarouselRef.current) {
-      const el = compactCarouselRef.current;
+    if (isMobileCarousel && mobileCarouselRef.current) {
+      const el = mobileCarouselRef.current;
       const targetLeft = getCarouselPaneIndex(tab) * el.clientWidth;
       if (instant) {
         el.scrollLeft = targetLeft;
@@ -509,14 +532,14 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   };
 
   useLayoutEffect(() => {
-    if (!isCompactCarousel) return;
-    const el = compactCarouselRef.current;
+    if (!isMobileCarousel) return;
+    const el = mobileCarouselRef.current;
     if (!el) return;
     const idx = getCarouselPaneIndex(mobileTab);
     el.scrollLeft = idx * el.clientWidth;
-    // Only snap instantly when entering compact carousel or resizing width
+    // Only snap instantly when entering mobile carousel, changing mobile view mode, or resizing width
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isCompactCarousel, viewportSize.width]);
+  }, [isMobileCarousel, settings.mobileViewMode, viewportSize.width, mobileCarouselPanes.length]);
 
   useEffect(() => {
     return () => {
@@ -526,8 +549,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     };
   }, []);
 
-  const handleCompactCarouselScroll = () => {
-    const el = compactCarouselRef.current;
+  const handleMobileCarouselScroll = () => {
+    const el = mobileCarouselRef.current;
     if (!el || el.clientWidth <= 0) return;
     if (carouselScrollTimerRef.current !== null) {
       window.clearTimeout(carouselScrollTimerRef.current);
@@ -535,13 +558,18 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     const syncTab = () => {
       const w = el.clientWidth;
       if (w <= 0) return;
-      const idx = Math.max(0, Math.min(2, Math.round(el.scrollLeft / w)));
-      const nextTab: MobileSectionTab =
-        idx === 0 ? 'supply' : idx === 2 ? 'chronicle' : 'play';
+      const idx = Math.max(
+        0,
+        Math.min(mobileCarouselPanes.length - 1, Math.round(el.scrollLeft / w))
+      );
+      const nextTab = mobileCarouselPanes[idx]?.id ?? 'play';
       setMobileTab((prev) => (prev === nextTab ? prev : nextTab));
     };
     const w = el.clientWidth;
-    const nearestIdx = Math.max(0, Math.min(2, Math.round(el.scrollLeft / w)));
+    const nearestIdx = Math.max(
+      0,
+      Math.min(mobileCarouselPanes.length - 1, Math.round(el.scrollLeft / w))
+    );
     if (Math.abs(el.scrollLeft - nearestIdx * w) < 3) {
       syncTab();
     } else {
@@ -554,10 +582,10 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   }, [isLandscapeLayout]);
 
   useEffect(() => {
-    if (!isLandscapeLayout && settings.mobileViewMode !== 'large_swipe' && mobileTab === 'opponents') {
+    if (!isLandscapeLayout && !isSwipeCarousel && mobileTab.startsWith('player:')) {
       setMobileTab('play');
     }
-  }, [isLandscapeLayout, settings.mobileViewMode, mobileTab]);
+  }, [isLandscapeLayout, isSwipeCarousel, mobileTab]);
 
   useLayoutEffect(() => {
     const toggledToNewestTop = !prevLogNewestFirstRef.current && logNewestFirst;
@@ -570,13 +598,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
       if (isLandscapeLayout) {
         const el = desktopChronicleScrollRef.current;
         if (el) el.scrollTop = toBottom ? el.scrollHeight : 0;
-      } else if (isCompactCarousel) {
+      } else if (isMobileCarousel) {
         const el = mobileChronicleScrollRef.current;
         if (el) el.scrollTop = toBottom ? el.scrollHeight : 0;
-      } else if (mobileTab === 'chronicle') {
-        window.scrollTo({
-          top: toBottom ? document.documentElement.scrollHeight : 0,
-        });
       }
     };
 
@@ -591,75 +615,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     sidebarTab,
     showAiTab,
     isLandscapeLayout,
-    isCompactCarousel,
+    isMobileCarousel,
     mobileTab,
   ]);
-
-  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (isLandscapeLayout || isCompactCarousel) return;
-    const targetNode = e.target as Node | null;
-    if (targetNode && handSectionRef.current?.contains(targetNode)) {
-      touchStartRef.current = null;
-      return;
-    }
-    if (e.touches.length !== 1) return;
-    const t = e.touches[0];
-    touchStartRef.current = { x: t.clientX, y: t.clientY, t: Date.now() };
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (isLandscapeLayout || isCompactCarousel) return;
-    const start = touchStartRef.current;
-    touchStartRef.current = null;
-    if (!start || e.changedTouches.length === 0) return;
-
-    const end = e.changedTouches[0];
-    const dx = end.clientX - start.x;
-    const dy = end.clientY - start.y;
-    const dt = Date.now() - start.t;
-
-    if (dt > 700 || Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.35) {
-      return;
-    }
-
-    const useOpponentsTab = settings.mobileViewMode === 'large_swipe';
-
-    if (dx < 0) {
-      if (mobileTab === 'play') {
-        if (useOpponentsTab) {
-          setActiveOpponentIdx(0);
-          setMobileTab('opponents');
-        } else {
-          setMobileTab('supply');
-        }
-      } else if (mobileTab === 'opponents') {
-        if (safeOpponentIdx < opponents.length - 1) {
-          setActiveOpponentIdx(safeOpponentIdx + 1);
-        } else {
-          setMobileTab('supply');
-        }
-      } else if (mobileTab === 'supply') {
-        setMobileTab('chronicle');
-      }
-    } else {
-      if (mobileTab === 'chronicle') {
-        setMobileTab('supply');
-      } else if (mobileTab === 'supply') {
-        if (useOpponentsTab) {
-          setActiveOpponentIdx(Math.max(0, opponents.length - 1));
-          setMobileTab('opponents');
-        } else {
-          setMobileTab('play');
-        }
-      } else if (mobileTab === 'opponents') {
-        if (safeOpponentIdx > 0) {
-          setActiveOpponentIdx(safeOpponentIdx - 1);
-        } else {
-          setMobileTab('play');
-        }
-      }
-    }
-  };
 
   const currentMobileViewMeta =
     MOBILE_VIEW_MODES.find((m) => m.value === settings.mobileViewMode) ?? MOBILE_VIEW_MODES[0];
@@ -668,7 +626,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     const idx = MOBILE_VIEW_MODES.findIndex((m) => m.value === settings.mobileViewMode);
     const next = MOBILE_VIEW_MODES[(idx + 1) % MOBILE_VIEW_MODES.length].value;
     onUpdateSettings({ mobileViewMode: next });
-    if (next !== 'large_swipe' && mobileTab === 'opponents') {
+    if (next !== 'large_swipe' && mobileTab.startsWith('player:')) {
       setMobileTab('play');
     }
   };
@@ -1283,6 +1241,250 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     </div>
   );
 
+  const isTwoLineHeader = !isLandscapeLayout || is2v2;
+  const isMobileInSixthSlot = !isLandscapeLayout;
+  const compactSixthSlotHeightClass =
+    settings.textSize === 'large'
+      ? 'h-[72px]'
+      : settings.textSize === 'medium'
+      ? 'h-[64px]'
+      : 'h-[56px]';
+  const compactSixthBtnSizingClass =
+    settings.textSize === 'large'
+      ? 'h-[34px] min-h-[34px] py-0 leading-none w-full min-w-0 px-1 text-[12.5px] truncate'
+      : settings.textSize === 'medium'
+      ? 'h-[30px] min-h-[30px] py-0 leading-none w-full min-w-0 px-1 text-[11.5px] truncate'
+      : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate';
+  const compactSixthNavBtnClass =
+    settings.textSize === 'large'
+      ? 'h-[34px] min-h-[34px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-t-border/20 bg-t-table font-mono-num text-[12px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center truncate'
+      : settings.textSize === 'medium'
+      ? 'h-[30px] min-h-[30px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-t-border/20 bg-t-table font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center truncate'
+      : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-t-border/20 bg-t-table font-mono-num text-[10px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center truncate';
+
+  const renderMobileSupplyLogPair = (heightClass: string, textClass = 'text-[10.5px]') => (
+    <div className="grid grid-cols-2 gap-1 min-w-0">
+      <button
+        type="button"
+        onClick={() => navigateMobileTab('supply')}
+        className={`${heightClass} w-full min-w-0 px-1 rounded border border-t-border/20 bg-t-table font-mono-num ${textClass} text-t-text-soft hover:border-t-highlight cursor-pointer text-center truncate`}
+        title="View Decks & Achievements"
+      >
+        Decks
+      </button>
+      <button
+        type="button"
+        onClick={() => navigateMobileTab('chronicle')}
+        className={`${heightClass} w-full min-w-0 px-1 rounded border border-t-border/20 bg-t-table font-mono-num ${textClass} text-t-text-soft hover:border-t-highlight cursor-pointer text-center truncate`}
+        title="View Match Log"
+      >
+        Log
+      </button>
+    </div>
+  );
+
+  const renderOtherPlayerCard = (
+    opp: PublicPlayerView,
+    useUltraCompact: boolean,
+    useBoardCompact = false
+  ) => {
+    const isOppTurn = opp.id === view.currentPlayerId && view.phase === 'playing';
+    const oppHighlights = view.lastTurnActionsByPlayer[opp.id] ?? [];
+    const drewLastTurn =
+      settings.highlightOpponentLastTurn && oppHighlights.some((h) => h.kind === 'draw');
+    const achievedLastTurn =
+      settings.highlightOpponentLastTurn && oppHighlights.some((h) => h.kind === 'achieve');
+
+    const useSixthSlotMobile = !isLandscapeLayout;
+    const btnSizingClass = useSixthSlotMobile
+      ? useBoardCompact
+        ? compactSixthBtnSizingClass
+        : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate'
+      : 'min-h-[26px] min-w-[66px] py-0.5 px-2 text-[11px]';
+
+    const revealedTag = isAllAI || view.phase === 'gameover' ? 'Revealed' : 'Debug Revealed';
+
+    const scoreBtn = (
+      <button
+        type="button"
+        onClick={() =>
+          setPileSummary({
+            title: `${opp.name}'s Score Pile`,
+            subtitle: opp.revealedScoreCards
+              ? `${opp.scoreCount} cards · ${opp.scoreTotal} points total (${revealedTag})`
+              : `${opp.scoreCount} cards · ${opp.scoreTotal} points total`,
+            backs: opp.revealedScoreCards ? undefined : opp.scoreBacks,
+            cards: opp.revealedScoreCards,
+          })
+        }
+        className={`${btnSizingClass} rounded border border-t-border/20 bg-t-table font-mono-num text-t-text-soft hover:border-t-highlight cursor-pointer text-center`}
+      >
+        Score {opp.scoreTotal}
+      </button>
+    );
+
+    const achBtn = (
+      <button
+        type="button"
+        onClick={() =>
+          setAchievementsWonTarget({
+            playerName: opp.name,
+            achievementTarget: view.achievementTarget,
+            achievements: opp.achievementBacks,
+          })
+        }
+        className={`${
+          useSixthSlotMobile
+            ? useBoardCompact
+              ? compactSixthBtnSizingClass
+              : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate'
+            : 'min-h-[26px] min-w-[56px] py-0.5 px-2 text-[11px]'
+        } rounded border bg-t-table font-mono-num text-t-text-soft hover:border-t-highlight cursor-pointer text-center ${
+          achievedLastTurn ? 'border-t-highlight-dim/55' : 'border-t-border/20'
+        }`}
+      >
+        {isTwoLineHeader
+          ? `Ach ${opp.achievementCount}`
+          : `Ach ${opp.achievementCount}/${view.achievementTarget}`}
+      </button>
+    );
+
+    const handBtn = (
+      <button
+        type="button"
+        onClick={() =>
+          setPileSummary({
+            title: `${opp.name}'s Hand`,
+            subtitle: opp.revealedHandCards ? `${opp.handCount} cards (${revealedTag})` : `${opp.handCount} cards`,
+            backs: opp.revealedHandCards ? undefined : opp.handBacks,
+            cards: opp.revealedHandCards,
+          })
+        }
+        className={`${
+          useSixthSlotMobile
+            ? useBoardCompact
+              ? compactSixthBtnSizingClass
+              : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1.5 text-[10.5px] truncate text-center'
+            : 'min-h-[26px] py-0.5 px-2 text-[11px]'
+        } rounded border bg-t-table font-mono-num text-t-text-soft hover:border-t-highlight cursor-pointer ${
+          drewLastTurn ? 'border-t-highlight-dim/55' : 'border-t-border/20'
+        }`}
+      >
+        H {opp.handCount}
+        {opp.handCount > 0 ? `: ${formatAgeCountsCompact(opp.handBacks)}` : ''}
+      </button>
+    );
+
+    return (
+      <div
+        key={opp.id}
+        data-testid={`player-board-${opp.id}`}
+        data-team={opp.teamId}
+        className={`rounded-lg border ${
+          !isLandscapeLayout
+            ? 'px-1 py-0.5 space-y-0.5'
+            : useUltraCompact
+            ? 'px-1.5 py-1 space-y-1'
+            : 'px-2.5 py-1.5 space-y-1.5'
+        } ${getPlayerPanelSurfaceClass(opp.teamId, isOppTurn)}`}
+      >
+        {isTwoLineHeader ? (
+          <div className={`flex flex-col ${!isLandscapeLayout ? 'gap-0.5' : 'gap-1'}`}>
+            <div className="flex items-center justify-between gap-1.5 min-w-0">
+              <div className="flex items-center gap-1 min-w-0">
+                <h2 className="font-display text-sm font-bold text-t-text truncate">{opp.name}</h2>
+                {opp.isAI && (
+                  <span className="text-[10.5px] font-mono-num text-t-text-sub shrink-0">AI</span>
+                )}
+              </div>
+              {renderPlayerIconStrip(opp.id, opp.visibleIcons, isLandscapeLayout && is2v2 ? 25 : 22)}
+            </div>
+            {(isLandscapeLayout || !useBoardCompact) && (
+              <div
+                className={`${
+                  !isLandscapeLayout ? 'hidden sm:flex' : 'flex'
+                } flex-wrap items-center gap-1.5 min-w-0`}
+              >
+                {scoreBtn}
+                {achBtn}
+                {handBtn}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+              <div className="lg:w-[152px] shrink-0 flex items-center gap-1.5 min-w-0">
+                <h2 className="font-display text-sm font-bold text-t-text truncate">{opp.name}</h2>
+                {opp.isAI && (
+                  <span className="text-[10.5px] font-mono-num text-t-text-sub shrink-0">AI</span>
+                )}
+              </div>
+              {scoreBtn}
+              {achBtn}
+              {handBtn}
+            </div>
+            {renderPlayerIconStrip(opp.id, opp.visibleIcons, 27)}
+          </div>
+        )}
+
+        {/* Opponent 5 Color Stacks */}
+        <div
+          className={`grid ${
+            isLandscapeLayout
+              ? `grid-cols-5 ${useUltraCompact ? 'gap-0.5' : 'gap-1'}`
+              : useBoardCompact
+              ? 'grid-cols-2 gap-1'
+              : 'grid-cols-2 sm:grid-cols-5 gap-x-1 gap-y-0.5'
+          }`}
+        >
+          {ALL_COLORS.map((color) => {
+            const stackHighlighted =
+              settings.highlightOpponentLastTurn &&
+              oppHighlights.some(
+                (h) => (h.kind === 'meld' || h.kind === 'dogma') && h.color === color
+              );
+            return (
+              <ColorStackView
+                key={color}
+                stack={opp.board[color]}
+                ultraCompact={useUltraCompact}
+                boardCompact={useBoardCompact}
+                isMobileLayout={!isLandscapeLayout}
+                colorBlindMode={settings.colorBlindMode}
+                cardSize={settings.textSize}
+                textSize={settings.textSize}
+                highlightBorder={stackHighlighted}
+                onInspectStack={(st) =>
+                  setInspectStack({ stack: st, isOwnBoard: false, ownerId: opp.id })
+                }
+              />
+            );
+          })}
+          {useBoardCompact && (
+            <div className={`${compactSixthSlotHeightClass} flex flex-col justify-between gap-1 min-w-0`}>
+              <div className="grid grid-cols-2 gap-1 min-w-0">
+                {scoreBtn}
+                {achBtn}
+              </div>
+              {handBtn}
+            </div>
+          )}
+          {!isLandscapeLayout && !useBoardCompact && (
+            <div className="flex sm:hidden flex-col justify-center gap-1 min-w-0">
+              <div className="grid grid-cols-2 gap-1 min-w-0">
+                {scoreBtn}
+                {achBtn}
+              </div>
+              {handBtn}
+              {renderMobileSupplyLogPair('h-[25px] min-h-[25px]')}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div
       onClick={() => {
@@ -1291,7 +1493,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
         }
       }}
       className={`${
-        isLandscapeLayout || isCompactCarousel ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'
+        isLandscapeLayout || isMobileCarousel ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'
       } bg-archival-table text-t-text flex flex-col`}
     >
       {/* Compact Top HUD */}
@@ -1347,33 +1549,11 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
       {!isLandscapeLayout && settings.mobileNavBar && (
         <nav
           aria-label="Tabletop Sections"
-          className={`sticky top-10 sm:top-12 z-30 bg-t-table border-b border-t-border/15 px-2 py-0.5 grid ${
-            settings.mobileViewMode === 'large_swipe' ? 'grid-cols-4' : 'grid-cols-3'
-          } gap-1 shrink-0`}
+          className="sticky top-10 sm:top-12 z-30 bg-t-table border-b border-t-border/15 px-2 py-0.5 grid gap-1 shrink-0"
+          style={{ gridTemplateColumns: `repeat(${mobileCarouselPanes.length}, minmax(0, 1fr))` }}
         >
-          {(settings.mobileViewMode === 'large_swipe'
-            ? ([
-                { id: 'play', label: 'Play' },
-                { id: 'opponents', label: `Rivals (${opponents.length})` },
-                { id: 'supply', label: 'Decks' },
-                { id: 'chronicle', label: 'Log' },
-              ] as const)
-            : isCompactCarousel
-            ? ([
-                { id: 'supply', label: 'Decks' },
-                { id: 'play', label: 'Play' },
-                { id: 'chronicle', label: 'Log' },
-              ] as const)
-            : ([
-                { id: 'play', label: 'Play' },
-                { id: 'supply', label: 'Decks' },
-                { id: 'chronicle', label: 'Log' },
-              ] as const)
-          ).map((tab) => {
-            const active =
-              settings.mobileViewMode !== 'large_swipe' && mobileTab === 'opponents'
-                ? tab.id === 'play'
-                : mobileTab === tab.id;
+          {mobileCarouselPanes.map((tab) => {
+            const active = mobileTab === tab.id;
             return (
               <button
                 key={tab.id}
@@ -1392,29 +1572,23 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
         </nav>
       )}
 
-      {/* Main Arena (3-pane CSS Scroll-Snap Carousel in Compact mobile mode; standard layout otherwise) */}
+      {/* Main Arena (Smooth CSS Scroll-Snap Carousel across all mobile modes; split columns on desktop) */}
       <div
-        ref={isCompactCarousel ? compactCarouselRef : undefined}
-        data-testid={isCompactCarousel ? 'compact-mobile-carousel' : undefined}
-        onScroll={isCompactCarousel ? handleCompactCarouselScroll : undefined}
-        onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
+        ref={isMobileCarousel ? mobileCarouselRef : undefined}
+        data-testid={isMobileCarousel ? 'compact-mobile-carousel' : undefined}
+        onScroll={isMobileCarousel ? handleMobileCarouselScroll : undefined}
         className={
-          isCompactCarousel
+          isMobileCarousel
             ? 'flex-1 min-h-0 w-full flex flex-row overflow-x-auto snap-x snap-mandatory'
             : `flex-1 min-h-0 max-w-[2360px] w-full mx-auto ${
-                isLandscapeLayout
-                  ? is2v2 || opponents.length > 1
-                    ? 'px-2 lg:px-3 min-[1920px]:px-5 py-1.5 pb-2 flex flex-row gap-1.5'
-                    : 'px-3 sm:px-4 min-[1920px]:px-6 py-2 pb-2 flex flex-row gap-2.5'
-                  : mobileTab === 'supply' || mobileTab === 'chronicle'
-                  ? 'px-1.5 sm:px-3 py-1 pb-2 flex flex-col gap-1.5'
-                  : 'px-1.5 sm:px-3 py-1 pb-16 flex flex-col gap-1.5'
+                is2v2 || opponents.length > 1
+                  ? 'px-2 lg:px-3 min-[1920px]:px-5 py-1.5 pb-2 flex flex-row gap-1.5'
+                  : 'px-3 sm:px-4 min-[1920px]:px-6 py-2 pb-2 flex flex-row gap-2.5'
               }`
         }
       >
-        {/* Compact Carousel Pane 0 (Left): Decks & Inline Special Achievements */}
-        {isCompactCarousel && (
+        {/* Carousel Pane 0 (Left): Decks & Inline Special Achievements */}
+        {isMobileCarousel && (
           <div
             data-testid="carousel-pane-supply"
             className="w-full shrink-0 snap-start snap-always h-full overflow-y-auto px-1.5 sm:px-3 py-1 pb-safe"
@@ -1423,290 +1597,23 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
           </div>
         )}
 
-        {/* Left/Center Playfield Column (Pane 1 in Compact Carousel) */}
+        {/* Left/Center Playfield Column (Pane 1: Your Play Area / Combined Mobile Boards) */}
         <div
-          data-testid={isCompactCarousel ? 'carousel-pane-play' : undefined}
+          data-testid={isMobileCarousel ? 'carousel-pane-play' : undefined}
           className={
-            isCompactCarousel
+            isMobileCarousel
               ? 'w-full shrink-0 snap-start snap-always h-full flex flex-col min-h-0'
               : 'flex-1 min-w-0 flex flex-col gap-1 min-h-0'
           }
         >
           <div
             className={
-              isCompactCarousel
-                ? 'flex-1 min-h-0 overflow-y-auto px-1.5 sm:px-3 py-1 space-y-1.5'
-                : `flex-1 min-h-0 ${isLandscapeLayout ? 'overflow-y-auto' : ''} space-y-1.5`
+              isMobileCarousel
+                ? 'flex-1 min-h-0 overflow-y-auto px-1 sm:px-3 py-0.5 space-y-0.5'
+                : 'flex-1 min-h-0 overflow-y-auto space-y-1.5'
             }
           >
-            {/* Portrait Decks Tab (non-carousel mobile modes) */}
-            {!isLandscapeLayout && !isCompactCarousel && mobileTab === 'supply' &&
-              renderMobileSupplyCard(false)}
-
             {(() => {
-              const isTwoLineHeader = !isLandscapeLayout || is2v2;
-              const isMobileInSixthSlot = !isLandscapeLayout;
-              const compactSixthSlotHeightClass =
-                settings.cardSize === 'large'
-                  ? 'h-[72px]'
-                  : settings.cardSize === 'medium'
-                  ? 'h-[64px]'
-                  : 'h-[56px]';
-              const compactSixthBtnSizingClass =
-                settings.cardSize === 'large'
-                  ? 'h-[34px] min-h-[34px] py-0 leading-none w-full min-w-0 px-1 text-[12.5px] truncate'
-                  : settings.cardSize === 'medium'
-                  ? 'h-[30px] min-h-[30px] py-0 leading-none w-full min-w-0 px-1 text-[11.5px] truncate'
-                  : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate';
-              const compactSixthNavBtnClass =
-                settings.cardSize === 'large'
-                  ? 'h-[34px] min-h-[34px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-t-border/20 bg-t-table font-mono-num text-[12px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center truncate'
-                  : settings.cardSize === 'medium'
-                  ? 'h-[30px] min-h-[30px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-t-border/20 bg-t-table font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center truncate'
-                  : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-t-border/20 bg-t-table font-mono-num text-[10px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center truncate';
-
-              const renderMobileSupplyLogPair = (
-                heightClass: string,
-                textClass = 'text-[10.5px]'
-              ) => (
-                <div className="grid grid-cols-2 gap-1 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => navigateMobileTab('supply')}
-                    className={`${heightClass} w-full min-w-0 px-1 rounded border border-t-border/20 bg-t-table font-mono-num ${textClass} text-t-text-soft hover:border-t-highlight cursor-pointer text-center truncate`}
-                    title="View Decks & Achievements"
-                  >
-                    Decks
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigateMobileTab('chronicle')}
-                    className={`${heightClass} w-full min-w-0 px-1 rounded border border-t-border/20 bg-t-table font-mono-num ${textClass} text-t-text-soft hover:border-t-highlight cursor-pointer text-center truncate`}
-                    title="View Match Log"
-                  >
-                    Log
-                  </button>
-                </div>
-              );
-
-              const renderOtherPlayerCard = (
-                opp: PublicPlayerView,
-                useUltraCompact: boolean,
-                useBoardCompact = false
-              ) => {
-                const isOppTurn = opp.id === view.currentPlayerId && view.phase === 'playing';
-                const oppHighlights = view.lastTurnActionsByPlayer[opp.id] ?? [];
-                const drewLastTurn =
-                  settings.highlightOpponentLastTurn &&
-                  oppHighlights.some((h) => h.kind === 'draw');
-                const achievedLastTurn =
-                  settings.highlightOpponentLastTurn &&
-                  oppHighlights.some((h) => h.kind === 'achieve');
-
-                const useSixthSlotMobile = !isLandscapeLayout;
-                const btnSizingClass = useSixthSlotMobile
-                  ? useBoardCompact
-                    ? compactSixthBtnSizingClass
-                    : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate'
-                  : 'min-h-[26px] min-w-[66px] py-0.5 px-2 text-[11px]';
-
-                const revealedTag =
-                  isAllAI || view.phase === 'gameover' ? 'Revealed' : 'Debug Revealed';
-
-                const scoreBtn = (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPileSummary({
-                        title: `${opp.name}'s Score Pile`,
-                        subtitle: opp.revealedScoreCards
-                          ? `${opp.scoreCount} cards · ${opp.scoreTotal} points total (${revealedTag})`
-                          : `${opp.scoreCount} cards · ${opp.scoreTotal} points total`,
-                        backs: opp.revealedScoreCards ? undefined : opp.scoreBacks,
-                        cards: opp.revealedScoreCards,
-                      })
-                    }
-                    className={`${btnSizingClass} rounded border border-t-border/20 bg-t-table font-mono-num text-t-text-soft hover:border-t-highlight cursor-pointer text-center`}
-                  >
-                    Score {opp.scoreTotal}
-                  </button>
-                );
-
-                const achBtn = (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setAchievementsWonTarget({
-                        playerName: opp.name,
-                        achievementTarget: view.achievementTarget,
-                        achievements: opp.achievementBacks,
-                      })
-                    }
-                    className={`${
-                      useSixthSlotMobile
-                        ? useBoardCompact
-                          ? compactSixthBtnSizingClass
-                          : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate'
-                        : 'min-h-[26px] min-w-[56px] py-0.5 px-2 text-[11px]'
-                    } rounded border bg-t-table font-mono-num text-t-text-soft hover:border-t-highlight cursor-pointer text-center ${
-                      achievedLastTurn ? 'border-t-highlight-dim/55' : 'border-t-border/20'
-                    }`}
-                  >
-                    {isTwoLineHeader
-                      ? `Ach ${opp.achievementCount}`
-                      : `Ach ${opp.achievementCount}/${view.achievementTarget}`}
-                  </button>
-                );
-
-                const handBtn = (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPileSummary({
-                        title: `${opp.name}'s Hand`,
-                        subtitle: opp.revealedHandCards
-                          ? `${opp.handCount} cards (${revealedTag})`
-                          : `${opp.handCount} cards`,
-                        backs: opp.revealedHandCards ? undefined : opp.handBacks,
-                        cards: opp.revealedHandCards,
-                      })
-                    }
-                    className={`${
-                      useSixthSlotMobile
-                        ? useBoardCompact
-                          ? compactSixthBtnSizingClass
-                          : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1.5 text-[10.5px] truncate text-center'
-                        : 'min-h-[26px] py-0.5 px-2 text-[11px]'
-                    } rounded border bg-t-table font-mono-num text-t-text-soft hover:border-t-highlight cursor-pointer ${
-                      drewLastTurn ? 'border-t-highlight-dim/55' : 'border-t-border/20'
-                    }`}
-                  >
-                    H {opp.handCount}
-                    {opp.handCount > 0 ? `: ${formatAgeCountsCompact(opp.handBacks)}` : ''}
-                  </button>
-                );
-
-                return (
-                  <div
-                    key={opp.id}
-                    data-testid={`player-board-${opp.id}`}
-                    data-team={opp.teamId}
-                    className={`rounded-lg border ${
-                      !isLandscapeLayout
-                        ? 'px-1.5 py-1 space-y-1'
-                        : useUltraCompact
-                        ? 'px-1.5 py-1 space-y-1'
-                        : 'px-2.5 py-1.5 space-y-1.5'
-                    } ${getPlayerPanelSurfaceClass(opp.teamId, isOppTurn)}`}
-                  >
-                    {isTwoLineHeader ? (
-                      <div className="flex flex-col gap-1">
-                        <div className="flex items-center justify-between gap-1.5 min-w-0">
-                          <div className="flex items-center gap-1 min-w-0">
-                            <h2 className="font-display text-sm font-bold text-t-text truncate">
-                              {opp.name}
-                            </h2>
-                            {opp.isAI && (
-                              <span className="text-[10.5px] font-mono-num text-t-text-sub shrink-0">
-                                AI
-                              </span>
-                            )}
-                          </div>
-                          {renderPlayerIconStrip(
-                            opp.id,
-                            opp.visibleIcons,
-                            isLandscapeLayout && is2v2 ? 25 : 22
-                          )}
-                        </div>
-                        {(isLandscapeLayout || !useBoardCompact) && (
-                          <div
-                            className={`${
-                              !isLandscapeLayout ? 'hidden sm:flex' : 'flex'
-                            } flex-wrap items-center gap-1.5 min-w-0`}
-                          >
-                            {scoreBtn}
-                            {achBtn}
-                            {handBtn}
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
-                          <div className="lg:w-[152px] shrink-0 flex items-center gap-1.5 min-w-0">
-                            <h2 className="font-display text-sm font-bold text-t-text truncate">
-                              {opp.name}
-                            </h2>
-                            {opp.isAI && (
-                              <span className="text-[10.5px] font-mono-num text-t-text-sub shrink-0">
-                                AI
-                              </span>
-                            )}
-                          </div>
-                          {scoreBtn}
-                          {achBtn}
-                          {handBtn}
-                        </div>
-                        {renderPlayerIconStrip(opp.id, opp.visibleIcons, 27)}
-                      </div>
-                    )}
-
-                    {/* Opponent 5 Color Stacks */}
-                    <div
-                      className={`grid ${
-                        isLandscapeLayout
-                          ? `grid-cols-5 ${useUltraCompact ? 'gap-0.5' : 'gap-1'}`
-                          : useBoardCompact
-                          ? 'grid-cols-2 gap-1'
-                          : 'grid-cols-2 sm:grid-cols-5 gap-1'
-                      }`}
-                    >
-                      {ALL_COLORS.map((color) => {
-                        const stackHighlighted =
-                          settings.highlightOpponentLastTurn &&
-                          oppHighlights.some(
-                            (h) => (h.kind === 'meld' || h.kind === 'dogma') && h.color === color
-                          );
-                        return (
-                          <ColorStackView
-                            key={color}
-                            stack={opp.board[color]}
-                            ultraCompact={useUltraCompact}
-                            boardCompact={useBoardCompact}
-                            isMobileLayout={!isLandscapeLayout}
-                            colorBlindMode={settings.colorBlindMode}
-                            cardSize={settings.cardSize}
-                            highlightBorder={stackHighlighted}
-                            onInspectStack={(st) =>
-                              setInspectStack({ stack: st, isOwnBoard: false, ownerId: opp.id })
-                            }
-                          />
-                        );
-                      })}
-                      {useBoardCompact && (
-                        <div className={`${compactSixthSlotHeightClass} flex flex-col justify-between gap-1 min-w-0`}>
-                          <div className="grid grid-cols-2 gap-1 min-w-0">
-                            {scoreBtn}
-                            {achBtn}
-                          </div>
-                          {handBtn}
-                        </div>
-                      )}
-                      {!isLandscapeLayout && !useBoardCompact && (
-                        <div className="flex sm:hidden flex-col justify-center gap-1 min-w-0">
-                          <div className="grid grid-cols-2 gap-1 min-w-0">
-                            {scoreBtn}
-                            {achBtn}
-                          </div>
-                          {handBtn}
-                          {renderMobileSupplyLogPair('h-[25px] min-h-[25px]')}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              };
-
               // Clockwise 2v2 desktop seating from bottom-left:
               // BL = Viewer (i), TL = i+1, TR = i+2 (Ally), BR = i+3
               const nextClockwise1 =
@@ -1724,18 +1631,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                   : opponents
                 : opponents;
 
-              const isCombinedMobileView =
-                isCompactCarousel ||
-                (!isLandscapeLayout &&
-                  settings.mobileViewMode !== 'large_swipe' &&
-                  (mobileTab === 'play' || mobileTab === 'opponents'));
-
-              const isMobilePlayView =
-                isCompactCarousel ||
-                (!isLandscapeLayout &&
-                  (mobileTab === 'play' ||
-                    (settings.mobileViewMode !== 'large_swipe' && mobileTab === 'opponents')));
-
+              const isCombinedMobileView = isMobileCarousel && !isSwipeCarousel;
+              const isMobilePlayView = isMobileCarousel;
               const isCompactViewerBoard =
                 !isLandscapeLayout && settings.mobileViewMode === 'compact';
 
@@ -1817,61 +1714,27 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
 
               return (
                 <>
-                  {/* Desktop Top Opponents OR Mobile Large Swipe Rivals Tab */}
-                  {(isLandscapeLayout ||
-                    (settings.mobileViewMode === 'large_swipe' && mobileTab === 'opponents')) && (
+                  {/* Desktop Top Opponents */}
+                  {isLandscapeLayout && (
                     <section
                       className={`grid grid-cols-1 ${
-                        isLandscapeLayout && visibleTopOpponents.length > 1
-                          ? 'grid-cols-2 gap-1.5'
-                          : 'gap-1.5'
+                        visibleTopOpponents.length > 1 ? 'grid-cols-2 gap-1.5' : 'gap-1.5'
                       }`}
                       aria-label="Opponents"
                     >
-                      {!isLandscapeLayout && (
-                        <div className="flex items-center gap-1.5">
-                          {!settings.mobileNavBar && (
-                            <button
-                              type="button"
-                              onClick={() => setMobileTab('play')}
-                              className="min-h-[32px] px-2 rounded-md border border-t-border/20 bg-t-panel text-xs font-medium text-t-text-soft hover:border-t-highlight inline-flex items-center gap-1 cursor-pointer shrink-0"
-                            >
-                              <ChevronLeft className="w-3.5 h-3.5" />
-                              <span>Board</span>
-                            </button>
-                          )}
-                          {visibleTopOpponents.length > 1 &&
-                            visibleTopOpponents.map((opp, idx) => (
-                              <button
-                                key={opp.id}
-                                type="button"
-                                onClick={() => setActiveOpponentIdx(idx)}
-                                className={`flex-1 min-h-[32px] rounded-md px-2 text-xs font-semibold border transition-colors cursor-pointer truncate ${
-                                  idx === safeOpponentIdx
-                                    ? 'bg-t-accent text-t-on-accent border-t-accent'
-                                    : 'bg-t-panel text-t-text-muted border-t-border/20'
-                                }`}
-                              >
-                                {opp.name}
-                              </button>
-                            ))}
-                        </div>
-                      )}
-
-                      {visibleTopOpponents.map((opp, idx) => {
-                        if (!isLandscapeLayout && idx !== safeOpponentIdx) return null;
-                        return renderOtherPlayerCard(
+                      {visibleTopOpponents.map((opp) =>
+                        renderOtherPlayerCard(
                           opp,
-                          isLandscapeLayout && (is2v2 || visibleTopOpponents.length > 1 || isNarrowHorizontal),
+                          is2v2 || visibleTopOpponents.length > 1 || isNarrowHorizontal,
                           false
-                        );
-                      })}
+                        )
+                      )}
                     </section>
                   )}
 
-                  {/* Mobile Compact or Large Vertical All-Opponents Section (above your board) */}
+                  {/* Mobile Compact or Vertical All-Opponents Section (above your board) */}
                   {isCombinedMobileView && opponents.length > 0 && (
-                    <section className="space-y-1" aria-label="Opponents">
+                    <section className="space-y-0.5" aria-label="Opponents">
                       {opponents.map((opp) =>
                         renderOtherPlayerCard(
                           opp,
@@ -1882,48 +1745,46 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                     </section>
                   )}
 
-                  {/* Compact Opponent Summary Strip on Mobile Large Swipe Play Tab */}
-                  {!isLandscapeLayout &&
-                    settings.mobileViewMode === 'large_swipe' &&
-                    mobileTab === 'play' &&
-                    opponents.length > 0 && (
-                      <section className="space-y-1">
-                        {opponents.map((opp, idx) => (
-                          <button
-                            key={opp.id}
-                            type="button"
-                            onClick={() => {
-                              setActiveOpponentIdx(idx);
-                              setMobileTab('opponents');
-                            }}
-                            className={`w-full text-left rounded-lg border px-2 py-1 cursor-pointer space-y-0.5 ${getPlayerPanelSurfaceClass(
-                              opp.teamId,
-                              opp.id === view.currentPlayerId && view.phase === 'playing'
-                            )}`}
-                          >
-                            <div className="flex items-center justify-between gap-1.5 min-w-0">
-                              <strong className="font-sans text-xs text-t-text truncate">
+                  {/* Top Summary Bars on Mobile Swipe Your-Play-Area Pane (resembles Compact/Vertical player header bar) */}
+                  {isSwipeCarousel && swipeOtherPlayers.length > 0 && (
+                    <section className="space-y-0.5" aria-label="Other Players Summary">
+                      {swipeOtherPlayers.map((opp) => (
+                        <button
+                          key={opp.id}
+                          type="button"
+                          onClick={() => navigateMobileTab(`player:${opp.id}`)}
+                          className={`w-full text-left rounded-lg border px-1.5 py-0.5 cursor-pointer ${getPlayerPanelSurfaceClass(
+                            opp.teamId,
+                            opp.id === view.currentPlayerId && view.phase === 'playing'
+                          )}`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5 min-w-0">
+                            <div className="flex items-center gap-1 min-w-0">
+                              <span className="font-display text-sm font-bold text-t-text truncate">
                                 {opp.name}
-                              </strong>
-                              {renderPlayerIconStrip(opp.id, opp.visibleIcons, 22)}
+                              </span>
+                              {opp.isAI && (
+                                <span className="text-[10.5px] font-mono-num text-t-text-sub shrink-0">
+                                  AI
+                                </span>
+                              )}
                             </div>
-                            <div className="font-mono-num text-[10.5px] text-t-text-sub leading-tight">
-                              Score {opp.scoreTotal} ·{' '}
-                              <span className="text-t-text-soft">Ach {opp.achievementCount}</span> · H{' '}
-                              {opp.handCount}
-                            </div>
-                          </button>
-                        ))}
-                      </section>
-                    )}
+                            {renderPlayerIconStrip(opp.id, opp.visibleIcons, 22)}
+                          </div>
+                        </button>
+                      ))}
+                    </section>
+                  )}
 
                   {/* Active Viewer (and Ally side-by-side in Desktop 2v2) + Hand */}
                   {(isLandscapeLayout || isMobilePlayView) && (
-                    <div className="space-y-1">
+                    <div className={!isLandscapeLayout ? 'space-y-0.5' : 'space-y-1'}>
                       <div
                         className={
                           isLandscapeLayout && is2v2 && nextClockwise3
                             ? 'grid grid-cols-2 gap-1.5'
+                            : !isLandscapeLayout
+                            ? 'space-y-0.5'
                             : 'space-y-1'
                         }
                       >
@@ -1938,7 +1799,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                               data-team={viewerTeamId}
                               className={`rounded-lg border ${
                                 !isLandscapeLayout
-                                  ? 'px-1.5 py-1 space-y-1'
+                                  ? 'px-1 py-0.5 space-y-0.5'
                                   : isViewerUltraCompact
                                   ? 'px-1.5 py-1 space-y-1'
                                   : 'px-2.5 py-1.5 space-y-1.5'
@@ -1949,7 +1810,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                               aria-label="Your Civilization"
                             >
                               {isTwoLineHeader ? (
-                                <div className="flex flex-col gap-1">
+                                <div className={`flex flex-col ${!isLandscapeLayout ? 'gap-0.5' : 'gap-1'}`}>
                                   <div className="flex items-center justify-between gap-1.5 min-w-0">
                                     <div className="flex items-center gap-1 min-w-0">
                                       <h2 className="font-display text-sm sm:text-[15px] font-bold text-t-text truncate">
@@ -2011,7 +1872,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                     ? `grid-cols-5 ${isViewerUltraCompact ? 'gap-0.5' : 'gap-1'}`
                                     : isCompactMobile
                                     ? 'grid-cols-2 gap-1'
-                                    : 'grid-cols-2 sm:grid-cols-5 gap-1'
+                                    : 'grid-cols-2 sm:grid-cols-5 gap-x-1 gap-y-0.5'
                                 }`}
                               >
                                 {ALL_COLORS.map((color) => {
@@ -2037,7 +1898,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                       dogmaSelectMode={actionMode === 'dogma'}
                                       confirmOverlay={isConfirmingDogma}
                                       colorBlindMode={settings.colorBlindMode}
-                                      cardSize={settings.cardSize}
+                                      cardSize={settings.textSize}
+                                      textSize={settings.textSize}
                                       onInspectStack={(st) => {
                                         if (actionMode === 'meld') {
                                           setActionMode('none');
@@ -2105,14 +1967,14 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                       </div>
                                     ) : (
                                       renderMobileSupplyLogPair(
-                                        settings.cardSize === 'large'
+                                        settings.textSize === 'large'
                                           ? 'h-[34px] min-h-[34px]'
-                                          : settings.cardSize === 'medium'
+                                          : settings.textSize === 'medium'
                                           ? 'h-[30px] min-h-[30px]'
                                           : 'h-[25px] min-h-[25px]',
-                                        settings.cardSize === 'large'
+                                        settings.textSize === 'large'
                                           ? 'text-[12.5px]'
-                                          : settings.cardSize === 'medium'
+                                          : settings.textSize === 'medium'
                                           ? 'text-[11.5px]'
                                           : 'text-[10.5px]'
                                       )
@@ -2143,7 +2005,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                       {!isAllAI && (
                         <section
                           ref={handSectionRef}
-                          className="rounded-lg border px-1.5 sm:px-2.5 py-1 sm:py-1.5 space-y-0.5 sm:space-y-1 bg-t-surface/95 border-t-border/25"
+                          className="rounded-lg border px-1.5 sm:px-2.5 py-0.5 sm:py-1.5 space-y-0.5 sm:space-y-1 bg-t-surface/95 border-t-border/25"
                           aria-label="Viewer Hand"
                         >
                           <div className="flex items-center justify-between gap-2 min-h-[24px]">
@@ -2249,6 +2111,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                       confirmOverlay={isConfirmingMeld}
                                       colorBlindMode={settings.colorBlindMode}
                                       cardSize={settings.cardSize}
+                                      textSize={settings.textSize}
                                       selectable={
                                         (actionMode === 'meld' && canActOnTurn) ||
                                         (isSetupMeldReady && setupMeldMode)
@@ -2331,13 +2194,10 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
               );
             })()}
 
-            {/* Portrait Chronicle Tab Content (non-carousel mobile modes) */}
-            {!isLandscapeLayout && !isCompactCarousel && mobileTab === 'chronicle' &&
-              renderMobileChronicleCard(false)}
           </div>
 
-          {/* Compact Carousel Pane 1 Footer: Portrait Thumb-Zone Action Dock */}
-          {isCompactCarousel && renderPortraitActionDock(false)}
+          {/* Mobile Carousel Pane 1 Footer: Portrait Thumb-Zone Action Dock */}
+          {isMobileCarousel && renderPortraitActionDock(false)}
 
           {/* Desktop Action Bar (Gameover / Prompt Inspect Return / Setup / Playing) */}
           {isLandscapeLayout && (
@@ -2501,8 +2361,23 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
           )}
         </div>
 
-        {/* Compact Carousel Pane 2 (Right): Chronicle / AI Log */}
-        {isCompactCarousel && (
+        {/* Mobile Swipe Mode Middle Panes: Opponent #1, Ally (2v2), Opponent #2 */}
+        {isSwipeCarousel &&
+          swipeOtherPlayers.map((opp) => (
+            <div
+              key={opp.id}
+              data-testid={`carousel-pane-player-${opp.id}`}
+              className="w-full shrink-0 snap-start snap-always h-full flex flex-col min-h-0"
+            >
+              <div className="flex-1 min-h-0 overflow-y-auto px-1 sm:px-3 py-0.5 space-y-1">
+                {renderOtherPlayerCard(opp, false, false)}
+              </div>
+              {renderPortraitActionDock(false)}
+            </div>
+          ))}
+
+        {/* Mobile Carousel Right Pane: Chronicle / AI Log */}
+        {isMobileCarousel && (
           <div
             ref={mobileChronicleScrollRef}
             data-testid="carousel-pane-chronicle"
@@ -2579,12 +2454,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
         )}
       </div>
 
-      {/* Portrait Thumb-Zone Action Dock (fixed for non-carousel mobile modes; hidden on Decks & Log) */}
-      {!isLandscapeLayout &&
-        !isCompactCarousel &&
-        mobileTab !== 'supply' &&
-        mobileTab !== 'chronicle' &&
-        renderPortraitActionDock(true)}
+      {/* Portrait Dogma Choice / Victory handled via modals */}
 
       {/* Dogma Choice Prompt Modal */}
       <DogmaPromptModal

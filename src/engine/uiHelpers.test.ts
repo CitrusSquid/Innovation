@@ -30,6 +30,7 @@ import {
   flushPendingDogmaNotice,
   formatMatchChronicleText,
   getSortedSpecialAchievements,
+  getSwipeModeOtherPlayers,
   getZeroSelectionSkipLabels,
   groupLogEntries,
   PendingDogmaNoticeTracker,
@@ -884,4 +885,73 @@ test('colorScheme defaults to classic, lists all schemes, and validates persiste
       (globalThis as { window?: unknown }).window = prevWindow;
     }
   }
+});
+
+test('textSize and cardSize persist independently and legacy cardSize migrates textSize', () => {
+  assert.equal(DEFAULT_SETTINGS.textSize, 'small');
+  assert.equal(DEFAULT_SETTINGS.cardSize, 'small');
+
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const store = new Map<string, string>();
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+    },
+  };
+  try {
+    saveSettings({ ...DEFAULT_SETTINGS, textSize: 'large', cardSize: 'small' });
+    const loaded = loadSettings();
+    assert.equal(loaded.textSize, 'large');
+    assert.equal(loaded.cardSize, 'small');
+
+    // Legacy settings without textSize inherit saved cardSize
+    store.set('innovation_4e_settings_v1', JSON.stringify({ cardSize: 'medium' }));
+    const migrated = loadSettings();
+    assert.equal(migrated.cardSize, 'medium');
+    assert.equal(migrated.textSize, 'medium');
+
+    // Invalid explicit textSize falls back to default
+    store.set(
+      'innovation_4e_settings_v1',
+      JSON.stringify({ cardSize: 'large', textSize: 'huge' })
+    );
+    const invalidFallback = loadSettings();
+    assert.equal(invalidFallback.cardSize, 'large');
+    assert.equal(invalidFallback.textSize, 'small');
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
+});
+
+test('getSwipeModeOtherPlayers orders clockwise: Opponent 1, Ally (2v2), Opponent 2', () => {
+  assert.deepEqual(
+    getSwipeModeOtherPlayers([{ id: 'p0' }, { id: 'p1' }], 'p0').map((p) => p.id),
+    ['p1']
+  );
+  assert.deepEqual(
+    getSwipeModeOtherPlayers([{ id: 'p0' }, { id: 'p1' }, { id: 'p2' }], 'p0').map((p) => p.id),
+    ['p1', 'p2']
+  );
+  // 2v2: p0 + p2 vs p1 + p3 -> clockwise from p0 is Opp #1 (p1), Ally (p2), Opp #2 (p3)
+  assert.deepEqual(
+    getSwipeModeOtherPlayers(
+      [{ id: 'p0' }, { id: 'p1' }, { id: 'p2' }, { id: 'p3' }],
+      'p0'
+    ).map((p) => p.id),
+    ['p1', 'p2', 'p3']
+  );
+  assert.deepEqual(
+    getSwipeModeOtherPlayers(
+      [{ id: 'p0' }, { id: 'p1' }, { id: 'p2' }, { id: 'p3' }],
+      'p2'
+    ).map((p) => p.id),
+    ['p3', 'p0', 'p1']
+  );
 });

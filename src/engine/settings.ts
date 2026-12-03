@@ -15,6 +15,7 @@ export interface AppSettings {
   showOpponentMoves: ShowOpponentMovesMode;
   highlightOpponentLastTurn: boolean;
   achievementPopups: boolean;
+  textSize: CardSizeMode;
   cardSize: CardSizeMode;
   colorScheme: ColorSchemeId;
   expandedHand: boolean;
@@ -33,6 +34,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showOpponentMoves: 'dogma',
   highlightOpponentLastTurn: true,
   achievementPopups: true,
+  textSize: 'small',
   cardSize: 'small',
   colorScheme: 'classic',
   expandedHand: false,
@@ -56,6 +58,18 @@ export function loadSettings(): AppSettings {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    const parsedCardSize: CardSizeMode =
+      parsed.cardSize === 'small' || parsed.cardSize === 'medium' || parsed.cardSize === 'large'
+        ? parsed.cardSize
+        : DEFAULT_SETTINGS.cardSize;
+    const parsedTextSize: CardSizeMode =
+      parsed.textSize === undefined
+        ? parsedCardSize
+        : parsed.textSize === 'small' ||
+          parsed.textSize === 'medium' ||
+          parsed.textSize === 'large'
+        ? parsed.textSize
+        : DEFAULT_SETTINGS.textSize;
     return {
       autoEndTurn: typeof parsed.autoEndTurn === 'boolean' ? parsed.autoEndTurn : DEFAULT_SETTINGS.autoEndTurn,
       showOpponentMoves:
@@ -72,10 +86,8 @@ export function loadSettings(): AppSettings {
         typeof parsed.achievementPopups === 'boolean'
           ? parsed.achievementPopups
           : DEFAULT_SETTINGS.achievementPopups,
-      cardSize:
-        parsed.cardSize === 'small' || parsed.cardSize === 'medium' || parsed.cardSize === 'large'
-          ? parsed.cardSize
-          : DEFAULT_SETTINGS.cardSize,
+      textSize: parsedTextSize,
+      cardSize: parsedCardSize,
       colorScheme:
         parsed.colorScheme === 'classic' ||
         parsed.colorScheme === 'obsidian' ||

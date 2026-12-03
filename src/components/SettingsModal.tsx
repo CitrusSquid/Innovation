@@ -347,7 +347,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
 
               <SegmentedRow<CardSizeMode>
-                label="Card Size"
+                label="Text Size"
+                value={settings.textSize}
+                options={[
+                  { value: 'small', label: 'Small' },
+                  { value: 'medium', label: 'Medium' },
+                  { value: 'large', label: 'Large' },
+                ]}
+                onChange={(next) => onUpdateSettings({ textSize: next })}
+              />
+
+              <SegmentedRow<CardSizeMode>
+                label="Hand Card Size"
                 value={settings.cardSize}
                 options={[
                   { value: 'small', label: 'Small' },
