@@ -753,18 +753,26 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   const isCompactHand = mobileHandCompact;
   const handContainerHeightClass = isCompactHand
     ? settings.expandedHand
-      ? 'min-h-[66px] max-h-[180px]'
+      ? settings.cardSize === 'large'
+        ? 'min-h-[86px] max-h-[240px]'
+        : settings.cardSize === 'medium'
+        ? 'min-h-[76px] max-h-[210px]'
+        : 'min-h-[66px] max-h-[180px]'
+      : settings.cardSize === 'large'
+      ? 'h-[86px] sm:h-[94px]'
+      : settings.cardSize === 'medium'
+      ? 'h-[76px] sm:h-[82px]'
       : 'h-[66px] sm:h-[70px]'
     : settings.expandedHand
     ? settings.cardSize === 'large'
-      ? 'h-[404px] sm:h-[428px]'
+      ? 'h-[476px] sm:h-[514px]'
       : settings.cardSize === 'medium'
-      ? 'h-[372px] sm:h-[396px]'
+      ? 'h-[408px] sm:h-[436px]'
       : 'h-[346px] sm:h-[364px]'
     : settings.cardSize === 'large'
-    ? 'h-[196px] sm:h-[208px]'
+    ? 'h-[234px] sm:h-[254px]'
     : settings.cardSize === 'medium'
-    ? 'h-[180px] sm:h-[190px]'
+    ? 'h-[198px] sm:h-[214px]'
     : 'h-[168px] sm:h-[178px]';
 
   const standardAchieveAges: Age[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -925,7 +933,15 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     counts: Record<FunctionalIcon, number>,
     size: number
   ) => (
-    <div className="flex items-center gap-1 sm:gap-2 shrink-0 text-[11px] sm:text-[11.5px] font-mono-num">
+    <div
+      className={`flex items-center ${
+        isLandscapeLayout
+          ? is2v2
+            ? 'gap-1.5 text-xs'
+            : 'gap-2.5 text-[13px]'
+          : 'gap-[3px] sm:gap-1.5 text-[11.5px] sm:text-xs'
+      } shrink-0 font-mono-num`}
+    >
       {ALL_FUNCTIONAL_ICONS.map((ic) => {
         let dogmaBoxClass = '';
         if (previewDogmaCard && ic === previewDogmaCard.featuredIcon) {
@@ -946,7 +962,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
           <span
             key={ic}
             title={`${iconLabels[ic]}: ${counts[ic]}`}
-            className={`inline-flex items-center gap-0.5 ${getIconLeaderColorClass(
+            className={`inline-flex items-center ${
+              isLandscapeLayout ? 'gap-1' : 'gap-[1px] sm:gap-0.5'
+            } ${getIconLeaderColorClass(
               view,
               playerId,
               ic
@@ -1383,7 +1401,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
         onTouchEnd={handleTouchEnd}
         className={
           isCompactCarousel
-            ? 'flex-1 min-h-0 w-full flex flex-row overflow-x-auto snap-x snap-mandatory scroll-smooth'
+            ? 'flex-1 min-h-0 w-full flex flex-row overflow-x-auto snap-x snap-mandatory'
             : `flex-1 min-h-0 max-w-[2360px] w-full mx-auto ${
                 isLandscapeLayout
                   ? is2v2 || opponents.length > 1
@@ -1428,13 +1446,34 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
             {(() => {
               const isTwoLineHeader = !isLandscapeLayout || is2v2;
               const isMobileInSixthSlot = !isLandscapeLayout;
+              const compactSixthSlotHeightClass =
+                settings.cardSize === 'large'
+                  ? 'h-[94px]'
+                  : settings.cardSize === 'medium'
+                  ? 'h-[74px]'
+                  : 'h-[56px]';
+              const compactSixthBtnSizingClass =
+                settings.cardSize === 'large'
+                  ? 'h-[44px] min-h-[44px] py-0 leading-none w-full min-w-0 px-1 text-[12.5px] truncate'
+                  : settings.cardSize === 'medium'
+                  ? 'h-[34px] min-h-[34px] py-0 leading-none w-full min-w-0 px-1 text-[11.5px] truncate'
+                  : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate';
+              const compactSixthNavBtnClass =
+                settings.cardSize === 'large'
+                  ? 'h-[44px] min-h-[44px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[12px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center truncate'
+                  : settings.cardSize === 'medium'
+                  ? 'h-[34px] min-h-[34px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[11px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center truncate'
+                  : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[10px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center truncate';
 
-              const renderMobileSupplyLogPair = (heightClass: string) => (
+              const renderMobileSupplyLogPair = (
+                heightClass: string,
+                textClass = 'text-[10.5px]'
+              ) => (
                 <div className="grid grid-cols-2 gap-1 min-w-0">
                   <button
                     type="button"
                     onClick={() => navigateMobileTab('supply')}
-                    className={`${heightClass} w-full min-w-0 px-1 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[10.5px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center truncate`}
+                    className={`${heightClass} w-full min-w-0 px-1 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num ${textClass} text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center truncate`}
                     title="View Decks & Achievements"
                   >
                     Decks
@@ -1442,7 +1481,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                   <button
                     type="button"
                     onClick={() => navigateMobileTab('chronicle')}
-                    className={`${heightClass} w-full min-w-0 px-1 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[10.5px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center truncate`}
+                    className={`${heightClass} w-full min-w-0 px-1 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num ${textClass} text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center truncate`}
                     title="View Match Log"
                   >
                     Log
@@ -1466,7 +1505,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
 
                 const useSixthSlotMobile = !isLandscapeLayout;
                 const btnSizingClass = useSixthSlotMobile
-                  ? 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate'
+                  ? useBoardCompact
+                    ? compactSixthBtnSizingClass
+                    : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate'
                   : 'min-h-[26px] min-w-[66px] py-0.5 px-2 text-[11px]';
 
                 const revealedTag =
@@ -1503,7 +1544,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                     }
                     className={`${
                       useSixthSlotMobile
-                        ? 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate'
+                        ? useBoardCompact
+                          ? compactSixthBtnSizingClass
+                          : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate'
                         : 'min-h-[26px] min-w-[56px] py-0.5 px-2 text-[11px]'
                     } rounded border bg-[#1C1714] font-mono-num text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center ${
                       achievedLastTurn ? 'border-[#E5B842]/55' : 'border-[#D9C7A3]/20'
@@ -1530,7 +1573,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                     }
                     className={`${
                       useSixthSlotMobile
-                        ? 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1.5 text-[10.5px] truncate text-center'
+                        ? useBoardCompact
+                          ? compactSixthBtnSizingClass
+                          : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1.5 text-[10.5px] truncate text-center'
                         : 'min-h-[26px] py-0.5 px-2 text-[11px]'
                     } rounded border bg-[#1C1714] font-mono-num text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer ${
                       drewLastTurn ? 'border-[#E5B842]/55' : 'border-[#D9C7A3]/20'
@@ -1556,8 +1601,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                   >
                     {isTwoLineHeader ? (
                       <div className="flex flex-col gap-1">
-                        <div className="flex items-center justify-between gap-2 min-w-0">
-                          <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="flex items-center justify-between gap-1.5 min-w-0">
+                          <div className="flex items-center gap-1 min-w-0">
                             <h2 className="font-display text-sm font-bold text-[#F5EFE2] truncate">
                               {opp.name}
                             </h2>
@@ -1570,7 +1615,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                           {renderPlayerIconStrip(
                             opp.id,
                             opp.visibleIcons,
-                            isLandscapeLayout && is2v2 ? 19 : 17
+                            isLandscapeLayout && is2v2 ? 25 : 22
                           )}
                         </div>
                         {(isLandscapeLayout || !useBoardCompact) && (
@@ -1602,7 +1647,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                           {achBtn}
                           {handBtn}
                         </div>
-                        {renderPlayerIconStrip(opp.id, opp.visibleIcons, 19)}
+                        {renderPlayerIconStrip(opp.id, opp.visibleIcons, 27)}
                       </div>
                     )}
 
@@ -1628,6 +1673,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                             stack={opp.board[color]}
                             ultraCompact={useUltraCompact}
                             boardCompact={useBoardCompact}
+                            isMobileLayout={!isLandscapeLayout}
                             colorBlindMode={settings.colorBlindMode}
                             cardSize={settings.cardSize}
                             highlightBorder={stackHighlighted}
@@ -1638,7 +1684,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                         );
                       })}
                       {useBoardCompact && (
-                        <div className="h-[56px] flex flex-col justify-between gap-1 min-w-0">
+                        <div className={`${compactSixthSlotHeightClass} flex flex-col justify-between gap-1 min-w-0`}>
                           <div className="grid grid-cols-2 gap-1 min-w-0">
                             {scoreBtn}
                             {achBtn}
@@ -1705,7 +1751,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                   }
                   className={`${
                     isMobileInSixthSlot
-                      ? 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate'
+                      ? isCompactViewerBoard
+                        ? compactSixthBtnSizingClass
+                        : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate'
                       : 'min-h-[26px] min-w-[66px] py-0.5 px-2 text-[11px]'
                   } inline-flex items-center justify-center rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer`}
                   title="Inspect your score pile"
@@ -1726,7 +1774,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                   }
                   className={`${
                     isMobileInSixthSlot
-                      ? 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate'
+                      ? isCompactViewerBoard
+                        ? compactSixthBtnSizingClass
+                        : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate'
                       : 'min-h-[26px] min-w-[56px] py-0.5 px-2 text-[11px]'
                   } inline-flex items-center justify-center rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer`}
                   title="Inspect claimed achievements"
@@ -1751,7 +1801,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                   }
                   className={`${
                     isMobileInSixthSlot
-                      ? 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1.5 text-[10.5px] truncate text-center'
+                      ? isCompactViewerBoard
+                        ? compactSixthBtnSizingClass
+                        : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1.5 text-[10.5px] truncate text-center'
                       : 'min-h-[26px] py-0.5 px-2 text-[11px]'
                   } rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer`}
                   title={`Inspect ${view.viewer.name}'s hand`}
@@ -1849,11 +1901,11 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                               opp.id === view.currentPlayerId && view.phase === 'playing'
                             )}`}
                           >
-                            <div className="flex items-center justify-between gap-2 min-w-0">
+                            <div className="flex items-center justify-between gap-1.5 min-w-0">
                               <strong className="font-sans text-xs text-[#F5EFE2] truncate">
                                 {opp.name}
                               </strong>
-                              {renderPlayerIconStrip(opp.id, opp.visibleIcons, 17)}
+                              {renderPlayerIconStrip(opp.id, opp.visibleIcons, 22)}
                             </div>
                             <div className="font-mono-num text-[10.5px] text-[#C8B9A6] leading-tight">
                               Score {opp.scoreTotal} ·{' '}
@@ -1898,8 +1950,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                             >
                               {isTwoLineHeader ? (
                                 <div className="flex flex-col gap-1">
-                                  <div className="flex items-center justify-between gap-2 min-w-0">
-                                    <div className="flex items-center gap-1.5 min-w-0">
+                                  <div className="flex items-center justify-between gap-1.5 min-w-0">
+                                    <div className="flex items-center gap-1 min-w-0">
                                       <h2 className="font-display text-sm sm:text-[15px] font-bold text-[#F5EFE2] truncate">
                                         {view.viewer.name}
                                       </h2>
@@ -1912,7 +1964,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                     {renderPlayerIconStrip(
                                       view.viewer.id,
                                       view.viewer.visibleIcons,
-                                      isLandscapeLayout && is2v2 ? 19 : 17
+                                      isLandscapeLayout && is2v2 ? 25 : 22
                                     )}
                                   </div>
                                   {(isLandscapeLayout || !isCompactMobile) && (
@@ -1947,7 +1999,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                   {renderPlayerIconStrip(
                                     view.viewer.id,
                                     view.viewer.visibleIcons,
-                                    20
+                                    27
                                   )}
                                 </div>
                               )}
@@ -1980,6 +2032,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                       stack={view.viewer.board[color]}
                                       ultraCompact={isViewerUltraCompact}
                                       boardCompact={isCompactMobile}
+                                      isMobileLayout={!isLandscapeLayout}
                                       canDogma={canDogma}
                                       dogmaSelectMode={actionMode === 'dogma'}
                                       confirmOverlay={isConfirmingDogma}
@@ -2025,7 +2078,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                   );
                                 })}
                                 {isCompactMobile && (
-                                  <div className="h-[56px] flex flex-col justify-between gap-1 min-w-0">
+                                  <div className={`${compactSixthSlotHeightClass} flex flex-col justify-between gap-1 min-w-0`}>
                                     <div className="grid grid-cols-2 gap-1 min-w-0">
                                       {viewerScoreBtn}
                                       {viewerAchBtn}
@@ -2036,7 +2089,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                         <button
                                           type="button"
                                           onClick={() => navigateMobileTab('supply')}
-                                          className="h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[10px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center truncate"
+                                          className={compactSixthNavBtnClass}
                                           title="View Decks & Achievements"
                                         >
                                           Decks
@@ -2044,14 +2097,25 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                         <button
                                           type="button"
                                           onClick={() => navigateMobileTab('chronicle')}
-                                          className="h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[10px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center truncate"
+                                          className={compactSixthNavBtnClass}
                                           title="View Match Log"
                                         >
                                           Log
                                         </button>
                                       </div>
                                     ) : (
-                                      renderMobileSupplyLogPair('h-[25px] min-h-[25px]')
+                                      renderMobileSupplyLogPair(
+                                        settings.cardSize === 'large'
+                                          ? 'h-[44px] min-h-[44px]'
+                                          : settings.cardSize === 'medium'
+                                          ? 'h-[34px] min-h-[34px]'
+                                          : 'h-[25px] min-h-[25px]',
+                                        settings.cardSize === 'large'
+                                          ? 'text-[12.5px]'
+                                          : settings.cardSize === 'medium'
+                                          ? 'text-[11.5px]'
+                                          : 'text-[10.5px]'
+                                      )
                                     )}
                                   </div>
                                 )}
@@ -2153,7 +2217,11 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                 onPointerLeave={onHandPointerUp}
                                 className={`${
                                   isCompactHand && settings.expandedHand
-                                    ? 'max-h-[180px]'
+                                    ? settings.cardSize === 'large'
+                                      ? 'max-h-[240px]'
+                                      : settings.cardSize === 'medium'
+                                      ? 'max-h-[210px]'
+                                      : 'max-h-[180px]'
                                     : 'h-full'
                                 } ${
                                   settings.expandedHand
@@ -2177,6 +2245,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                       compact
                                       handCompact={isCompactHand}
                                       hideHexagonInHandCompact={!isLandscapeLayout}
+                                      isMobileLayout={!isLandscapeLayout}
                                       confirmOverlay={isConfirmingMeld}
                                       colorBlindMode={settings.colorBlindMode}
                                       cardSize={settings.cardSize}

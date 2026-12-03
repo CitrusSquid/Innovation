@@ -175,7 +175,9 @@ const ExposedIconsStrip: React.FC<{
   const renderSummaryItem = (item: ExposedIconSummaryItem, idx: number) => (
     <span
       key={`${item.icon}_sum_${idx}`}
-      className="inline-flex items-center gap-[1px] font-mono-num text-[9.5px] font-semibold text-[#F5EFE2] shrink-0 leading-none"
+      className={`inline-flex items-center gap-[1px] font-mono-num ${
+        iconSize >= 18 ? 'text-[10.5px]' : 'text-[9.5px]'
+      } font-semibold text-[#F5EFE2] shrink-0 leading-none`}
     >
       <IconGlyph slot={item.icon} size={iconSize} className="shrink-0" />
       {item.count > 1 && <span>{item.count}</span>}
@@ -188,7 +190,8 @@ const ExposedIconsStrip: React.FC<{
   return (
     <div
       ref={containerRef}
-      className={`relative flex-1 min-w-0 h-[16px] flex items-center ${
+      style={{ height: Math.max(16, iconSize) }}
+      className={`relative flex-1 min-w-0 flex items-center ${
         displayState.mode === 'summary' ? 'gap-[2px]' : 'gap-[1px]'
       } overflow-hidden`}
     >
@@ -264,14 +267,29 @@ export const AbilityRows: React.FC<{
   mode?: 'board' | 'hand' | 'full';
   cardSize?: CardSizeMode;
   ultraCompact?: boolean;
-}> = ({ abilities, defId, color, mode = 'full', cardSize = 'small', ultraCompact = false }) => {
+  isMobileLayout?: boolean;
+}> = ({
+  abilities,
+  defId,
+  color,
+  mode = 'full',
+  cardSize = 'small',
+  ultraCompact = false,
+  isMobileLayout = false,
+}) => {
   const { formatText } = useIconNaming();
 
   if (abilities.length === 0) {
     const isDense = mode !== 'full';
+    const denseEmptyTextClass =
+      cardSize === 'large'
+        ? 'text-[13.5px] leading-tight'
+        : cardSize === 'medium'
+        ? 'text-[11.5px] leading-tight'
+        : 'text-[9.5px] leading-tight';
     return (
       <div className="w-full flex flex-col justify-between h-full text-[#6E6053]">
-        <span className={isDense ? 'text-[9.5px] leading-tight' : 'text-xs leading-snug'}>
+        <span className={isDense ? denseEmptyTextClass : 'text-xs leading-snug'}>
           {isDense ? 'No dogma effect' : 'No dogma effects.'}
         </span>
         {!isDense && (
@@ -291,13 +309,13 @@ export const AbilityRows: React.FC<{
     if (mode === 'hand') {
       if (cardSize === 'large') {
         if (count >= 3) return 'line-clamp-2';
-        if (count === 2) return 'line-clamp-4';
+        if (count === 2) return 'line-clamp-3 sm:line-clamp-4';
         return 'line-clamp-8';
       }
       if (cardSize === 'medium') {
         if (count >= 3) return 'line-clamp-2';
         if (count === 2) return 'line-clamp-3';
-        return 'line-clamp-8';
+        return 'line-clamp-7 sm:line-clamp-8';
       }
       if (count >= 3) return 'line-clamp-2';
       if (count === 2) return 'line-clamp-3';
@@ -306,27 +324,53 @@ export const AbilityRows: React.FC<{
     // mode === 'board'
     if (cardSize === 'large') {
       if (count >= 3) return ultraCompact ? 'line-clamp-1' : 'line-clamp-2';
-      if (count === 2) return 'line-clamp-3';
-      return 'line-clamp-6';
+      if (count === 2) return ultraCompact ? 'line-clamp-2 sm:line-clamp-3' : 'line-clamp-3';
+      return ultraCompact ? 'line-clamp-6' : 'line-clamp-7';
     }
     if (cardSize === 'medium') {
-      if (count >= 3) return ultraCompact ? 'line-clamp-1' : 'line-clamp-2';
+      if (count >= 3) return ultraCompact ? 'line-clamp-1' : 'line-clamp-1 sm:line-clamp-2';
       if (count === 2) return ultraCompact ? 'line-clamp-2' : 'line-clamp-3';
-      return 'line-clamp-6';
+      return ultraCompact ? 'line-clamp-5 sm:line-clamp-6' : 'line-clamp-6';
     }
     if (count >= 3) return 'line-clamp-1';
     if (count === 2) return 'line-clamp-2';
     return 'line-clamp-5';
   };
 
-  const denseTextClass =
-    cardSize === 'large'
-      ? 'px-1.5 py-0.5 gap-1.5 text-[10.5px] leading-[1.22]'
+  const densePaddingClass = ultraCompact
+    ? 'px-0.5 py-[1px] gap-0.5'
+    : isMobileLayout
+    ? 'px-0.5 py-[1px] gap-0.5'
+    : 'px-1 py-0.5 gap-1';
+  const denseTextClass = ultraCompact
+    ? cardSize === 'large'
+      ? `${densePaddingClass} text-[12px] sm:text-[12.5px] leading-[1.18]`
       : cardSize === 'medium'
-      ? 'px-1 py-0.5 gap-1 text-[9.8px] leading-[1.2]'
-      : 'px-1 py-0.5 gap-1 text-[9px] sm:text-[9.5px] leading-[1.18]';
+      ? `${densePaddingClass} text-[10.5px] sm:text-[11px] leading-[1.18]`
+      : `${densePaddingClass} text-[9px] sm:text-[9.5px] leading-[1.16]`
+    : cardSize === 'large'
+    ? `${densePaddingClass} text-[13.5px] sm:text-[14px] leading-[1.2]`
+    : cardSize === 'medium'
+    ? `${densePaddingClass} text-[11.5px] sm:text-[12px] leading-[1.18]`
+    : `${densePaddingClass} text-[9px] sm:text-[9.5px] leading-[1.16]`;
 
-  const denseGlyphSize = cardSize === 'large' ? 14 : cardSize === 'medium' ? 13 : 12;
+  const denseGlyphSize = ultraCompact
+    ? cardSize === 'large'
+      ? 15
+      : cardSize === 'medium'
+      ? 13
+      : 11
+    : isMobileLayout
+    ? cardSize === 'large'
+      ? 20
+      : cardSize === 'medium'
+      ? 17
+      : 14
+    : cardSize === 'large'
+    ? 17
+    : cardSize === 'medium'
+    ? 14
+    : 12;
   const clampClass = getLineClampClass();
 
   return (
@@ -350,17 +394,24 @@ export const AbilityRows: React.FC<{
               size={isDense ? denseGlyphSize : 18}
               className="shrink-0 mt-[1px]"
             />
-            <span className={`min-w-0 flex-1 ${clampClass}`}>
-              {ab.isDemand ? (
-                <>
-                  <strong className="font-bold tracking-wide text-[#F6C945] mr-1">
-                    I DEMAND
-                  </strong>
-                  <span>{demandBody}</span>
-                </>
-              ) : (
-                <span>{displayText}</span>
-              )}
+            <span className="min-w-0 flex-1">
+              <span className={`break-words ${clampClass || 'block'}`}>
+                {ab.isDemand ? (
+                  <>
+                    <strong
+                      className={`font-bold text-[#F6C945] ${
+                        isDense ? '' : 'tracking-wide mr-0.5'
+                      }`}
+                    >
+                      I DEMAND
+                    </strong>
+                    {' '}
+                    <span>{demandBody}</span>
+                  </>
+                ) : (
+                  <span>{displayText}</span>
+                )}
+              </span>
             </span>
           </div>
         );
@@ -374,6 +425,7 @@ export const CardTile: React.FC<{
   compact?: boolean;
   handCompact?: boolean;
   hideHexagonInHandCompact?: boolean;
+  isMobileLayout?: boolean;
   selected?: boolean;
   selectable?: boolean;
   disabled?: boolean;
@@ -389,6 +441,7 @@ export const CardTile: React.FC<{
   compact = false,
   handCompact = false,
   hideHexagonInHandCompact = false,
+  isMobileLayout = false,
   selected = false,
   selectable = false,
   disabled = false,
@@ -405,27 +458,72 @@ export const CardTile: React.FC<{
   if (compact) {
     const isNarrowMobileCompactHand = handCompact && hideHexagonInHandCompact;
     const widthClass = isNarrowMobileCompactHand
-      ? 'w-[110px]'
+      ? cardSize === 'large'
+        ? 'w-[156px]'
+        : cardSize === 'medium'
+        ? 'w-[132px]'
+        : 'w-[110px]'
       : handCompact
-      ? 'w-[140px] sm:w-[152px]'
+      ? cardSize === 'large'
+        ? 'w-[200px] sm:w-[222px]'
+        : cardSize === 'medium'
+        ? 'w-[168px] sm:w-[186px]'
+        : 'w-[140px] sm:w-[152px]'
       : cardSize === 'large'
-      ? 'w-[178px] sm:w-[196px]'
+      ? 'w-[208px] sm:w-[234px]'
       : cardSize === 'medium'
-      ? 'w-[162px] sm:w-[176px]'
+      ? 'w-[174px] sm:w-[194px]'
       : 'w-[146px] sm:w-[158px]';
     const bodyHeightClass =
       cardSize === 'large'
-        ? 'h-[126px] sm:h-[136px]'
+        ? 'h-[156px] sm:h-[170px]'
         : cardSize === 'medium'
-        ? 'h-[112px] sm:h-[120px]'
+        ? 'h-[126px] sm:h-[136px]'
         : 'h-[100px] sm:h-[108px]';
     const iconSize = handCompact
-      ? 19
+      ? isMobileLayout
+        ? cardSize === 'large'
+          ? 31
+          : cardSize === 'medium'
+          ? 27
+          : 23
+        : cardSize === 'large'
+        ? 27
+        : cardSize === 'medium'
+        ? 23
+        : 19
+      : isMobileLayout
+      ? cardSize === 'large'
+        ? 30
+        : cardSize === 'medium'
+        ? 26
+        : 23
       : cardSize === 'large'
-      ? 23
+      ? 25
       : cardSize === 'medium'
-      ? 20
+      ? 22
       : 19;
+    const headerTitleClass =
+      cardSize === 'large'
+        ? 'text-[15px] sm:text-[15.5px]'
+        : cardSize === 'medium'
+        ? 'text-[13px] sm:text-[13.5px]'
+        : 'text-[11px] sm:text-xs';
+    const headerAgeClass =
+      cardSize === 'large'
+        ? 'text-xs'
+        : cardSize === 'medium'
+        ? 'text-[11px]'
+        : 'text-[10px]';
+    const tlColClass = isMobileLayout
+      ? cardSize === 'large'
+        ? 'w-[34px] pt-0.5 px-0'
+        : cardSize === 'medium'
+        ? 'w-[30px] pt-0.5 px-0'
+        : 'w-[26px] pt-0.5 px-0'
+      : cardSize === 'large'
+      ? 'w-8 sm:w-9 pt-1.5 px-0.5'
+      : 'w-7 sm:w-8 pt-1.5 px-0.5';
 
     return (
       <div className={`flex flex-col shrink-0 ${widthClass}`}>
@@ -461,27 +559,25 @@ export const CardTile: React.FC<{
             <div
               className={`w-full ${
                 isNarrowMobileCompactHand ? 'px-1.5 gap-1' : 'px-2 gap-1.5'
-              } py-1 flex items-center justify-between`}
+              } ${isMobileLayout ? 'py-[3px]' : 'py-1'} flex items-center justify-between`}
               style={{ backgroundColor: theme.header, color: theme.text }}
             >
               <div className="flex items-center gap-1 min-w-0">
                 {colorBlindMode && <ColorShapeMark color={card.color} size={10} />}
-                <span
-                  className={`font-display font-bold tracking-tight truncate ${
-                    cardSize === 'large' && !handCompact ? 'text-[13px]' : 'text-[11px] sm:text-xs'
-                  }`}
-                >
+                <span className={`font-display font-bold tracking-tight truncate ${headerTitleClass}`}>
                   {card.name}
                 </span>
               </div>
-              <span className="font-mono-num text-[10px] font-semibold px-1 py-0.5 rounded bg-black/30 shrink-0 leading-none">
+              <span
+                className={`font-mono-num ${headerAgeClass} font-semibold px-1 py-0.5 rounded bg-black/30 shrink-0 leading-none`}
+              >
                 {card.age}
               </span>
             </div>
 
             {handCompact ? (
               isNarrowMobileCompactHand ? (
-                <div className="px-1.5 py-1.5 flex items-center justify-evenly gap-1 bg-[#F5EFE2]/75">
+                <div className="px-1 py-0.5 flex items-center justify-evenly gap-0.5 bg-[#F5EFE2]/75">
                   {([card.icons.tl, card.icons.bl, card.icons.bc, card.icons.br] as const)
                     .filter((slot) => slot !== 'hexagon')
                     .map((slot, idx) => (
@@ -489,7 +585,11 @@ export const CardTile: React.FC<{
                     ))}
                 </div>
               ) : (
-                <div className="px-2 py-2 flex items-center justify-between gap-1 bg-[#F5EFE2]/75">
+                <div
+                  className={`${
+                    isMobileLayout ? 'px-1 py-0.5 gap-0.5' : 'px-2 py-2 gap-1'
+                  } flex items-center justify-between bg-[#F5EFE2]/75`}
+                >
                   <IconGlyph slot={card.icons.tl} size={iconSize} />
                   <IconGlyph slot={card.icons.bl} size={iconSize} />
                   <IconGlyph slot={card.icons.bc} size={iconSize} />
@@ -500,7 +600,7 @@ export const CardTile: React.FC<{
               <>
                 {/* L-Shaped Body: Left pale TL column + Fixed-height Parchment Effects Box */}
                 <div className="flex min-h-0">
-                  <div className="w-7 sm:w-8 shrink-0 flex flex-col items-center pt-1.5 px-0.5">
+                  <div className={`${tlColClass} shrink-0 flex flex-col items-center`}>
                     <IconGlyph slot={card.icons.tl} size={iconSize} />
                   </div>
                   <div
@@ -512,12 +612,17 @@ export const CardTile: React.FC<{
                       color={card.color}
                       mode="hand"
                       cardSize={cardSize}
+                      isMobileLayout={isMobileLayout}
                     />
                   </div>
                 </div>
 
                 {/* Bottom 3 Icon Slots (BL, BC, BR) */}
-                <div className="flex items-center justify-between px-2 py-1">
+                <div
+                  className={`flex items-center justify-between ${
+                    isMobileLayout ? 'px-1 py-0.5' : 'px-2 py-1'
+                  }`}
+                >
                   <IconGlyph slot={card.icons.bl} size={iconSize} />
                   <IconGlyph slot={card.icons.bc} size={iconSize} />
                   <IconGlyph slot={card.icons.br} size={iconSize} />
@@ -611,6 +716,7 @@ export const ColorStackView: React.FC<{
   dogmaSelectMode?: boolean;
   ultraCompact?: boolean;
   boardCompact?: boolean;
+  isMobileLayout?: boolean;
   confirmOverlay?: boolean;
   colorBlindMode?: boolean;
   cardSize?: CardSizeMode;
@@ -625,6 +731,7 @@ export const ColorStackView: React.FC<{
   dogmaSelectMode = false,
   ultraCompact = false,
   boardCompact = false,
+  isMobileLayout = false,
   confirmOverlay = false,
   colorBlindMode = false,
   cardSize = 'small',
@@ -672,19 +779,65 @@ export const ColorStackView: React.FC<{
   }
 
   if (boardCompact) {
+    const compactHeightClass =
+      cardSize === 'large'
+        ? 'h-[94px]'
+        : cardSize === 'medium'
+        ? 'h-[74px]'
+        : 'h-[56px]';
+    const compactTitleClass =
+      cardSize === 'large'
+        ? 'text-[14px] leading-tight'
+        : cardSize === 'medium'
+        ? 'text-[12.5px] leading-tight'
+        : 'text-[10.5px] leading-tight';
+    const compactAgeClass =
+      cardSize === 'large'
+        ? 'text-[12px]'
+        : cardSize === 'medium'
+        ? 'text-[11px]'
+        : 'text-[10px]';
+    const compactAbilityTextClass =
+      cardSize === 'large'
+        ? 'text-[13px] leading-[1.18]'
+        : cardSize === 'medium'
+        ? 'text-[11.5px] leading-[1.16]'
+        : 'text-[9.5px] leading-tight';
+    const compactAbilityClampClass = cardSize === 'small' ? 'truncate' : 'line-clamp-2';
+    const compactAbilityIconSize =
+      cardSize === 'large' ? 20 : cardSize === 'medium' ? 18 : 15;
+    const compactExposedIconSize =
+      cardSize === 'large' ? 21 : cardSize === 'medium' ? 19 : 17;
+    const compactSplayIconSize =
+      cardSize === 'large' ? 18 : cardSize === 'medium' ? 16 : 15;
+    const compactStripHeightClass =
+      cardSize === 'large' ? 'h-[22px]' : cardSize === 'medium' ? 'h-[20px]' : 'h-[18px]';
+    const compactCountTextClass =
+      cardSize === 'large'
+        ? 'text-[11px]'
+        : cardSize === 'medium'
+        ? 'text-[10px]'
+        : 'text-[9px]';
+    const compactEmptyTextClass =
+      cardSize === 'large'
+        ? 'text-[13px]'
+        : cardSize === 'medium'
+        ? 'text-[11.5px]'
+        : 'text-[10px]';
+
     if (!topCard) {
       return (
         <div
-          className="h-[56px] flex items-center justify-center rounded-lg border border-dashed border-[#D9C7A3]/15 bg-[#1C1714]/45 px-1.5 text-center"
+          className={`${compactHeightClass} flex items-center justify-center rounded-lg border border-dashed border-[#D9C7A3]/15 bg-[#1C1714]/45 px-1.5 text-center`}
           title={`Empty ${stack.color} stack`}
         >
           {colorBlindMode ? (
-            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#8D7F70] capitalize">
-              <ColorShapeMark color={stack.color} size={10} />
+            <span className={`inline-flex items-center gap-1 ${compactEmptyTextClass} font-medium text-[#8D7F70] capitalize`}>
+              <ColorShapeMark color={stack.color} size={cardSize === 'large' ? 12 : 10} />
               <span>{stack.color}</span>
             </span>
           ) : (
-            <span className="text-[10px] font-medium text-[#8D7F70] capitalize truncate">
+            <span className={`${compactEmptyTextClass} font-medium text-[#8D7F70] capitalize truncate`}>
               {stack.color}
             </span>
           )}
@@ -705,7 +858,7 @@ export const ColorStackView: React.FC<{
         onMouseLeave={() => {
           if (isDogmaTargetable) onDogmaHoverChange?.(false);
         }}
-        className={`relative h-[56px] flex flex-col justify-between rounded-lg border p-0.5 transition-all ${
+        className={`relative ${compactHeightClass} flex flex-col justify-between rounded-lg border p-[1px] transition-all ${
           confirmOverlay
             ? 'border-[#F6C945] ring-2 ring-[#F6C945] bg-[#2A2117]'
             : highlightBorder
@@ -719,7 +872,7 @@ export const ColorStackView: React.FC<{
           type="button"
           onClick={handleCardPress}
           style={{ backgroundColor: theme.soft, color: '#1F1A17' }}
-          className="group relative w-full text-left rounded-[5px] overflow-hidden border border-[#1F1A17] cursor-pointer hover:brightness-105 transition focus-visible:outline-2 focus-visible:outline-[#F6C945] flex flex-col shrink-0"
+          className="group relative w-full text-left rounded-[5px] overflow-hidden border border-[#1F1A17] cursor-pointer hover:brightness-105 transition focus-visible:outline-2 focus-visible:outline-[#F6C945] flex flex-col flex-1 min-h-0"
           aria-label={
             isDogmaTargetable
               ? `Activate Dogma on ${topCard.name}`
@@ -730,22 +883,24 @@ export const ColorStackView: React.FC<{
           }`}
         >
           <div
-            className="px-1.5 py-0.5 flex items-center justify-between gap-1"
+            className="px-1 py-[1px] flex items-center justify-between gap-1 shrink-0"
             style={{ backgroundColor: theme.header, color: theme.text }}
           >
             <div className="flex items-center gap-1 min-w-0">
-              {colorBlindMode && <ColorShapeMark color={stack.color} size={8} />}
-              <span className="font-display font-bold text-[10.5px] leading-tight truncate">
+              {colorBlindMode && <ColorShapeMark color={stack.color} size={cardSize === 'large' ? 10 : 8} />}
+              <span className={`font-display font-bold ${compactTitleClass} truncate`}>
                 {topCard.name}
               </span>
             </div>
-            <span className="font-mono-num text-[10px] font-semibold px-1 py-0.5 rounded bg-black/30 shrink-0 leading-none">
+            <span
+              className={`font-mono-num ${compactAgeClass} font-semibold px-1 py-[1px] rounded bg-black/30 shrink-0 leading-none`}
+            >
               {topCard.age}
             </span>
           </div>
 
           <div
-            className={`pl-[3px] pr-1 py-[1px] text-[9.5px] leading-tight flex items-center gap-[3px] min-w-0 ${
+            className={`pl-[1px] pr-0.5 py-[1px] ${compactAbilityTextClass} flex-1 min-h-0 flex items-center gap-[2px] min-w-0 ${
               firstAbility?.isDemand
                 ? 'bg-[#2B221D] text-[#F5EFE2]'
                 : 'bg-[#F5EFE2] text-[#1F1A17]'
@@ -753,11 +908,11 @@ export const ColorStackView: React.FC<{
           >
             {firstAbility ? (
               <>
-                <IconGlyph slot={firstAbility.icon} size={13} className="shrink-0" />
-                <span className="truncate min-w-0">
+                <IconGlyph slot={firstAbility.icon} size={compactAbilityIconSize} className="shrink-0" />
+                <span className={`${compactAbilityClampClass} min-w-0`}>
                   {firstAbility.isDemand ? (
                     <>
-                      <strong className="font-bold text-[#F6C945] mr-[3px]">I DEMAND</strong>
+                      <strong className="font-bold text-[#F6C945]">I DEMAND</strong>{' '}
                       <span>{firstDemandBody}</span>
                     </>
                   ) : (
@@ -772,17 +927,17 @@ export const ColorStackView: React.FC<{
         </button>
 
         <div
-          className="h-[16px] flex items-center justify-between gap-0.5 px-0.5 leading-none shrink-0"
+          className={`${compactStripHeightClass} flex items-center justify-between gap-0.5 px-[1px] leading-none shrink-0`}
           title={coveredCards.length > 0 ? SPLAY_LABELS[stack.splay] : 'Unsplayed'}
         >
           <div className="flex items-center gap-0.5 flex-1 min-w-0">
             {coveredCards.length > 0 && stack.splay !== 'none' && (
-              <SplayArrowIcon direction={stack.splay} size={13} />
+              <SplayArrowIcon direction={stack.splay} size={compactSplayIconSize} />
             )}
-            <ExposedIconsStrip exposedIconsList={exposedIconsList} iconSize={14} />
+            <ExposedIconsStrip exposedIconsList={exposedIconsList} iconSize={compactExposedIconSize} />
           </div>
           <span
-            className="inline-flex items-center gap-[1px] font-mono-num text-[9px] text-[#B8A996] shrink-0"
+            className={`inline-flex items-center gap-[1px] font-mono-num ${compactCountTextClass} text-[#B8A996] shrink-0`}
             title={`${stack.cards.length} card${stack.cards.length === 1 ? '' : 's'} in stack`}
           >
             <Layers className="w-2.5 h-2.5" />
@@ -811,12 +966,12 @@ export const ColorStackView: React.FC<{
   const stackFixedHeightClass =
     cardSize === 'large'
       ? ultraCompact
-        ? 'h-[172px] sm:h-[182px]'
-        : 'h-[190px] sm:h-[200px]'
+        ? 'h-[204px] sm:h-[218px]'
+        : 'h-[226px] sm:h-[244px]'
       : cardSize === 'medium'
       ? ultraCompact
-        ? 'h-[156px] sm:h-[166px]'
-        : 'h-[172px] sm:h-[182px]'
+        ? 'h-[170px] sm:h-[182px]'
+        : 'h-[190px] sm:h-[204px]'
       : ultraCompact
       ? 'h-[142px] sm:h-[148px]'
       : 'h-[150px] sm:h-[160px]';
@@ -824,37 +979,86 @@ export const ColorStackView: React.FC<{
   const boardBodyHeightClass =
     cardSize === 'large'
       ? ultraCompact
-        ? 'h-[100px] sm:h-[108px]'
-        : 'h-[114px] sm:h-[122px]'
+        ? 'h-[120px] sm:h-[130px]'
+        : 'h-[136px] sm:h-[148px]'
       : cardSize === 'medium'
       ? ultraCompact
-        ? 'h-[86px] sm:h-[94px]'
-        : 'h-[98px] sm:h-[106px]'
+        ? 'h-[96px] sm:h-[104px]'
+        : 'h-[110px] sm:h-[120px]'
       : ultraCompact
       ? 'h-[72px] sm:h-[78px]'
       : 'h-[78px] sm:h-[84px]';
 
-  const iconSize =
+  const iconSize = isMobileLayout
+    ? cardSize === 'large'
+      ? 28
+      : cardSize === 'medium'
+      ? 25
+      : 22
+    : cardSize === 'large'
+    ? ultraCompact
+      ? 20
+      : 24
+    : cardSize === 'medium'
+    ? ultraCompact
+      ? 17
+      : 21
+    : ultraCompact
+    ? 14
+    : 18;
+
+  const exposedIconSize = isMobileLayout
+    ? cardSize === 'large'
+      ? 20
+      : cardSize === 'medium'
+      ? 19
+      : 18
+    : ultraCompact
+    ? 14
+    : 16;
+
+  const boardHeaderTitleClass =
     cardSize === 'large'
       ? ultraCompact
-        ? 17
-        : 20
+        ? 'text-[12.5px] sm:text-[13px]'
+        : 'text-[14px] sm:text-[14.5px]'
       : cardSize === 'medium'
       ? ultraCompact
-        ? 16
-        : 19
-      : ultraCompact
-      ? 14
-      : 18;
+        ? 'text-[11.5px] sm:text-[12px]'
+        : 'text-[12.5px] sm:text-[13px]'
+      : 'text-[10.5px] sm:text-[11px]';
+
+  const boardHeaderAgeClass =
+    cardSize === 'large'
+      ? 'text-xs'
+      : cardSize === 'medium'
+      ? 'text-[11px]'
+      : 'text-[10px]';
+
+  const boardTlColClass = ultraCompact
+    ? 'w-[18px] px-[1px] pt-1'
+    : isMobileLayout
+    ? cardSize === 'large'
+      ? 'w-8 px-0 pt-0.5'
+      : cardSize === 'medium'
+      ? 'w-7 px-0 pt-0.5'
+      : 'w-6 px-0 pt-0.5'
+    : 'w-6 sm:w-7 px-0.5 pt-1';
 
   if (!topCard) {
     return (
       <div
         className={`${stackFixedHeightClass} flex flex-col items-center justify-center rounded-lg border border-dashed border-[#D9C7A3]/15 bg-[#1C1714]/45 px-1.5 py-1.5 text-center`}
       >
-        {colorBlindMode && <ColorShapeMark color={stack.color} size={11} />}
+        {colorBlindMode && <ColorShapeMark color={stack.color} size={cardSize === 'large' ? 13 : 11} />}
         <span
-          className={`${colorBlindMode ? 'mt-1' : ''} text-[10.5px] font-medium text-[#9E8F7E] capitalize`}
+          className={`${colorBlindMode ? 'mt-1' : ''} ${
+            cardSize === 'large'
+              ? 'text-[13px]'
+              : cardSize === 'medium'
+              ? 'text-[11.5px]'
+              : 'text-[10.5px]'
+          } font-medium text-[#9E8F7E] capitalize`}
         >
           {stack.color}
         </span>
@@ -871,7 +1075,7 @@ export const ColorStackView: React.FC<{
         if (isDogmaTargetable) onDogmaHoverChange?.(false);
       }}
       className={`relative ${stackFixedHeightClass} flex flex-col rounded-lg border ${
-        ultraCompact ? 'p-0.5' : 'p-1'
+        ultraCompact || isMobileLayout ? 'p-0.5' : 'p-1'
       } transition-all ${
         confirmOverlay
           ? 'border-[#F6C945] ring-2 ring-[#F6C945] bg-[#2A2117]'
@@ -899,34 +1103,24 @@ export const ColorStackView: React.FC<{
           style={{ backgroundColor: theme.header, color: '#FFFFFF' }}
         >
           <div className="flex items-center gap-1 min-w-0">
-            {colorBlindMode && <ColorShapeMark color={stack.color} size={9} />}
-            <span
-              className={`font-display font-bold truncate ${
-                cardSize === 'large'
-                  ? 'text-[12px]'
-                  : cardSize === 'medium'
-                  ? 'text-[11px] sm:text-[11.5px]'
-                  : 'text-[10.5px] sm:text-[11px]'
-              }`}
-            >
+            {colorBlindMode && <ColorShapeMark color={stack.color} size={cardSize === 'large' ? 11 : 9} />}
+            <span className={`font-display font-bold truncate ${boardHeaderTitleClass}`}>
               {topCard.name}
             </span>
           </div>
-          <span className="font-mono-num text-[10px] font-semibold bg-black/30 px-1 rounded shrink-0">
+          <span className={`font-mono-num ${boardHeaderAgeClass} font-semibold bg-black/30 px-1 rounded shrink-0`}>
             {topCard.age}
           </span>
         </div>
 
         <div className="flex min-h-0">
-          <div
-            className={`${
-              ultraCompact ? 'w-5 px-[1px]' : 'w-6 sm:w-7 px-0.5'
-            } shrink-0 flex flex-col items-center pt-1`}
-          >
+          <div className={`${boardTlColClass} shrink-0 flex flex-col items-center`}>
             <IconGlyph slot={topCard.icons.tl} size={iconSize} />
           </div>
           <div
-            className={`flex-1 min-w-0 bg-[#F5EFE2] rounded-bl-[4px] border-l border-b border-[#1F1A17]/15 p-1 overflow-hidden ${boardBodyHeightClass}`}
+            className={`flex-1 min-w-0 bg-[#F5EFE2] rounded-bl-[4px] border-l border-b border-[#1F1A17]/15 ${
+              ultraCompact ? 'p-0.5' : 'p-1'
+            } overflow-hidden ${boardBodyHeightClass}`}
           >
             <AbilityRows
               abilities={topCard.abilities}
@@ -935,11 +1129,16 @@ export const ColorStackView: React.FC<{
               mode="board"
               cardSize={cardSize}
               ultraCompact={ultraCompact}
+              isMobileLayout={isMobileLayout}
             />
           </div>
         </div>
 
-        <div className="flex items-center justify-between px-1.5 py-0.5">
+        <div
+          className={`flex items-center justify-between ${
+            isMobileLayout ? 'px-1 py-[1px]' : 'px-1.5 py-0.5'
+          }`}
+        >
           <IconGlyph slot={topCard.icons.bl} size={iconSize} />
           <IconGlyph slot={topCard.icons.bc} size={iconSize} />
           <IconGlyph slot={topCard.icons.br} size={iconSize} />
@@ -948,16 +1147,18 @@ export const ColorStackView: React.FC<{
 
       {/* Single-line Splay Arrow + Sorted Exposed Icons + Stack Depth Box */}
       <div
-        className="mt-auto h-[20px] px-0.5 rounded bg-[#1C1714]/85 border border-[#D9C7A3]/10 flex items-center justify-between gap-0.5 overflow-hidden shrink-0"
+        className={`mt-auto ${
+          isMobileLayout ? 'h-[21px] px-[1px]' : 'h-[20px] px-0.5'
+        } rounded bg-[#1C1714]/85 border border-[#D9C7A3]/10 flex items-center justify-between gap-0.5 overflow-hidden shrink-0`}
         title={coveredCards.length > 0 ? SPLAY_LABELS[stack.splay] : 'Unsplayed'}
       >
         <div className="flex items-center gap-0.5 flex-1 min-w-0">
           {coveredCards.length > 0 && stack.splay !== 'none' && (
-            <SplayArrowIcon direction={stack.splay} size={ultraCompact ? 13 : 14} />
+            <SplayArrowIcon direction={stack.splay} size={ultraCompact ? 13 : isMobileLayout ? 15 : 14} />
           )}
           <ExposedIconsStrip
             exposedIconsList={exposedIconsList}
-            iconSize={ultraCompact ? 14 : 16}
+            iconSize={exposedIconSize}
           />
         </div>
         <span

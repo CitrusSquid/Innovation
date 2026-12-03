@@ -1,5 +1,9 @@
 [
   {
+    "version": "1.9.3",
+    "summary": "Increased Card Size scaling (Small, Medium, Large) substantially across all views including Mobile Compact board stacks, Compact Hand cards, and 2v2/narrow ultra-compact boards, scaling both card dimensions and text sizes with clean ellipsis clamping and word-boundary wrapping (including explicit spacing after I DEMAND); increased card icon sizes in mobile mode by reducing surrounding padding while preserving card bounds; enlarged player counter icon strips across both mobile and desktop layouts; and removed scroll-smooth from the mobile Compact carousel so initial load snaps directly to the Board pane."
+  },
+  {
     "version": "1.9.2",
     "summary": "Added step-by-step Self-Execute popups across all self-executing cards (Satellites, Computers, Robotics, Self Service, Software, Near-Field Comm, and Escapism) showing the triggering card, executed card, non-demand/no-sharing rules, Chain Rule depth, and per-card outcome details; unified blocking notification popups (Opponent Move, Self-Execute, Repeat-Draw, and Achievement) into exact causal chronological order while hiding underlying choice prompts until dismissed and marking prompts inside self-executes with a Self-Executing badge; and simplified the Debug Match Overrides buttons in Settings by removing the Trophy and PlusCircle icons and styling Take Any Card in unhighlighted brown."
   },
