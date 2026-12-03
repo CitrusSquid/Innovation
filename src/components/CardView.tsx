@@ -781,29 +781,29 @@ export const ColorStackView: React.FC<{
   if (boardCompact) {
     const compactHeightClass =
       cardSize === 'large'
-        ? 'h-[94px]'
+        ? 'h-[72px]'
         : cardSize === 'medium'
-        ? 'h-[74px]'
+        ? 'h-[64px]'
         : 'h-[56px]';
     const compactTitleClass =
       cardSize === 'large'
-        ? 'text-[14px] leading-tight'
+        ? 'text-[14.5px] leading-tight'
         : cardSize === 'medium'
         ? 'text-[12.5px] leading-tight'
         : 'text-[10.5px] leading-tight';
     const compactAgeClass =
       cardSize === 'large'
-        ? 'text-[12px]'
+        ? 'text-[12.5px]'
         : cardSize === 'medium'
         ? 'text-[11px]'
         : 'text-[10px]';
     const compactAbilityTextClass =
       cardSize === 'large'
-        ? 'text-[13px] leading-[1.18]'
+        ? 'text-[13.5px] leading-tight'
         : cardSize === 'medium'
-        ? 'text-[11.5px] leading-[1.16]'
+        ? 'text-[11.5px] leading-tight'
         : 'text-[9.5px] leading-tight';
-    const compactAbilityClampClass = cardSize === 'small' ? 'truncate' : 'line-clamp-2';
+    const compactAbilityClampClass = 'truncate';
     const compactAbilityIconSize =
       cardSize === 'large' ? 20 : cardSize === 'medium' ? 18 : 15;
     const compactExposedIconSize =

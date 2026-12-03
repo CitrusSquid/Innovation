@@ -1448,21 +1448,21 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
               const isMobileInSixthSlot = !isLandscapeLayout;
               const compactSixthSlotHeightClass =
                 settings.cardSize === 'large'
-                  ? 'h-[94px]'
+                  ? 'h-[72px]'
                   : settings.cardSize === 'medium'
-                  ? 'h-[74px]'
+                  ? 'h-[64px]'
                   : 'h-[56px]';
               const compactSixthBtnSizingClass =
                 settings.cardSize === 'large'
-                  ? 'h-[44px] min-h-[44px] py-0 leading-none w-full min-w-0 px-1 text-[12.5px] truncate'
+                  ? 'h-[34px] min-h-[34px] py-0 leading-none w-full min-w-0 px-1 text-[12.5px] truncate'
                   : settings.cardSize === 'medium'
-                  ? 'h-[34px] min-h-[34px] py-0 leading-none w-full min-w-0 px-1 text-[11.5px] truncate'
+                  ? 'h-[30px] min-h-[30px] py-0 leading-none w-full min-w-0 px-1 text-[11.5px] truncate'
                   : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate';
               const compactSixthNavBtnClass =
                 settings.cardSize === 'large'
-                  ? 'h-[44px] min-h-[44px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[12px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center truncate'
+                  ? 'h-[34px] min-h-[34px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[12px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center truncate'
                   : settings.cardSize === 'medium'
-                  ? 'h-[34px] min-h-[34px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[11px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center truncate'
+                  ? 'h-[30px] min-h-[30px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[11px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center truncate'
                   : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[10px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center truncate';
 
               const renderMobileSupplyLogPair = (
@@ -2106,9 +2106,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                     ) : (
                                       renderMobileSupplyLogPair(
                                         settings.cardSize === 'large'
-                                          ? 'h-[44px] min-h-[44px]'
-                                          : settings.cardSize === 'medium'
                                           ? 'h-[34px] min-h-[34px]'
+                                          : settings.cardSize === 'medium'
+                                          ? 'h-[30px] min-h-[30px]'
                                           : 'h-[25px] min-h-[25px]',
                                         settings.cardSize === 'large'
                                           ? 'text-[12.5px]'

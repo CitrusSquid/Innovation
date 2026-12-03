@@ -1,7 +1,7 @@
 [
   {
     "version": "1.9.3",
-    "summary": "Increased Card Size scaling (Small, Medium, Large) substantially across all views including Mobile Compact board stacks, Compact Hand cards, and 2v2/narrow ultra-compact boards, scaling both card dimensions and text sizes with clean ellipsis clamping and word-boundary wrapping (including explicit spacing after I DEMAND); increased card icon sizes in mobile mode by reducing surrounding padding while preserving card bounds; enlarged player counter icon strips across both mobile and desktop layouts; and removed scroll-smooth from the mobile Compact carousel so initial load snaps directly to the Board pane."
+    "summary": "Increased Card Size scaling (Small, Medium, Large) substantially across all views including single-line Mobile Compact board stacks, Compact Hand cards, and 2v2/narrow ultra-compact boards, scaling both card dimensions and text sizes with clean ellipsis clamping and word-boundary wrapping (including explicit spacing after I DEMAND); increased card icon sizes in mobile mode by reducing surrounding padding while preserving card bounds; enlarged player counter icon strips across both mobile and desktop layouts; and removed scroll-smooth from the mobile Compact carousel so initial load snaps directly to the Board pane."
   },
   {
     "version": "1.9.2",
