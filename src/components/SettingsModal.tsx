@@ -341,7 +341,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span className="text-[13px] sm:text-sm font-semibold text-t-text leading-snug">
                   Colour Scheme
                 </span>
-                <span className="px-2.5 py-1 rounded-md border border-t-border/20 bg-t-panel text-xs font-semibold text-t-text-muted shrink-0">
+                <span className="w-[120px] sm:w-[140px] h-[34px] px-3 rounded-md border border-t-border/20 bg-t-panel text-xs sm:text-[13px] font-semibold text-t-text-muted inline-flex items-center justify-center whitespace-nowrap shrink-0">
                   {activeScheme.label}
                 </span>
               </button>
