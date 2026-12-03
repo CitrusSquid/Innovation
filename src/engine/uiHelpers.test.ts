@@ -19,7 +19,8 @@ import {
   meldCardInstance,
   scoreCardInstance,
 } from './keywords';
-import { DEFAULT_SETTINGS } from './settings';
+import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
+import { COLOR_SCHEME_OPTIONS, getColorSchemeOption } from './themes';
 import type { ActionLogEntry, GameState, PendingPrompt, SpecialAchievementId } from './types';
 import {
   collectAchievementNotices,
@@ -848,4 +849,39 @@ test('AI self-execute buffers behind OpponentMoveModal, excludes child sub-logs,
     achievementPopups: true,
   });
   assert.equal(seqOff.some((e) => e.kind === 'self_execute'), false);
+});
+
+test('colorScheme defaults to classic, lists all schemes, and validates persisted settings', () => {
+  assert.equal(DEFAULT_SETTINGS.colorScheme, 'classic');
+  assert.equal(COLOR_SCHEME_OPTIONS[0].id, 'classic');
+  assert.equal(COLOR_SCHEME_OPTIONS[0].label, 'Classic');
+  assert.deepEqual(
+    COLOR_SCHEME_OPTIONS.map((o) => o.id),
+    ['classic', 'obsidian', 'graphite', 'slate', 'stone', 'amethyst']
+  );
+  assert.equal(getColorSchemeOption('amethyst').label, 'Amethyst');
+
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const store = new Map<string, string>();
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+    },
+  };
+  try {
+    saveSettings({ ...DEFAULT_SETTINGS, colorScheme: 'slate' });
+    assert.equal(loadSettings().colorScheme, 'slate');
+
+    store.set('innovation_4e_settings_v1', JSON.stringify({ colorScheme: 'unknown_theme' }));
+    assert.equal(loadSettings().colorScheme, 'classic');
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
 });

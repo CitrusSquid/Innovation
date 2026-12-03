@@ -158,8 +158,8 @@ const CalloutBadge: React.FC<CalloutBadgeProps> = ({
       aria-label={`Guide marker ${id}`}
       className={`pointer-events-auto z-30 w-6 h-6 rounded-full font-mono-num text-[11px] font-bold flex items-center justify-center transition-all cursor-pointer shadow-[0_2px_8px_rgba(0,0,0,0.85)] border ${
         isActive
-          ? 'bg-[#F6C945] text-[#18120B] border-white scale-110 ring-2 ring-[#F6C945]/60'
-          : 'bg-[#18120B]/95 text-[#F6C945] border-[#F6C945] hover:bg-[#F6C945] hover:text-[#18120B]'
+          ? 'bg-t-highlight text-t-on-accent border-t-text scale-110 ring-2 ring-t-highlight/60'
+          : 'bg-t-deep/95 text-t-highlight border-t-highlight hover:bg-t-highlight hover:text-t-on-accent'
       } ${className}`}
     >
       {id}
@@ -206,12 +206,12 @@ const GuideIconStrip: React.FC<GuideIconStripProps> = ({
       const numClass = isCompared
         ? ''
         : isSoleLeader
-        ? 'text-[#F6C945] font-bold'
+        ? 'text-t-highlight font-bold'
         : isTiedLeader
-        ? 'text-amber-300 font-semibold'
+        ? 'text-t-accent font-semibold'
         : value > 0
-        ? 'text-[#E5DAC5]/90'
-        : 'text-[#8C7B68]';
+        ? 'text-t-text-soft/90'
+        : 'text-t-text-faint';
 
       return (
         <span
@@ -386,18 +386,18 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
   }, []);
 
   const highlightRing = (id: number) =>
-    selectedId === id ? 'ring-2 ring-[#F6C945]/90' : '';
+    selectedId === id ? 'ring-2 ring-t-highlight/90' : '';
 
   const renderDesktopPreview = () => (
     <ScaledPreviewFrame designWidth={1120} fitHeight={true}>
-      <div className="w-[1120px] rounded-xl border border-[#D9C7A3]/25 bg-[#120F0D] shadow-2xl overflow-hidden text-[#F5EFE2]">
+      <div className="w-[1120px] rounded-xl border border-t-border/25 bg-t-deep shadow-2xl overflow-hidden text-t-text">
         {/* Desktop Top HUD */}
-        <div className="px-3 py-1.5 bg-[#14110f] border-b border-[#2b241d] flex items-center justify-between gap-2">
+        <div className="px-3 py-1.5 bg-t-table border-b border-t-border/15 flex items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
-            <span className="font-display text-sm font-bold text-[#F5EFE2]">
+            <span className="font-display text-sm font-bold text-t-text">
               Turn 9 · Player 1
             </span>
-            <span className="text-xs text-[#C8B9A6] font-mono-num">
+            <span className="text-xs text-t-text-sub font-mono-num">
               2 act left · Goal 6
             </span>
           </div>
@@ -405,7 +405,7 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
             <button
               type="button"
               onClick={() => setSelectedId(1)}
-              className="w-8 h-8 rounded bg-[#1f1915] border border-[#D9C7A3]/25 text-[#E5DAC5] flex items-center justify-center cursor-pointer"
+              className="w-8 h-8 rounded bg-t-panel border border-t-border/25 text-t-text-soft flex items-center justify-center cursor-pointer"
               aria-label="Settings preview"
             >
               <Settings size={15} />
@@ -424,14 +424,14 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
           {/* Left Column */}
           <div className="flex-1 min-w-0 flex flex-col gap-2">
             {/* Opponent Panel */}
-            <section className="rounded-lg border border-[#D9C7A3]/20 bg-[#1B1612]/90 px-2.5 py-1.5 space-y-1.5">
+            <section className="rounded-lg border border-t-border/20 bg-t-surface/90 px-2.5 py-1.5 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <div className="w-[140px] shrink-0 flex items-center gap-1.5 min-w-0">
-                    <h3 className="font-display text-sm font-bold text-[#F5EFE2] truncate">
+                    <h3 className="font-display text-sm font-bold text-t-text truncate">
                       AI Archivist
                     </h3>
-                    <span className="text-[10.5px] font-mono-num text-[#C8B9A6] shrink-0">
+                    <span className="text-[10.5px] font-mono-num text-t-text-sub shrink-0">
                       AI
                     </span>
                   </div>
@@ -441,21 +441,21 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
                     <button
                       type="button"
                       onClick={() => setSelectedId(3)}
-                      className="px-1.5 py-0.5 rounded border border-[#D9C7A3]/20 bg-[#14110f]/80 font-mono-num text-[11px] text-[#E5DAC5] cursor-pointer"
+                      className="px-1.5 py-0.5 rounded border border-t-border/20 bg-t-table/80 font-mono-num text-[11px] text-t-text-soft cursor-pointer"
                     >
                       Score 6
                     </button>
                     <button
                       type="button"
                       onClick={() => setSelectedId(3)}
-                      className="px-1.5 py-0.5 rounded border border-[#D9C7A3]/20 bg-[#14110f]/80 font-mono-num text-[11px] text-[#E5DAC5] cursor-pointer"
+                      className="px-1.5 py-0.5 rounded border border-t-border/20 bg-t-table/80 font-mono-num text-[11px] text-t-text-soft cursor-pointer"
                     >
                       Ach 2/6
                     </button>
                     <button
                       type="button"
                       onClick={() => setSelectedId(3)}
-                      className="px-1.5 py-0.5 rounded border border-[#D9C7A3]/20 bg-[#14110f]/80 font-mono-num text-[11px] text-[#E5DAC5] cursor-pointer"
+                      className="px-1.5 py-0.5 rounded border border-t-border/20 bg-t-table/80 font-mono-num text-[11px] text-t-text-soft cursor-pointer"
                     >
                       H 3
                     </button>
@@ -501,19 +501,19 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
             </section>
 
             {/* Active Player Panel */}
-            <section className="rounded-lg border border-[#F6C945]/50 bg-[#241C13]/95 shadow-[inset_0_0_24px_rgba(246,201,69,0.06)] px-2.5 py-1.5 space-y-1.5">
+            <section className="rounded-lg border border-t-accent/70 bg-t-panel-active/95 shadow-[inset_0_0_24px_color-mix(in_oklab,var(--t-highlight)_6%,transparent)] px-2.5 py-1.5 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <div className="w-[140px] shrink-0">
-                    <h3 className="font-display text-sm font-bold text-[#F5EFE2] truncate">
+                    <h3 className="font-display text-sm font-bold text-t-text truncate">
                       Player 1
                     </h3>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="px-1.5 py-0.5 rounded border border-[#D9C7A3]/20 bg-[#14110f]/80 font-mono-num text-[11px] text-[#E5DAC5]">
+                    <span className="px-1.5 py-0.5 rounded border border-t-border/20 bg-t-table/80 font-mono-num text-[11px] text-t-text-soft">
                       Score 8
                     </span>
-                    <span className="px-1.5 py-0.5 rounded border border-[#D9C7A3]/20 bg-[#14110f]/80 font-mono-num text-[11px] text-[#E5DAC5]">
+                    <span className="px-1.5 py-0.5 rounded border border-t-border/20 bg-t-table/80 font-mono-num text-[11px] text-t-text-soft">
                       Ach 2/6
                     </span>
                   </div>
@@ -560,25 +560,25 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
 
             {/* Your Hand */}
             <section
-              className={`relative rounded-lg border border-[#D9C7A3]/20 bg-[#1B1612]/80 px-2.5 py-2 space-y-1.5 ${highlightRing(5)}`}
+              className={`relative rounded-lg border border-t-border/20 bg-t-surface/80 px-2.5 py-2 space-y-1.5 ${highlightRing(5)}`}
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C8B9A6]">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-t-text-sub">
                     Your Hand
                   </span>
                 </div>
                 <div className="flex items-center gap-1">
-                  <span className="px-2 py-0.5 rounded border border-[#D9C7A3]/20 bg-[#14110f]/80 text-[11px] text-[#E5DAC5]">
+                  <span className="px-2 py-0.5 rounded border border-t-border/20 bg-t-table/80 text-[11px] text-t-text-soft">
                     Compact
                   </span>
-                  <span className="px-2 py-0.5 rounded border border-[#D9C7A3]/20 bg-[#14110f]/80 text-[11px] text-[#E5DAC5]">
+                  <span className="px-2 py-0.5 rounded border border-t-border/20 bg-t-table/80 text-[11px] text-t-text-soft">
                     Sort
                   </span>
-                  <span className="w-6 h-6 rounded border border-[#D9C7A3]/20 bg-[#14110f]/80 flex items-center justify-center text-[#9B8A76]">
+                  <span className="w-6 h-6 rounded border border-t-border/20 bg-t-table/80 flex items-center justify-center text-t-text-faint">
                     <ChevronLeft size={13} />
                   </span>
-                  <span className="w-6 h-6 rounded border border-[#D9C7A3]/20 bg-[#14110f]/80 flex items-center justify-center text-[#9B8A76]">
+                  <span className="w-6 h-6 rounded border border-t-border/20 bg-t-table/80 flex items-center justify-center text-t-text-faint">
                     <ChevronRight size={13} />
                   </span>
                 </div>
@@ -607,13 +607,13 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
           <aside className="w-[252px] shrink-0 flex flex-col gap-2">
             {/* Decks + Achievements */}
             <div className={`relative rounded-lg space-y-2 ${highlightRing(7)}`}>
-              <section className="rounded-lg border border-[#D9C7A3]/20 bg-[#1B1612]/90 p-2 space-y-1.5">
+              <section className="rounded-lg border border-t-border/20 bg-t-surface/90 p-2 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <h4 className="font-display text-sm font-bold text-[#F5EFE2]">
+                  <h4 className="font-display text-sm font-bold text-t-text">
                     Decks
                   </h4>
-                  <span className="px-1.5 py-0.5 rounded border border-[#D9C7A3]/20 bg-[#14110f] font-mono-num text-[11px] text-[#E5DAC5] inline-flex items-center gap-1">
-                    <Trash2 size={11} className="text-[#C8B9A6]" />0
+                  <span className="px-1.5 py-0.5 rounded border border-t-border/20 bg-t-table font-mono-num text-[11px] text-t-text-soft inline-flex items-center gap-1">
+                    <Trash2 size={11} className="text-t-text-sub" />0
                   </span>
                 </div>
                 <div className="grid grid-cols-6 gap-1">
@@ -624,8 +624,8 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
                         key={`desk-deck-${age}`}
                         className={`rounded border py-1 text-center leading-tight font-mono-num ${
                           isNextDraw
-                            ? 'border-[#F6C945]/70 bg-[#F6C945]/10 text-[#F6C945]'
-                            : 'border-[#D9C7A3]/15 bg-[#14110f]/80 text-[#E5DAC5]'
+                            ? 'border-t-accent bg-t-accent-surface text-t-highlight'
+                            : 'border-t-border/15 bg-t-table/80 text-t-text-soft'
                         }`}
                       >
                         <div className="text-[11px] font-bold">{age}</div>
@@ -636,12 +636,12 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
                 </div>
               </section>
 
-              <section className="rounded-lg border border-[#D9C7A3]/20 bg-[#1B1612]/90 p-2 space-y-1.5">
+              <section className="rounded-lg border border-t-border/20 bg-t-surface/90 p-2 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <h4 className="font-display text-sm font-bold text-[#F5EFE2]">
+                  <h4 className="font-display text-sm font-bold text-t-text">
                     Achievements
                   </h4>
-                  <span className="px-1.5 py-0.5 rounded border border-[#D9C7A3]/20 bg-[#14110f] font-mono-num text-[10.5px] text-[#E5DAC5]">
+                  <span className="px-1.5 py-0.5 rounded border border-t-border/20 bg-t-table font-mono-num text-[10.5px] text-t-text-soft">
                     Special 4/5
                   </span>
                 </div>
@@ -651,8 +651,8 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
                       key={`desk-ach-${age}`}
                       className={`rounded border py-1 text-center font-mono-num text-[11px] ${
                         age <= 2
-                          ? 'border-[#D9C7A3]/10 bg-[#14110f]/30 text-[#6F6253] line-through'
-                          : 'border-[#D9C7A3]/15 bg-[#14110f]/80 text-[#E5DAC5]'
+                          ? 'border-t-border/10 bg-t-table/30 text-t-text-disabled line-through'
+                          : 'border-t-border/15 bg-t-table/80 text-t-text-soft'
                       }`}
                     >
                       {age}
@@ -671,16 +671,16 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
 
             {/* Chronicle */}
             <section
-              className={`relative flex-1 min-h-0 rounded-lg border border-[#D9C7A3]/20 bg-[#1B1612]/90 p-2 flex flex-col gap-1.5 ${highlightRing(8)}`}
+              className={`relative flex-1 min-h-0 rounded-lg border border-t-border/20 bg-t-surface/90 p-2 flex flex-col gap-1.5 ${highlightRing(8)}`}
             >
               <div className="flex items-center justify-between gap-2">
-                <h4 className="font-display text-xs font-bold tracking-wider uppercase text-[#F5EFE2]">
+                <h4 className="font-display text-xs font-bold tracking-wider uppercase text-t-text">
                   Chronicle
                 </h4>
                 <button
                   type="button"
                   onClick={() => setSelectedId(8)}
-                  className="w-6 h-6 rounded border border-[#D9C7A3]/20 bg-[#14110f] text-[#C8B9A6] flex items-center justify-center cursor-pointer"
+                  className="w-6 h-6 rounded border border-t-border/20 bg-t-table text-t-text-sub flex items-center justify-center cursor-pointer"
                   aria-label="Chronicle order toggle preview"
                 >
                   <ArrowUp size={12} />
@@ -693,20 +693,20 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
                 className="absolute -top-2 right-7"
               />
               <div className="space-y-1.5 overflow-hidden text-[11px]">
-                <div className="rounded border border-[#D9C7A3]/15 bg-[#14110f]/75 p-2 space-y-1">
-                  <div className="font-semibold text-[#F6C945]">Turn 8</div>
-                  <div className="text-[#E5DAC5] font-medium">AI Archivist</div>
-                  <div className="text-[#C8B9A6] leading-snug">
+                <div className="rounded border border-t-border/15 bg-t-table/75 p-2 space-y-1">
+                  <div className="font-semibold text-t-highlight">Turn 8</div>
+                  <div className="text-t-text-soft font-medium">AI Archivist</div>
+                  <div className="text-t-text-sub leading-snug">
                     [Action 1] Melded FERMENTING (Age 2 yellow).
                   </div>
-                  <div className="text-[#C8B9A6] leading-snug">
+                  <div className="text-t-text-sub leading-snug">
                     {formatText('[Action 2] Activated FERMENTING (leaf).')}
                   </div>
                 </div>
-                <div className="rounded border border-[#D9C7A3]/15 bg-[#14110f]/75 p-2 space-y-1">
-                  <div className="font-semibold text-[#C8B9A6]">Turn 7</div>
-                  <div className="text-[#E5DAC5] font-medium">Player 1</div>
-                  <div className="text-[#C8B9A6] leading-snug">
+                <div className="rounded border border-t-border/15 bg-t-table/75 p-2 space-y-1">
+                  <div className="font-semibold text-t-text-sub">Turn 7</div>
+                  <div className="text-t-text-soft font-medium">Player 1</div>
+                  <div className="text-t-text-sub leading-snug">
                     [Action 1] Claimed Standard Achievement 2.
                   </div>
                 </div>
@@ -717,7 +717,7 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
 
         {/* Desktop Action Bar */}
         <div
-          className={`relative px-2.5 py-2 border-t border-[#2b241d] bg-[#14110f]/95 flex items-center gap-1.5 ${highlightRing(6)}`}
+          className={`relative px-2.5 py-2 border-t border-t-border/15 bg-t-table/95 flex items-center gap-1.5 ${highlightRing(6)}`}
         >
           <CalloutBadge
             id={6}
@@ -725,46 +725,46 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
             onSelect={setSelectedId}
             className="absolute -top-3 left-1/2 -translate-x-1/2"
           />
-          <div className="px-2.5 py-1 rounded border border-[#D9C7A3]/20 bg-[#1C1714] flex flex-col items-center leading-tight shrink-0">
-            <span className="text-[9px] uppercase tracking-wider text-[#C8B9A6]">
+          <div className="px-2.5 py-1 rounded border border-t-border/20 bg-t-surface flex flex-col items-center leading-tight shrink-0">
+            <span className="text-[9px] uppercase tracking-wider text-t-text-sub">
               Actions
             </span>
-            <span className="text-xs font-mono-num font-bold text-[#F6C945]">
+            <span className="text-xs font-mono-num font-bold text-t-highlight">
               2
             </span>
           </div>
           <button
             type="button"
             onClick={() => setSelectedId(6)}
-            className="flex-1 h-9 rounded-md font-display font-bold text-sm bg-[#D6A640] text-[#18120B] cursor-pointer"
+            className="flex-1 h-9 rounded-md font-display font-bold text-sm bg-t-accent text-t-on-accent cursor-pointer"
           >
             Draw [2]
           </button>
           <button
             type="button"
             onClick={() => setSelectedId(6)}
-            className="flex-1 h-9 rounded-md font-display font-bold text-sm bg-[#D6A640] text-[#18120B] cursor-pointer"
+            className="flex-1 h-9 rounded-md font-display font-bold text-sm bg-t-accent text-t-on-accent cursor-pointer"
           >
             Meld
           </button>
           <button
             type="button"
             onClick={() => setSelectedId(6)}
-            className="flex-1 h-9 rounded-md font-display font-bold text-sm bg-[#F6C945] text-[#18120B] ring-2 ring-[#F6C945]/50 cursor-pointer"
+            className="flex-1 h-9 rounded-md font-display font-bold text-sm bg-t-highlight text-t-on-accent ring-2 ring-t-highlight/50 cursor-pointer"
           >
             Dogma
           </button>
           <button
             type="button"
             onClick={() => setSelectedId(6)}
-            className="flex-1 h-9 rounded-md font-display font-bold text-sm bg-[#241E19] border border-[#D9C7A3]/15 text-[#7A6B5B] cursor-pointer"
+            className="flex-1 h-9 rounded-md font-display font-bold text-sm bg-t-panel border border-t-border/15 text-t-text-disabled cursor-pointer"
           >
             Achieve
           </button>
           <button
             type="button"
             onClick={() => setSelectedId(6)}
-            className="w-14 h-9 rounded-md bg-[#1C1714] border border-[#D9C7A3]/20 text-[#9B8A76] flex items-center justify-center cursor-pointer"
+            className="w-14 h-9 rounded-md bg-t-table border border-t-border/20 text-t-text-faint flex items-center justify-center cursor-pointer"
             aria-label="End turn preview"
           >
             <ArrowRight size={15} />
@@ -776,10 +776,10 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
 
   const renderMobilePreview = () => (
     <ScaledPreviewFrame designWidth={382} fitHeight={true}>
-      <div className="w-[382px] rounded-[24px] border-[3px] border-[#3D3328] bg-[#120F0D] shadow-2xl overflow-hidden text-[#F5EFE2]">
+      <div className="w-[382px] rounded-[24px] border-[3px] border-t-elevated bg-t-deep shadow-2xl overflow-hidden text-t-text">
         {/* Mobile Top HUD */}
-        <div className="px-2.5 py-1.5 border-b border-[#2b241d] bg-[#14110f] flex items-center justify-between gap-2">
-          <span className="font-display text-sm font-bold text-[#F5EFE2] truncate">
+        <div className="px-2.5 py-1.5 border-b border-t-border/15 bg-t-table flex items-center justify-between gap-2">
+          <span className="font-display text-sm font-bold text-t-text truncate">
             T9 - Player 1
           </span>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -787,7 +787,7 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
               <button
                 type="button"
                 onClick={() => setSelectedId(9)}
-                className="px-2.5 py-1 rounded border border-[#F6C945]/50 bg-[#261E14] text-[#F6C945] text-xs font-medium inline-flex items-center cursor-pointer"
+                className="px-2.5 py-1 rounded border border-t-highlight/50 bg-t-accent-surface text-t-highlight text-xs font-medium inline-flex items-center cursor-pointer"
               >
                 <span>Compact</span>
               </button>
@@ -803,7 +803,7 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
               <button
                 type="button"
                 onClick={() => setSelectedId(1)}
-                className="w-8 h-8 rounded border border-[#D9C7A3]/25 bg-[#1C1714] text-[#E5DAC5] flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded border border-t-border/25 bg-t-panel text-t-text-soft flex items-center justify-center cursor-pointer"
                 aria-label="Mobile settings preview"
               >
                 <Settings size={15} />
@@ -821,13 +821,13 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
         {/* Mobile Scrollable Compact Content */}
         <div className="px-1.5 py-1.5 space-y-1.5">
           {/* Opponent Panel */}
-          <section className="rounded-lg border border-[#D9C7A3]/20 bg-[#1B1612]/90 px-1.5 py-1 space-y-1">
+          <section className="rounded-lg border border-t-border/20 bg-t-surface/90 px-1.5 py-1 space-y-1">
             <div className="flex items-center justify-between gap-2 min-w-0">
               <div className="flex items-center gap-1.5 min-w-0">
-                <h3 className="font-display text-sm font-bold text-[#F5EFE2] truncate">
+                <h3 className="font-display text-sm font-bold text-t-text truncate">
                   AI Archivist
                 </h3>
-                <span className="text-[10.5px] font-mono-num text-[#C8B9A6] shrink-0">
+                <span className="text-[10.5px] font-mono-num text-t-text-sub shrink-0">
                   AI
                 </span>
               </div>
@@ -869,14 +869,14 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
                   <button
                     type="button"
                     onClick={() => setSelectedId(3)}
-                    className="h-[25px] rounded border border-[#D9C7A3]/20 bg-[#14110f]/85 font-mono-num text-[10.5px] text-[#E5DAC5] cursor-pointer"
+                    className="h-[25px] rounded border border-t-border/20 bg-t-table/85 font-mono-num text-[10.5px] text-t-text-soft cursor-pointer"
                   >
                     Score 6
                   </button>
                   <button
                     type="button"
                     onClick={() => setSelectedId(3)}
-                    className="h-[25px] rounded border border-[#D9C7A3]/20 bg-[#14110f]/85 font-mono-num text-[10.5px] text-[#E5DAC5] cursor-pointer"
+                    className="h-[25px] rounded border border-t-border/20 bg-t-table/85 font-mono-num text-[10.5px] text-t-text-soft cursor-pointer"
                   >
                     Ach 2/6
                   </button>
@@ -884,7 +884,7 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
                 <button
                   type="button"
                   onClick={() => setSelectedId(3)}
-                  className="h-[25px] w-full rounded border border-[#D9C7A3]/20 bg-[#14110f]/85 font-mono-num text-[10.5px] text-[#E5DAC5] cursor-pointer"
+                  className="h-[25px] w-full rounded border border-t-border/20 bg-t-table/85 font-mono-num text-[10.5px] text-t-text-soft cursor-pointer"
                 >
                   H 3
                 </button>
@@ -899,9 +899,9 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
           </section>
 
           {/* Active Player Panel */}
-          <section className="rounded-lg border border-[#F6C945]/50 bg-[#241C13]/95 px-1.5 py-1 space-y-1">
+          <section className="rounded-lg border border-t-accent/70 bg-t-panel-active/95 px-1.5 py-1 space-y-1">
             <div className="flex items-center justify-between gap-2 min-w-0">
-              <h3 className="font-display text-sm font-bold text-[#F5EFE2] truncate">
+              <h3 className="font-display text-sm font-bold text-t-text truncate">
                 Player 1
               </h3>
               <GuideIconStrip
@@ -946,10 +946,10 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
               {/* 6th Slot: Score / Ach / Decks / Log */}
               <div className="h-[56px] flex flex-col justify-between gap-1 min-w-0">
                 <div className="grid grid-cols-2 gap-1 min-w-0">
-                  <span className="h-[25px] flex items-center justify-center rounded border border-[#D9C7A3]/20 bg-[#14110f]/85 font-mono-num text-[10.5px] text-[#E5DAC5]">
+                  <span className="h-[25px] flex items-center justify-center rounded border border-t-border/20 bg-t-table/85 font-mono-num text-[10.5px] text-t-text-soft">
                     Score 8
                   </span>
-                  <span className="h-[25px] flex items-center justify-center rounded border border-[#D9C7A3]/20 bg-[#14110f]/85 font-mono-num text-[10.5px] text-[#E5DAC5]">
+                  <span className="h-[25px] flex items-center justify-center rounded border border-t-border/20 bg-t-table/85 font-mono-num text-[10.5px] text-t-text-soft">
                     Ach 2/6
                   </span>
                 </div>
@@ -958,7 +958,7 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
                     <button
                       type="button"
                       onClick={() => setSelectedId(7)}
-                      className="h-[25px] w-full rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[10px] text-[#E5DAC5] cursor-pointer"
+                      className="h-[25px] w-full rounded border border-t-border/20 bg-t-table font-mono-num text-[10px] text-t-text-soft cursor-pointer"
                     >
                       Decks
                     </button>
@@ -973,7 +973,7 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
                     <button
                       type="button"
                       onClick={() => setSelectedId(8)}
-                      className="h-[25px] w-full rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[10px] text-[#E5DAC5] cursor-pointer"
+                      className="h-[25px] w-full rounded border border-t-border/20 bg-t-table font-mono-num text-[10px] text-t-text-soft cursor-pointer"
                     >
                       Log
                     </button>
@@ -991,23 +991,23 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
 
           {/* Your Hand */}
           <section
-            className={`relative rounded-lg border border-[#D9C7A3]/20 bg-[#1B1612]/80 px-2 py-1.5 space-y-1.5 ${highlightRing(5)}`}
+            className={`relative rounded-lg border border-t-border/20 bg-t-surface/80 px-2 py-1.5 space-y-1.5 ${highlightRing(5)}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C8B9A6]">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-t-text-sub">
                 Your Hand
               </span>
               <div className="flex items-center gap-1">
-                <span className="px-2 py-0.5 rounded border border-[#D9C7A3]/20 bg-[#14110f]/80 text-[11px] text-[#E5DAC5]">
+                <span className="px-2 py-0.5 rounded border border-t-border/20 bg-t-table/80 text-[11px] text-t-text-soft">
                   Compact
                 </span>
-                <span className="px-2 py-0.5 rounded border border-[#D9C7A3]/20 bg-[#14110f]/80 text-[11px] text-[#E5DAC5]">
+                <span className="px-2 py-0.5 rounded border border-t-border/20 bg-t-table/80 text-[11px] text-t-text-soft">
                   Sort
                 </span>
-                <span className="w-6 h-6 rounded border border-[#D9C7A3]/20 bg-[#14110f]/80 flex items-center justify-center text-[#9B8A76]">
+                <span className="w-6 h-6 rounded border border-t-border/20 bg-t-table/80 flex items-center justify-center text-t-text-faint">
                   <ChevronLeft size={13} />
                 </span>
-                <span className="w-6 h-6 rounded border border-[#D9C7A3]/20 bg-[#14110f]/80 flex items-center justify-center text-[#9B8A76]">
+                <span className="w-6 h-6 rounded border border-t-border/20 bg-t-table/80 flex items-center justify-center text-t-text-faint">
                   <ChevronRight size={13} />
                 </span>
               </div>
@@ -1035,7 +1035,7 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
 
         {/* Mobile Portrait Thumb-Zone Action Dock */}
         <div
-          className={`relative mt-1 px-2 py-1.5 border-t border-[#2b241d] bg-[#14110f] flex items-center gap-1 ${highlightRing(6)}`}
+          className={`relative mt-1 px-2 py-1.5 border-t border-t-border/15 bg-t-table flex items-center gap-1 ${highlightRing(6)}`}
         >
           <CalloutBadge
             id={6}
@@ -1043,46 +1043,46 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
             onSelect={setSelectedId}
             className="absolute -top-3 left-1/2 -translate-x-1/2"
           />
-          <div className="px-2 py-1 rounded border border-[#D9C7A3]/20 bg-[#1C1714] flex flex-col items-center leading-none shrink-0">
-            <span className="text-[8px] uppercase tracking-wider text-[#C8B9A6]">
+          <div className="px-2 py-1 rounded border border-t-border/20 bg-t-surface flex flex-col items-center leading-none shrink-0">
+            <span className="text-[8px] uppercase tracking-wider text-t-text-sub">
               Act
             </span>
-            <span className="text-xs font-mono-num font-bold text-[#F6C945]">
+            <span className="text-xs font-mono-num font-bold text-t-highlight">
               2
             </span>
           </div>
           <button
             type="button"
             onClick={() => setSelectedId(6)}
-            className="flex-1 h-9 rounded font-display font-bold text-xs bg-[#D6A640] text-[#18120B] cursor-pointer"
+            className="flex-1 h-9 rounded font-display font-bold text-xs bg-t-accent text-t-on-accent cursor-pointer"
           >
             Draw [2]
           </button>
           <button
             type="button"
             onClick={() => setSelectedId(6)}
-            className="flex-1 h-9 rounded font-display font-bold text-xs bg-[#D6A640] text-[#18120B] cursor-pointer"
+            className="flex-1 h-9 rounded font-display font-bold text-xs bg-t-accent text-t-on-accent cursor-pointer"
           >
             Meld
           </button>
           <button
             type="button"
             onClick={() => setSelectedId(6)}
-            className="flex-1 h-9 rounded font-display font-bold text-xs bg-[#F6C945] text-[#18120B] ring-1 ring-[#F6C945] cursor-pointer"
+            className="flex-1 h-9 rounded font-display font-bold text-xs bg-t-highlight text-t-on-accent ring-1 ring-t-highlight cursor-pointer"
           >
             Dogma
           </button>
           <button
             type="button"
             onClick={() => setSelectedId(6)}
-            className="flex-1 h-9 rounded font-display font-bold text-xs bg-[#241E19] border border-[#D9C7A3]/15 text-[#7A6B5B] cursor-pointer"
+            className="flex-1 h-9 rounded font-display font-bold text-xs bg-t-panel border border-t-border/15 text-t-text-disabled cursor-pointer"
           >
             Achieve
           </button>
           <button
             type="button"
             onClick={() => setSelectedId(6)}
-            className="w-9 h-9 rounded bg-[#1C1714] border border-[#D9C7A3]/20 text-[#9B8A76] flex items-center justify-center shrink-0 cursor-pointer"
+            className="w-9 h-9 rounded bg-t-table border border-t-border/20 text-t-text-faint flex items-center justify-center shrink-0 cursor-pointer"
             aria-label="Mobile end turn preview"
           >
             <ArrowRight size={14} />
@@ -1101,28 +1101,28 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-6xl h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[94vh] flex flex-col rounded-none sm:rounded-xl bg-[#27201B] border border-[#D9C7A3]/25 text-[#F5EFE2] shadow-2xl overflow-hidden"
+        className="w-full sm:max-w-6xl h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[94vh] flex flex-col rounded-none sm:rounded-xl bg-t-panel border border-t-border/25 text-t-text shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 px-safe pt-safe pb-2.5 sm:px-5 sm:py-3 border-b border-[#D9C7A3]/15 shrink-0">
+        <div className="flex items-center justify-between gap-2 px-safe pt-safe pb-2.5 sm:px-5 sm:py-3 border-b border-t-border/15 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={onClose}
               aria-label="Back from UI Guide"
-              className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-lg border border-[#D9C7A3]/20 text-xs font-medium text-[#D9C7A3] hover:text-[#F5EFE2] hover:bg-[#F5EFE2]/10 cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-lg border border-t-border/20 text-xs font-medium text-t-text-muted hover:text-t-text hover:bg-t-text/10 cursor-pointer shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back</span>
             </button>
-            <span className="h-4 w-px bg-[#C88A1E]/40 shrink-0" aria-hidden="true" />
+            <span className="h-4 w-px bg-t-accent/40 shrink-0" aria-hidden="true" />
             <h2 className="font-display text-base sm:text-xl font-bold leading-tight truncate">
               UI Guide
             </h2>
           </div>
 
-          <div className="inline-flex rounded-lg border border-[#D9C7A3]/20 bg-[#120F0C] p-0.5 shrink-0">
+          <div className="inline-flex rounded-lg border border-t-border/20 bg-t-deep p-0.5 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -1131,8 +1131,8 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
               }}
               className={`px-3 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                 mode === 'desktop'
-                  ? 'bg-[#D6A640] text-[#18120B] font-semibold'
-                  : 'text-[#C8B9A6] hover:text-[#F5EFE2]'
+                  ? 'bg-t-accent text-t-on-accent font-semibold'
+                  : 'text-t-text-sub hover:text-t-text'
               }`}
             >
               <Monitor size={14} />
@@ -1143,8 +1143,8 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
               onClick={() => setMode('mobile')}
               className={`px-3 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                 mode === 'mobile'
-                  ? 'bg-[#D6A640] text-[#18120B] font-semibold'
-                  : 'text-[#C8B9A6] hover:text-[#F5EFE2]'
+                  ? 'bg-t-accent text-t-on-accent font-semibold'
+                  : 'text-t-text-sub hover:text-t-text'
               }`}
             >
               <Smartphone size={14} />
@@ -1153,24 +1153,24 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
           </div>
         </div>
 
-        <div className="px-3 sm:px-5 py-1.5 border-b border-[#D9C7A3]/15 bg-[#1C1714]/65 shrink-0">
-          <p className="text-[11px] sm:text-xs text-[#C8B9A6]">
+        <div className="px-3 sm:px-5 py-1.5 border-b border-t-border/15 bg-t-table/65 shrink-0">
+          <p className="text-[11px] sm:text-xs text-t-text-sub">
             Annotated mid-game overview. Click or hover over any numbered marker or legend entry to highlight it.
           </p>
         </div>
 
         {/* Body: Preview + Legend Sidebar */}
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-          <div className="flex-1 min-w-0 bg-[#0F0C0A] p-3 sm:p-4 overflow-y-auto overflow-x-hidden flex flex-col items-center justify-start">
+          <div className="flex-1 min-w-0 bg-t-deep p-3 sm:p-4 overflow-y-auto overflow-x-hidden flex flex-col items-center justify-start">
             {mode === 'desktop' ? renderDesktopPreview() : renderMobilePreview()}
           </div>
 
-          <aside className="w-full lg:w-[340px] xl:w-[360px] shrink-0 border-t lg:border-t-0 lg:border-l border-[#D9C7A3]/15 bg-[#171310] overflow-y-auto p-3 sm:p-4 space-y-2 max-h-[38vh] lg:max-h-none">
-            <div className="flex items-center justify-between pb-1 border-b border-[#D9C7A3]/10">
-              <span className="text-xs font-semibold uppercase tracking-wider text-[#F6C945]">
+          <aside className="w-full lg:w-[340px] xl:w-[360px] shrink-0 border-t lg:border-t-0 lg:border-l border-t-border/15 bg-t-surface overflow-y-auto p-3 sm:p-4 space-y-2 max-h-[38vh] lg:max-h-none">
+            <div className="flex items-center justify-between pb-1 border-b border-t-border/10">
+              <span className="text-xs font-semibold uppercase tracking-wider text-t-highlight">
                 {mode === 'desktop' ? 'Desktop Legend' : 'Mobile Legend'}
               </span>
-              <span className="text-[11px] font-mono-num text-[#9B8A76]">
+              <span className="text-[11px] font-mono-num text-t-text-faint">
                 {legend.length} items
               </span>
             </div>
@@ -1185,25 +1185,25 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
                   onMouseEnter={() => setSelectedId(item.id)}
                   className={`w-full text-left rounded-lg border p-2.5 transition-colors cursor-pointer ${
                     isActive
-                      ? 'border-[#F6C945]/80 bg-[#261E14]'
-                      : 'border-[#D9C7A3]/15 bg-[#1C1714]/80 hover:border-[#D9C7A3]/35'
+                      ? 'border-t-highlight/80 bg-t-accent-surface'
+                      : 'border-t-border/15 bg-t-table/80 hover:border-t-border/35'
                   }`}
                 >
                   <div className="flex items-start gap-2.5">
                     <span
                       className={`mt-0.5 w-5 h-5 rounded-full font-mono-num text-[11px] font-bold flex items-center justify-center shrink-0 ${
                         isActive
-                          ? 'bg-[#F6C945] text-[#18120B]'
-                          : 'bg-[#120F0C] text-[#F6C945] border border-[#F6C945]/60'
+                          ? 'bg-t-highlight text-t-on-accent'
+                          : 'bg-t-deep text-t-highlight border border-t-highlight/60'
                       }`}
                     >
                       {item.id}
                     </span>
                     <div className="min-w-0 space-y-0.5">
-                      <div className="text-xs font-semibold text-[#F5EFE2]">
+                      <div className="text-xs font-semibold text-t-text">
                         {item.title}
                       </div>
-                      <p className="text-[11.5px] leading-relaxed text-[#C8B9A6]">
+                      <p className="text-[11.5px] leading-relaxed text-t-text-sub">
                         {item.summary}
                       </p>
                     </div>

@@ -34,13 +34,13 @@ const SplayArrowIcon: React.FC<{ direction: SplayDirection; size?: number }> = (
 }) => {
   switch (direction) {
     case 'left':
-      return <ArrowLeft style={{ width: size, height: size }} className="shrink-0 text-[#F6C945]" aria-hidden="true" />;
+      return <ArrowLeft style={{ width: size, height: size }} className="shrink-0 text-t-highlight" aria-hidden="true" />;
     case 'right':
-      return <ArrowRight style={{ width: size, height: size }} className="shrink-0 text-[#F6C945]" aria-hidden="true" />;
+      return <ArrowRight style={{ width: size, height: size }} className="shrink-0 text-t-highlight" aria-hidden="true" />;
     case 'up':
-      return <ArrowUp style={{ width: size, height: size }} className="shrink-0 text-[#F6C945]" aria-hidden="true" />;
+      return <ArrowUp style={{ width: size, height: size }} className="shrink-0 text-t-highlight" aria-hidden="true" />;
     case 'aslant':
-      return <ArrowUpRight style={{ width: size, height: size }} className="shrink-0 text-[#F6C945]" aria-hidden="true" />;
+      return <ArrowUpRight style={{ width: size, height: size }} className="shrink-0 text-t-highlight" aria-hidden="true" />;
     default:
       return null;
   }
@@ -177,7 +177,7 @@ const ExposedIconsStrip: React.FC<{
       key={`${item.icon}_sum_${idx}`}
       className={`inline-flex items-center gap-[1px] font-mono-num ${
         iconSize >= 18 ? 'text-[10.5px]' : 'text-[9.5px]'
-      } font-semibold text-[#F5EFE2] shrink-0 leading-none`}
+      } font-semibold text-t-text shrink-0 leading-none`}
     >
       <IconGlyph slot={item.icon} size={iconSize} className="shrink-0" />
       {item.count > 1 && <span>{item.count}</span>}
@@ -231,7 +231,7 @@ const ExposedIconsStrip: React.FC<{
             .map((item, idx) => renderSummaryItem(item, idx))}
 
       {isTruncated && (
-        <span className="font-mono-num text-[9.5px] leading-none text-[#C8B9A6] shrink-0">
+        <span className="font-mono-num text-[9.5px] leading-none text-t-text-sub shrink-0">
           …
         </span>
       )}
@@ -385,7 +385,7 @@ export const AbilityRows: React.FC<{
               isDense ? denseTextClass : 'px-2.5 py-2 gap-2 text-[12.5px] leading-[1.35]'
             } ${
               ab.isDemand
-                ? 'bg-[#2B221D] text-[#F5EFE2]'
+                ? 'bg-[#21110F] text-[#F5EFE2]'
                 : 'bg-[#E9DFC9] text-[#1F1A17] border border-[#1F1A17]/10'
             }`}
           >
@@ -532,12 +532,12 @@ export const CardTile: React.FC<{
             type="button"
             onClick={onClick}
             disabled={disabled && !onClick}
-            className={`group relative flex flex-col rounded-lg border overflow-hidden text-left transition-all duration-150 select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F6C945] ${
+            className={`group relative flex flex-col rounded-lg border overflow-hidden text-left transition-all duration-150 select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-t-highlight ${
               selected || confirmOverlay
-                ? 'ring-2 ring-[#F6C945] border-[#F6C945]'
+                ? 'ring-2 ring-t-highlight border-t-highlight'
                 : selectable
-                ? 'border-[#1F1A17]/75 hover:border-[#F6C945] hover:ring-2 hover:ring-[#F6C945]/60 hover:shadow-[0_0_12px_rgba(246,201,69,0.28)]'
-                : 'border-[#1F1A17]/75 hover:border-[#F6C945]/80'
+                ? 'border-[#1F1A17]/75 hover:border-t-highlight hover:ring-2 hover:ring-t-highlight/60 hover:shadow-[0_0_12px_color-mix(in_oklab,var(--t-highlight)_28%,transparent)]'
+                : 'border-[#1F1A17]/75 hover:border-t-highlight/80'
             }`}
             style={{
               backgroundColor: theme.soft,
@@ -552,7 +552,7 @@ export const CardTile: React.FC<{
             {selectable && (
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 z-[5] bg-[#F6C945]/0 group-hover:bg-[#F6C945]/14 transition-colors duration-150"
+                className="pointer-events-none absolute inset-0 z-[5] bg-t-highlight/0 group-hover:bg-t-highlight/14 transition-colors duration-150"
               />
             )}
             {/* Compact Header: Name + Age */}
@@ -639,7 +639,7 @@ export const CardTile: React.FC<{
                   e.stopPropagation();
                   onConfirmAction(e);
                 }}
-                className="min-h-[38px] px-3.5 rounded-md bg-[#C88A1E] border border-[#1C1714] text-[#1C1714] text-xs font-bold shadow-lg hover:bg-[#d89928] cursor-pointer"
+                className="min-h-[38px] px-3.5 rounded-md bg-t-accent border border-t-table text-t-on-accent text-xs font-bold shadow-lg hover:bg-t-accent-hover cursor-pointer"
               >
                 Confirm
               </button>
@@ -652,7 +652,7 @@ export const CardTile: React.FC<{
             type="button"
             onClick={onAction}
             disabled={disabled}
-            className="mt-1.5 w-full min-h-[38px] rounded-md px-2 py-1 text-xs font-semibold text-[#1C1714] bg-[#C88A1E] hover:bg-[#d89928] disabled:opacity-40 transition-colors cursor-pointer"
+            className="mt-1.5 w-full min-h-[38px] rounded-md px-2 py-1 text-xs font-semibold text-t-on-accent bg-t-accent hover:bg-t-accent-hover disabled:opacity-40 transition-colors cursor-pointer"
           >
             {actionLabel}
           </button>
@@ -828,16 +828,16 @@ export const ColorStackView: React.FC<{
     if (!topCard) {
       return (
         <div
-          className={`${compactHeightClass} flex items-center justify-center rounded-lg border border-dashed border-[#D9C7A3]/15 bg-[#1C1714]/45 px-1.5 text-center`}
+          className={`${compactHeightClass} flex items-center justify-center rounded-lg border border-dashed border-t-border/15 bg-t-table/45 px-1.5 text-center`}
           title={`Empty ${stack.color} stack`}
         >
           {colorBlindMode ? (
-            <span className={`inline-flex items-center gap-1 ${compactEmptyTextClass} font-medium text-[#8D7F70] capitalize`}>
+            <span className={`inline-flex items-center gap-1 ${compactEmptyTextClass} font-medium text-t-text-faint capitalize`}>
               <ColorShapeMark color={stack.color} size={cardSize === 'large' ? 12 : 10} />
               <span>{stack.color}</span>
             </span>
           ) : (
-            <span className={`${compactEmptyTextClass} font-medium text-[#8D7F70] capitalize truncate`}>
+            <span className={`${compactEmptyTextClass} font-medium text-t-text-faint capitalize truncate`}>
               {stack.color}
             </span>
           )}
@@ -860,19 +860,19 @@ export const ColorStackView: React.FC<{
         }}
         className={`relative ${compactHeightClass} flex flex-col justify-between rounded-lg border p-[1px] transition-all ${
           confirmOverlay
-            ? 'border-[#F6C945] ring-2 ring-[#F6C945] bg-[#2A2117]'
+            ? 'border-t-highlight ring-2 ring-t-highlight bg-t-stack-active'
             : highlightBorder
-            ? 'border-[#E5B842]/55 bg-[#231C18]'
+            ? 'border-t-highlight-dim/55 bg-t-surface'
             : isDogmaTargetable
-            ? 'border-[#D9C7A3]/30 bg-[#231C18] hover:border-[#F6C945]/80'
-            : 'border-[#D9C7A3]/20 bg-[#231C18]'
+            ? 'border-t-border/30 bg-t-surface hover:border-t-highlight/80'
+            : 'border-t-border/20 bg-t-surface'
         }`}
       >
         <button
           type="button"
           onClick={handleCardPress}
           style={{ backgroundColor: theme.soft, color: '#1F1A17' }}
-          className="group relative w-full text-left rounded-[5px] overflow-hidden border border-[#1F1A17] cursor-pointer hover:brightness-105 transition focus-visible:outline-2 focus-visible:outline-[#F6C945] flex flex-col flex-1 min-h-0"
+          className="group relative w-full text-left rounded-[5px] overflow-hidden border border-[#1F1A17] cursor-pointer hover:brightness-105 transition focus-visible:outline-2 focus-visible:outline-t-highlight flex flex-col flex-1 min-h-0"
           aria-label={
             isDogmaTargetable
               ? `Activate Dogma on ${topCard.name}`
@@ -902,7 +902,7 @@ export const ColorStackView: React.FC<{
           <div
             className={`pl-[1px] pr-0.5 py-[1px] ${compactAbilityTextClass} flex-1 min-h-0 flex items-center gap-[2px] min-w-0 ${
               firstAbility?.isDemand
-                ? 'bg-[#2B221D] text-[#F5EFE2]'
+                ? 'bg-[#21110F] text-[#F5EFE2]'
                 : 'bg-[#F5EFE2] text-[#1F1A17]'
             }`}
           >
@@ -937,7 +937,7 @@ export const ColorStackView: React.FC<{
             <ExposedIconsStrip exposedIconsList={exposedIconsList} iconSize={compactExposedIconSize} />
           </div>
           <span
-            className={`inline-flex items-center gap-[1px] font-mono-num ${compactCountTextClass} text-[#B8A996] shrink-0`}
+            className={`inline-flex items-center gap-[1px] font-mono-num ${compactCountTextClass} text-t-text-sub shrink-0`}
             title={`${stack.cards.length} card${stack.cards.length === 1 ? '' : 's'} in stack`}
           >
             <Layers className="w-2.5 h-2.5" />
@@ -953,7 +953,7 @@ export const ColorStackView: React.FC<{
                 e.stopPropagation();
                 onConfirmAction(e);
               }}
-              className="min-h-[32px] px-3 rounded-md bg-[#C88A1E] border border-[#1C1714] text-[#1C1714] text-xs font-bold shadow-lg hover:bg-[#d89928] cursor-pointer"
+              className="min-h-[32px] px-3 rounded-md bg-t-accent border border-t-table text-t-on-accent text-xs font-bold shadow-lg hover:bg-t-accent-hover cursor-pointer"
             >
               Confirm
             </button>
@@ -1048,7 +1048,7 @@ export const ColorStackView: React.FC<{
   if (!topCard) {
     return (
       <div
-        className={`${stackFixedHeightClass} flex flex-col items-center justify-center rounded-lg border border-dashed border-[#D9C7A3]/15 bg-[#1C1714]/45 px-1.5 py-1.5 text-center`}
+        className={`${stackFixedHeightClass} flex flex-col items-center justify-center rounded-lg border border-dashed border-t-border/15 bg-t-table/45 px-1.5 py-1.5 text-center`}
       >
         {colorBlindMode && <ColorShapeMark color={stack.color} size={cardSize === 'large' ? 13 : 11} />}
         <span
@@ -1058,7 +1058,7 @@ export const ColorStackView: React.FC<{
               : cardSize === 'medium'
               ? 'text-[11.5px]'
               : 'text-[10.5px]'
-          } font-medium text-[#9E8F7E] capitalize`}
+          } font-medium text-t-text-faint capitalize`}
         >
           {stack.color}
         </span>
@@ -1078,19 +1078,19 @@ export const ColorStackView: React.FC<{
         ultraCompact || isMobileLayout ? 'p-0.5' : 'p-1'
       } transition-all ${
         confirmOverlay
-          ? 'border-[#F6C945] ring-2 ring-[#F6C945] bg-[#2A2117]'
+          ? 'border-t-highlight ring-2 ring-t-highlight bg-t-stack-active'
           : highlightBorder
-          ? 'border-[#E5B842]/55 bg-[#231C18]'
+          ? 'border-t-highlight-dim/55 bg-t-surface'
           : isDogmaTargetable
-          ? 'border-[#D9C7A3]/30 bg-[#231C18] hover:border-[#F6C945]/80'
-          : 'border-[#D9C7A3]/20 bg-[#231C18]'
+          ? 'border-t-border/30 bg-t-surface hover:border-t-highlight/80'
+          : 'border-t-border/20 bg-t-surface'
       }`}
     >
       {/* Top Card */}
       <button
         type="button"
         onClick={handleCardPress}
-        className="group relative w-full text-left rounded-md overflow-hidden border border-[#1F1A17] cursor-pointer hover:brightness-105 transition focus-visible:outline-2 focus-visible:outline-[#F6C945] flex flex-col shrink-0"
+        className="group relative w-full text-left rounded-md overflow-hidden border border-[#1F1A17] cursor-pointer hover:brightness-105 transition focus-visible:outline-2 focus-visible:outline-t-highlight flex flex-col shrink-0"
         style={{ backgroundColor: theme.soft, color: '#1F1A17' }}
         aria-label={
           isDogmaTargetable
@@ -1149,7 +1149,7 @@ export const ColorStackView: React.FC<{
       <div
         className={`mt-auto ${
           isMobileLayout ? 'h-[21px] px-[1px]' : 'h-[20px] px-0.5'
-        } rounded bg-[#1C1714]/85 border border-[#D9C7A3]/10 flex items-center justify-between gap-0.5 overflow-hidden shrink-0`}
+        } rounded bg-t-table/85 border border-t-border/10 flex items-center justify-between gap-0.5 overflow-hidden shrink-0`}
         title={coveredCards.length > 0 ? SPLAY_LABELS[stack.splay] : 'Unsplayed'}
       >
         <div className="flex items-center gap-0.5 flex-1 min-w-0">
@@ -1162,7 +1162,7 @@ export const ColorStackView: React.FC<{
           />
         </div>
         <span
-          className="inline-flex items-center gap-[1px] font-mono-num text-[9px] text-[#B8A996] shrink-0"
+          className="inline-flex items-center gap-[1px] font-mono-num text-[9px] text-t-text-sub shrink-0"
           title={`${stack.cards.length} card${stack.cards.length === 1 ? '' : 's'} in stack`}
         >
           <Layers className="w-2.5 h-2.5" />
@@ -1178,7 +1178,7 @@ export const ColorStackView: React.FC<{
               e.stopPropagation();
               onConfirmAction(e);
             }}
-            className="min-h-[38px] px-3.5 rounded-md bg-[#C88A1E] border border-[#1C1714] text-[#1C1714] text-xs font-bold shadow-lg hover:bg-[#d89928] cursor-pointer"
+            className="min-h-[38px] px-3.5 rounded-md bg-t-accent border border-t-table text-t-on-accent text-xs font-bold shadow-lg hover:bg-t-accent-hover cursor-pointer"
           >
             Confirm
           </button>
@@ -1190,10 +1190,10 @@ export const ColorStackView: React.FC<{
 
 export const CardBackChip: React.FC<{ back: CardBack; label?: string }> = ({ back, label }) => (
   <div
-    className="inline-flex items-center gap-1.5 rounded border border-[#D9C7A3]/30 bg-[#2E251F] px-2 py-1 text-xs text-[#F5EFE2]"
+    className="inline-flex items-center gap-1.5 rounded border border-t-border/30 bg-t-panel px-2 py-1 text-xs text-t-text"
     title={`Age ${back.age} (${back.set})`}
   >
-    <span className="font-mono-num font-bold text-[#F6C945]">{back.age}</span>
-    {label && <span className="text-[11px] text-[#C8B9A6]">{label}</span>}
+    <span className="font-mono-num font-bold text-t-highlight">{back.age}</span>
+    {label && <span className="text-[11px] text-t-text-sub">{label}</span>}
   </div>
 );

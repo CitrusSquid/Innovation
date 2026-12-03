@@ -2,6 +2,13 @@ export type ShowOpponentMovesMode = 'off' | 'dogma' | 'full';
 export type LayoutMode = 'auto' | 'landscape' | 'portrait';
 export type CardSizeMode = 'small' | 'medium' | 'large';
 export type MobileViewMode = 'large_swipe' | 'compact' | 'large_vertical';
+export type ColorSchemeId =
+  | 'classic'
+  | 'obsidian'
+  | 'graphite'
+  | 'slate'
+  | 'stone'
+  | 'amethyst';
 
 export interface AppSettings {
   autoEndTurn: boolean;
@@ -9,6 +16,7 @@ export interface AppSettings {
   highlightOpponentLastTurn: boolean;
   achievementPopups: boolean;
   cardSize: CardSizeMode;
+  colorScheme: ColorSchemeId;
   expandedHand: boolean;
   layoutMode: LayoutMode;
   mobileViewMode: MobileViewMode;
@@ -26,6 +34,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   highlightOpponentLastTurn: true,
   achievementPopups: true,
   cardSize: 'small',
+  colorScheme: 'classic',
   expandedHand: false,
   layoutMode: 'auto',
   mobileViewMode: 'compact',
@@ -67,6 +76,15 @@ export function loadSettings(): AppSettings {
         parsed.cardSize === 'small' || parsed.cardSize === 'medium' || parsed.cardSize === 'large'
           ? parsed.cardSize
           : DEFAULT_SETTINGS.cardSize,
+      colorScheme:
+        parsed.colorScheme === 'classic' ||
+        parsed.colorScheme === 'obsidian' ||
+        parsed.colorScheme === 'graphite' ||
+        parsed.colorScheme === 'slate' ||
+        parsed.colorScheme === 'stone' ||
+        parsed.colorScheme === 'amethyst'
+          ? parsed.colorScheme
+          : DEFAULT_SETTINGS.colorScheme,
       expandedHand: typeof parsed.expandedHand === 'boolean' ? parsed.expandedHand : DEFAULT_SETTINGS.expandedHand,
       layoutMode:
         parsed.layoutMode === 'auto' || parsed.layoutMode === 'landscape' || parsed.layoutMode === 'portrait'

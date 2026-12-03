@@ -101,9 +101,9 @@ const GroupedChronicle: React.FC<{ log: ActionLogEntry[]; newestFirst: boolean }
       {groupedTurns.map((turnGroup) => (
         <div
           key={turnGroup.turn}
-          className="rounded-md border border-[#D9C7A3]/12 bg-[#1C1714]/75 p-2 space-y-1.5"
+          className="rounded-md border border-t-border/12 bg-t-table/75 p-2 space-y-1.5"
         >
-          <div className="flex items-center justify-between text-[11px] font-mono-num font-semibold text-[#F6C945] border-b border-[#D9C7A3]/10 pb-0.5">
+          <div className="flex items-center justify-between text-[11px] font-mono-num font-semibold text-t-highlight border-b border-t-border/10 pb-0.5">
             <span>{turnGroup.turn === 0 ? 'Setup' : `Turn ${turnGroup.turn}`}</span>
           </div>
 
@@ -111,25 +111,25 @@ const GroupedChronicle: React.FC<{ log: ActionLogEntry[]; newestFirst: boolean }
             {turnGroup.players.map((pg, idx) => (
               <div key={`${turnGroup.turn}_${pg.actorId}_${idx}`} className="space-y-0.5">
                 {pg.actorId !== 'system' && (
-                  <div className="text-[11px] font-semibold text-[#F5EFE2]">{pg.actorName}</div>
+                  <div className="text-[11px] font-semibold text-t-text">{pg.actorName}</div>
                 )}
-                <div className="space-y-1 pl-2 border-l border-[#D9C7A3]/20">
+                <div className="space-y-1 pl-2 border-l border-t-border/20">
                   {pg.entries.map(({ entry, subEntries }) => (
                     <div key={entry.id} className="space-y-0.5">
-                      <div className="text-[11.5px] leading-snug text-[#D9C7A3]">
+                      <div className="text-[11.5px] leading-snug text-t-text-muted">
                         {entry.actionTag && (
-                          <span className="font-mono-num text-[10px] font-semibold text-[#C88A1E] mr-1">
+                          <span className="font-mono-num text-[10px] font-semibold text-t-accent mr-1">
                             [{entry.actionTag}]
                           </span>
                         )}
                         <span className="whitespace-pre-line">{formatText(entry.message)}</span>
                       </div>
                       {subEntries.length > 0 && (
-                        <div className="pl-2.5 space-y-0.5 border-l border-[#D9C7A3]/15">
+                        <div className="pl-2.5 space-y-0.5 border-l border-t-border/15">
                           {subEntries.map((sub) => (
-                            <div key={sub.id} className="text-[10.5px] leading-snug text-[#B8A996]">
+                            <div key={sub.id} className="text-[10.5px] leading-snug text-t-text-faint">
                               {sub.actionTag && (
-                                <span className="font-mono-num text-[9.5px] font-medium text-[#C88A1E]/85 mr-1">
+                                <span className="font-mono-num text-[9.5px] font-medium text-t-accent/85 mr-1">
                                   [{sub.actionTag}]
                                 </span>
                               )}
@@ -158,7 +158,7 @@ const AIDecisionTraceList: React.FC<{
 
   if (traces.length === 0) {
     return (
-      <div className="py-8 text-center text-xs text-[#9E8F7E]">
+      <div className="py-8 text-center text-xs text-t-text-faint">
         {hasHeuristicAI ? 'No AI decisions recorded yet.' : 'No Heuristic AI detected'}
       </div>
     );
@@ -168,20 +168,20 @@ const AIDecisionTraceList: React.FC<{
       {[...traces].reverse().map((trace) => (
         <div
           key={trace.id}
-          className="rounded-md border border-[#D9C7A3]/15 bg-[#1C1714]/85 p-2 space-y-1.5"
+          className="rounded-md border border-t-border/15 bg-t-table/85 p-2 space-y-1.5"
         >
           <div className="flex items-center justify-between gap-1 text-[10.5px] font-mono-num">
-            <span className="font-bold text-[#F6C945]">
+            <span className="font-bold text-t-highlight">
               Turn {trace.turn} · {trace.actorName}
             </span>
-            <span className="text-[#C8B9A6]">{trace.actionLabel}</span>
+            <span className="text-t-text-sub">{trace.actionLabel}</span>
           </div>
-          <div className="text-[10px] text-[#B8A996] font-mono-num">{trace.situationSummary}</div>
-          <div className="text-[11px] font-semibold text-[#F5EFE2]">
-            Chosen: <span className="text-[#F6C945]">{trace.chosenLabel}</span>
+          <div className="text-[10px] text-t-text-faint font-mono-num">{trace.situationSummary}</div>
+          <div className="text-[11px] font-semibold text-t-text">
+            Chosen: <span className="text-t-highlight">{trace.chosenLabel}</span>
           </div>
           {trace.candidates.length > 0 && (
-            <div className="space-y-1 pt-1 border-t border-[#D9C7A3]/10">
+            <div className="space-y-1 pt-1 border-t border-t-border/10">
               {trace.candidates.map((cand, idx) => {
                 const candKey = `${trace.id}_c_${idx}`;
                 const hasBreakdown = Boolean(cand.breakdown && cand.breakdown.length > 0);
@@ -197,8 +197,8 @@ const AIDecisionTraceList: React.FC<{
                       }
                       className={`w-full flex items-center justify-between gap-2 text-left text-[10.5px] font-mono-num px-1.5 py-0.5 rounded transition-colors ${
                         cand.selected
-                          ? 'bg-[#3A2D19] text-[#F6C945] font-semibold'
-                          : 'text-[#C8B9A6] hover:bg-[#F5EFE2]/5'
+                          ? 'bg-t-accent-surface text-t-highlight font-semibold'
+                          : 'text-t-text-sub hover:bg-t-text/5'
                       } ${hasBreakdown ? 'cursor-pointer' : 'cursor-default'}`}
                     >
                       <span className="flex items-center gap-1 min-w-0 truncate">
@@ -216,7 +216,7 @@ const AIDecisionTraceList: React.FC<{
                     </button>
 
                     {isExpanded && cand.breakdown && cand.breakdown.length > 0 && (
-                      <div className="ml-3 pl-2 border-l border-[#D9C7A3]/20 py-0.5 space-y-0.5">
+                      <div className="ml-3 pl-2 border-l border-t-border/20 py-0.5 space-y-0.5">
                         {cand.breakdown.map((item) => {
                           const isPct = item.factor.endsWith('%');
                           const isSigned =
@@ -234,7 +234,7 @@ const AIDecisionTraceList: React.FC<{
                           return (
                             <div
                               key={item.factor}
-                              className="flex items-center justify-between gap-2 text-[10px] font-mono-num text-[#B8A996]"
+                              className="flex items-center justify-between gap-2 text-[10px] font-mono-num text-t-text-faint"
                             >
                               <span className="truncate">{item.factor}</span>
                               <span
@@ -271,13 +271,13 @@ function getIconLeaderColorClass(
     const val = p.visibleIcons[icon];
     if (val > maxVal) maxVal = val;
   }
-  if (maxVal === 0) return 'text-[#F5EFE2]';
+  if (maxVal === 0) return 'text-t-text';
   const countAtMax = activePlayers.filter((p) => p.visibleIcons[icon] === maxVal).length;
   const mine = activePlayers.find((p) => p.id === playerId)?.visibleIcons[icon] ?? 0;
   if (mine === maxVal) {
-    return countAtMax === 1 ? 'text-[#F6C945] font-bold' : 'text-[#C88A1E] font-semibold';
+    return countAtMax === 1 ? 'text-t-highlight font-bold' : 'text-t-accent font-semibold';
   }
-  return 'text-[#F5EFE2]';
+  return 'text-t-text';
 }
 
 export const TabletopView: React.FC<TabletopViewProps> = ({
@@ -451,17 +451,17 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   const getPlayerPanelSurfaceClass = (teamId: string, isActiveTurn: boolean) => {
     if (!is2v2) {
       return isActiveTurn
-        ? 'bg-[#2B221B] border-[#C88A1E]'
-        : 'bg-[#221B17]/90 border-[#D9C7A3]/18';
+        ? 'bg-t-panel-active border-t-accent'
+        : 'bg-t-surface/90 border-t-border/18';
     }
     if (teamId === viewerTeamId) {
       return isActiveTurn
-        ? 'bg-[#1C2D27] border-[#66B08E]'
-        : 'bg-[#18231F]/95 border-[#4D856B]/45';
+        ? 'bg-t-team-a-active border-t-team-a-active-border'
+        : 'bg-t-team-a-bg/95 border-t-team-a-border/45';
     }
     return isActiveTurn
-      ? 'bg-[#321F23] border-[#C88A1E]'
-      : 'bg-[#261A1D]/95 border-[#924E53]/45';
+      ? 'bg-t-team-b-active border-t-accent'
+      : 'bg-t-team-b-bg/95 border-t-team-b-border/45';
   };
 
   // Layout mode computation: Horizontal/Desktop vs Vertical/Mobile
@@ -792,16 +792,16 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     <div className={inlineSpecials ? 'space-y-2' : 'space-y-2.5'}>
       <div>
         <div className="flex items-center justify-between gap-2">
-          <span className="font-display font-semibold text-xs sm:text-sm text-[#F5EFE2]">
+          <span className="font-display font-semibold text-xs sm:text-sm text-t-text">
             Decks
           </span>
           <button
             type="button"
             onClick={() => setShowJunkModal(true)}
             title="Inspect Junk pile"
-            className="min-h-[26px] inline-flex items-center gap-1 rounded border border-[#D9C7A3]/20 bg-[#1C1714] px-2 py-0.5 font-mono-num text-[11px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer"
+            className="min-h-[26px] inline-flex items-center gap-1 rounded border border-t-border/20 bg-t-table px-2 py-0.5 font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer"
           >
-            <Trash2 className="w-3 h-3 text-[#C8B9A6]" />
+            <Trash2 className="w-3 h-3 text-t-text-sub" />
             <span>{view.junkCount}</span>
           </button>
         </div>
@@ -817,16 +817,16 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 title={`Age ${age}: ${AGE_NAMES[age]} (${count} left)`}
                 className={`rounded border px-1 py-0.5 text-center ${
                   isNextDraw
-                    ? 'border-[#C88A1E] bg-[#3A2D19]'
+                    ? 'border-t-accent bg-t-accent-surface'
                     : count === 0
-                    ? 'border-[#D9C7A3]/10 bg-[#1C1714]/50 opacity-45'
-                    : 'border-[#D9C7A3]/20 bg-[#1C1714]'
+                    ? 'border-t-border/10 bg-t-table/50 opacity-45'
+                    : 'border-t-border/20 bg-t-table'
                 }`}
               >
-                <div className="font-mono-num text-[11px] font-bold text-[#F5EFE2] leading-tight">
+                <div className="font-mono-num text-[11px] font-bold text-t-text leading-tight">
                   {age}
                 </div>
-                <div className="font-mono-num text-[9.5px] text-[#C8B9A6] leading-tight">
+                <div className="font-mono-num text-[9.5px] text-t-text-sub leading-tight">
                   {count}
                 </div>
               </div>
@@ -836,16 +836,16 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
       </div>
 
       {/* Achievements Section (2 rows of 5 for Ages 1..10 + Special button on desktop or inline list on mobile) */}
-      <div className="pt-2 border-t border-[#D9C7A3]/15">
+      <div className="pt-2 border-t border-t-border/15">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-display font-semibold text-xs sm:text-sm text-[#F5EFE2]">
+          <span className="font-display font-semibold text-xs sm:text-sm text-t-text">
             Achievements
           </span>
           {!inlineSpecials && (
             <button
               type="button"
               onClick={() => setShowSpecialModal(true)}
-              className="min-h-[26px] rounded border border-[#D9C7A3]/20 bg-[#1C1714] px-2 py-0.5 font-mono-num text-[11px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer"
+              className="min-h-[26px] rounded border border-t-border/20 bg-t-table px-2 py-0.5 font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer"
             >
               Special {view.availableSpecialAchievements.length}/5
             </button>
@@ -865,8 +865,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 }
                 className={`rounded border py-1 text-center font-mono-num text-[11px] font-bold ${
                   available
-                    ? 'border-[#D9C7A3]/25 bg-[#1C1714] text-[#F5EFE2]'
-                    : 'border-[#D9C7A3]/10 bg-[#1C1714]/35 text-[#6E6053] line-through opacity-45'
+                    ? 'border-t-border/25 bg-t-table text-t-text'
+                    : 'border-t-border/10 bg-t-table/35 text-t-text-disabled line-through opacity-45'
                 }`}
               >
                 {age}
@@ -876,12 +876,12 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
         </div>
 
         {inlineSpecials && (
-          <div className="mt-2 pt-2 border-t border-[#D9C7A3]/15 space-y-1">
+          <div className="mt-2 pt-2 border-t border-t-border/15 space-y-1">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-display font-semibold text-xs text-[#F5EFE2]">
+              <span className="font-display font-semibold text-xs text-t-text">
                 Special Achievements
               </span>
-              <span className="font-mono-num text-[10.5px] text-[#C8B9A6]">
+              <span className="font-mono-num text-[10.5px] text-t-text-sub">
                 {view.availableSpecialAchievements.length}/5 available
               </span>
             </div>
@@ -893,19 +893,19 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                   data-available={available ? 'true' : 'false'}
                   className={`rounded border px-2 py-1.5 text-xs ${
                     available
-                      ? 'border-[#D9C7A3]/20 bg-[#1C1714]'
-                      : 'border-[#D9C7A3]/10 bg-[#1C1714]/40 opacity-50'
+                      ? 'border-t-border/20 bg-t-table'
+                      : 'border-t-border/10 bg-t-table/40 opacity-50'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 leading-tight">
                     <span
                       className={`font-display font-bold text-xs ${
-                        available ? 'text-[#F6C945]' : 'text-[#9E8F7E]'
+                        available ? 'text-t-highlight' : 'text-t-text-faint'
                       }`}
                     >
                       {sa.name}
                     </span>
-                    <span className="font-mono-num text-[10.5px] text-[#C8B9A6] shrink-0">
+                    <span className="font-mono-num text-[10.5px] text-t-text-sub shrink-0">
                       {available
                         ? getSpecialAchievementProgressLabel(view, sa.id)
                         : ownerName
@@ -913,10 +913,10 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                         : 'Junked'}
                     </span>
                   </div>
-                  <p className="mt-0.5 text-[11px] text-[#D9C7A3] leading-tight">
+                  <p className="mt-0.5 text-[11px] text-t-text-muted leading-tight">
                     {sa.description}
                   </p>
-                  <p className="mt-0.5 font-mono-num text-[10px] text-[#B8A996] leading-tight">
+                  <p className="mt-0.5 font-mono-num text-[10px] text-t-text-faint leading-tight">
                     Card: {sa.altCardName} [{sa.altCardAge}]
                   </p>
                 </div>
@@ -982,19 +982,19 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     <section
       className={`${
         inCarousel ? 'min-h-full' : 'min-h-[calc(100dvh-3.75rem)] pb-safe'
-      } rounded-lg bg-[#221B17]/95 border border-[#D9C7A3]/18 p-2.5`}
+      } rounded-lg bg-t-surface/95 border border-t-border/18 p-2.5`}
     >
       {!settings.mobileNavBar && (
-        <div className="flex items-center justify-between gap-2 pb-1.5 mb-2 border-b border-[#D9C7A3]/15">
+        <div className="flex items-center justify-between gap-2 pb-1.5 mb-2 border-b border-t-border/15">
           {inCarousel ? (
             <>
-              <span className="font-display text-sm font-bold text-[#F5EFE2]">
+              <span className="font-display text-sm font-bold text-t-text">
                 Decks &amp; Achievements
               </span>
               <button
                 type="button"
                 onClick={() => navigateMobileTab('play')}
-                className="min-h-[28px] px-2 rounded border border-[#D9C7A3]/20 bg-[#1C1714] text-[11px] font-medium text-[#E5DAC5] hover:border-[#F6C945] inline-flex items-center gap-1 cursor-pointer"
+                className="min-h-[28px] px-2 rounded border border-t-border/20 bg-t-table text-[11px] font-medium text-t-text-soft hover:border-t-highlight inline-flex items-center gap-1 cursor-pointer"
               >
                 <span>Board</span>
                 <ChevronRight className="w-3.5 h-3.5" />
@@ -1005,7 +1005,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
               <button
                 type="button"
                 onClick={() => navigateMobileTab('play')}
-                className="min-h-[28px] px-2 rounded border border-[#D9C7A3]/20 bg-[#1C1714] text-[11px] font-medium text-[#E5DAC5] hover:border-[#F6C945] inline-flex items-center gap-1 cursor-pointer"
+                className="min-h-[28px] px-2 rounded border border-t-border/20 bg-t-table text-[11px] font-medium text-t-text-soft hover:border-t-highlight inline-flex items-center gap-1 cursor-pointer"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
                 <span>Board</span>
@@ -1013,7 +1013,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
               <button
                 type="button"
                 onClick={() => navigateMobileTab('chronicle')}
-                className="min-h-[28px] px-2.5 rounded border border-[#D9C7A3]/20 bg-[#1C1714] text-[11px] font-mono-num text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer"
+                className="min-h-[28px] px-2.5 rounded border border-t-border/20 bg-t-table text-[11px] font-mono-num text-t-text-soft hover:border-t-highlight cursor-pointer"
               >
                 Log
               </button>
@@ -1029,21 +1029,21 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     <section
       className={`${
         inCarousel ? 'min-h-full' : 'min-h-[calc(100dvh-3.75rem)] pb-safe'
-      } rounded-lg bg-[#221B17]/95 border border-[#D9C7A3]/20 p-2.5 space-y-2`}
+      } rounded-lg bg-t-surface/95 border border-t-border/20 p-2.5 space-y-2`}
     >
-      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#D9C7A3]/15">
+      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-t-border/15">
         <div className="flex items-center gap-2 min-w-0">
           {!settings.mobileNavBar && (
             <button
               type="button"
               onClick={() => navigateMobileTab('play')}
-              className="min-h-[28px] px-2 rounded border border-[#D9C7A3]/20 bg-[#1C1714] text-[11px] font-medium text-[#E5DAC5] hover:border-[#F6C945] inline-flex items-center gap-1 cursor-pointer shrink-0"
+              className="min-h-[28px] px-2 rounded border border-t-border/20 bg-t-table text-[11px] font-medium text-t-text-soft hover:border-t-highlight inline-flex items-center gap-1 cursor-pointer shrink-0"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
               <span>Board</span>
             </button>
           )}
-          <h2 className="font-display text-sm font-bold text-[#F5EFE2] truncate">
+          <h2 className="font-display text-sm font-bold text-t-text truncate">
             {sidebarTab === 'ai' && showAiTab ? 'AI Decisions' : 'Chronicle'}
           </h2>
         </div>
@@ -1052,7 +1052,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
             <button
               type="button"
               onClick={() => navigateMobileTab('supply')}
-              className="min-h-[26px] px-2 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[11px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center shrink-0"
+              className="min-h-[26px] px-2 rounded border border-t-border/20 bg-t-table font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center shrink-0"
             >
               Decks
             </button>
@@ -1063,7 +1063,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
               onClick={() =>
                 setSidebarTab((prev) => (prev === 'chronicle' ? 'ai' : 'chronicle'))
               }
-              className="min-h-[26px] w-[88px] rounded border border-[#D9C7A3]/20 bg-[#1C1714] px-2 py-0.5 font-mono-num text-[11px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center shrink-0"
+              className="min-h-[26px] w-[88px] rounded border border-t-border/20 bg-t-table px-2 py-0.5 font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center shrink-0"
             >
               {sidebarTab === 'ai' ? 'Chronicle' : 'AI'}
             </button>
@@ -1074,7 +1074,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
               onClick={() => setLogNewestFirst((prev) => !prev)}
               aria-label={logNewestFirst ? 'Newest on top' : 'Newest on bottom'}
               title={logNewestFirst ? 'Newest on top' : 'Newest on bottom'}
-              className="h-6 w-6 rounded border border-[#D9C7A3]/20 bg-[#1C1714] text-[#C8B9A6] hover:text-[#F5EFE2] hover:border-[#D9C7A3]/45 inline-flex items-center justify-center cursor-pointer shrink-0"
+              className="h-6 w-6 rounded border border-t-border/20 bg-t-table text-t-text-sub hover:text-t-text hover:border-t-border/45 inline-flex items-center justify-center cursor-pointer shrink-0"
             >
               {logNewestFirst ? (
                 <ArrowUp className="w-3.5 h-3.5" />
@@ -1102,13 +1102,13 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     <div
       className={`${
         isFixed ? 'fixed bottom-0 left-0 right-0 z-30' : 'shrink-0'
-      } bg-[#1C1714] border-t border-[#D9C7A3]/20 px-2 py-1.5 pb-safe`}
+      } bg-t-table border-t border-t-border/20 px-2 py-1.5 pb-safe`}
     >
       {view.phase === 'gameover' ? (
         <button
           type="button"
           onClick={() => onReopenVictory?.()}
-          className="max-w-3xl mx-auto w-full min-h-[40px] rounded-lg border bg-[#C88A1E] border-[#C88A1E] text-[#1C1714] text-xs sm:text-sm font-bold flex items-center justify-center px-3 hover:bg-[#d89928] transition-colors cursor-pointer"
+          className="max-w-3xl mx-auto w-full min-h-[40px] rounded-lg border bg-t-accent border-t-accent text-t-on-accent text-xs sm:text-sm font-bold flex items-center justify-center px-3 hover:bg-t-accent-hover transition-colors cursor-pointer"
         >
           End Game
         </button>
@@ -1116,7 +1116,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
         <button
           type="button"
           onClick={() => setMinimizedPromptId(null)}
-          className="max-w-3xl mx-auto w-full min-h-[40px] rounded-lg border bg-[#C88A1E] border-[#C88A1E] text-[#1C1714] text-xs sm:text-sm font-bold flex items-center justify-center px-3 hover:bg-[#d89928] transition-colors cursor-pointer"
+          className="max-w-3xl mx-auto w-full min-h-[40px] rounded-lg border bg-t-accent border-t-accent text-t-on-accent text-xs sm:text-sm font-bold flex items-center justify-center px-3 hover:bg-t-accent-hover transition-colors cursor-pointer"
         >
           Return
         </button>
@@ -1130,8 +1130,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
           aria-pressed={setupMeldMode}
           className={`max-w-3xl mx-auto w-full min-h-[40px] rounded-lg border text-xs sm:text-sm font-bold flex items-center justify-center px-3 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
             setupMeldMode
-              ? 'bg-[#F6C945] border-[#FAE078] text-[#1C1714] ring-1 ring-[#FAE078] hover:bg-[#fae078]'
-              : 'bg-[#27201B] border-[#D9C7A3]/35 text-[#F5EFE2]'
+              ? 'bg-t-highlight border-t-highlight-bright text-t-on-accent ring-1 ring-t-highlight-bright hover:bg-t-highlight-bright'
+              : 'bg-t-panel border-t-border/35 text-t-text'
           }`}
         >
           {isSetupMeldReady
@@ -1145,10 +1145,10 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
           <div className="max-w-3xl mx-auto flex items-center gap-1.5">
             <div
               title="Actions remaining"
-              className="min-h-[40px] min-w-[42px] rounded-lg border border-[#D9C7A3]/25 bg-[#221B17] px-1.5 flex flex-col items-center justify-center shrink-0"
+              className="min-h-[40px] min-w-[42px] rounded-lg border border-t-border/25 bg-t-surface px-1.5 flex flex-col items-center justify-center shrink-0"
             >
-              <span className="text-[8px] uppercase text-[#C8B9A6] leading-none">Act</span>
-              <span className="font-mono-num text-sm font-bold text-[#F6C945] leading-tight">
+              <span className="text-[8px] uppercase text-t-text-sub leading-none">Act</span>
+              <span className="font-mono-num text-sm font-bold text-t-highlight leading-tight">
                 {view.actionsRemaining}
               </span>
             </div>
@@ -1172,10 +1172,10 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 }}
                 className={`min-h-[40px] rounded-lg border text-[11px] sm:text-xs font-bold transition-colors px-1 whitespace-nowrap truncate ${
                   pendingMobileConfirm?.kind === 'draw'
-                    ? 'bg-[#F6C945] border-[#F5EFE2] text-[#1C1714] ring-2 ring-[#F5EFE2]/70 cursor-pointer'
+                    ? 'bg-t-highlight border-t-text text-t-on-accent ring-2 ring-t-text/70 cursor-pointer'
                     : canActOnTurn
-                    ? 'bg-[#C88A1E] border-[#C88A1E] text-[#1C1714] hover:bg-[#d89928] cursor-pointer'
-                    : 'bg-[#27201B] border-[#D9C7A3]/15 text-[#7D7061] opacity-50 cursor-not-allowed'
+                    ? 'bg-t-accent border-t-accent text-t-on-accent hover:bg-t-accent-hover cursor-pointer'
+                    : 'bg-t-panel border-t-border/15 text-t-text-disabled opacity-50 cursor-not-allowed'
                 }`}
               >
                 {pendingMobileConfirm?.kind === 'draw'
@@ -1194,10 +1194,10 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 }}
                 className={`min-h-[40px] rounded-lg border text-[11px] sm:text-xs font-bold transition-colors px-1 whitespace-nowrap truncate ${
                   actionMode === 'meld' && canActOnTurn
-                    ? 'bg-[#F6C945] border-[#FAE078] text-[#1C1714] ring-1 ring-[#FAE078] hover:bg-[#fae078] cursor-pointer'
+                    ? 'bg-t-highlight border-t-highlight-bright text-t-on-accent ring-1 ring-t-highlight-bright hover:bg-t-highlight-bright cursor-pointer'
                     : canActOnTurn && view.viewer.hand.length > 0
-                    ? 'bg-[#C88A1E] border-[#C88A1E] text-[#1C1714] hover:bg-[#d89928] cursor-pointer'
-                    : 'bg-[#27201B] border-[#D9C7A3]/15 text-[#7D7061] opacity-50 cursor-not-allowed'
+                    ? 'bg-t-accent border-t-accent text-t-on-accent hover:bg-t-accent-hover cursor-pointer'
+                    : 'bg-t-panel border-t-border/15 text-t-text-disabled opacity-50 cursor-not-allowed'
                 }`}
               >
                 {actionMode === 'meld' ? 'Cancel' : 'Meld'}
@@ -1212,10 +1212,10 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 }}
                 className={`min-h-[40px] rounded-lg border text-[11px] sm:text-xs font-bold transition-colors px-1 whitespace-nowrap truncate ${
                   actionMode === 'dogma' && canActOnTurn
-                    ? 'bg-[#F6C945] border-[#FAE078] text-[#1C1714] ring-1 ring-[#FAE078] hover:bg-[#fae078] cursor-pointer'
+                    ? 'bg-t-highlight border-t-highlight-bright text-t-on-accent ring-1 ring-t-highlight-bright hover:bg-t-highlight-bright cursor-pointer'
                     : canActOnTurn && dogmaReadyColors.length > 0
-                    ? 'bg-[#C88A1E] border-[#C88A1E] text-[#1C1714] hover:bg-[#d89928] cursor-pointer'
-                    : 'bg-[#27201B] border-[#D9C7A3]/15 text-[#7D7061] opacity-50 cursor-not-allowed'
+                    ? 'bg-t-accent border-t-accent text-t-on-accent hover:bg-t-accent-hover cursor-pointer'
+                    : 'bg-t-panel border-t-border/15 text-t-text-disabled opacity-50 cursor-not-allowed'
                 }`}
               >
                 {actionMode === 'dogma' ? 'Cancel' : 'Dogma'}
@@ -1237,10 +1237,10 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 }}
                 className={`min-h-[40px] rounded-lg border text-[11px] sm:text-xs font-bold transition-colors px-1 whitespace-nowrap truncate ${
                   pendingMobileConfirm?.kind === 'achieve'
-                    ? 'bg-[#F6C945] border-[#F5EFE2] text-[#1C1714] ring-2 ring-[#F5EFE2]/70 cursor-pointer'
+                    ? 'bg-t-highlight border-t-text text-t-on-accent ring-2 ring-t-text/70 cursor-pointer'
                     : canActOnTurn && eligibleAchieveAges.length > 0
-                    ? 'bg-[#E5B34B] border-[#F4CC75] text-[#1C1714] hover:bg-[#EFC364] cursor-pointer'
-                    : 'bg-[#27201B] border-[#D9C7A3]/20 text-[#9E8F7E] opacity-60 cursor-not-allowed'
+                    ? 'bg-t-accent-soft border-t-accent-soft-border text-t-on-accent hover:bg-t-accent-soft-hover cursor-pointer'
+                    : 'bg-t-panel border-t-border/20 text-t-text-faint opacity-60 cursor-not-allowed'
                 }`}
               >
                 {pendingMobileConfirm?.kind === 'achieve' ? 'Confirm' : 'Achieve'}
@@ -1253,7 +1253,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 aria-label={isAiPaused ? 'Resume AI' : 'Pause AI'}
                 title={isAiPaused ? 'Resume AI' : 'Pause AI'}
                 onClick={() => onToggleAiPause?.()}
-                className="min-h-[40px] min-w-[42px] rounded-lg border bg-[#C88A1E] border-[#C88A1E] text-[#1C1714] hover:bg-[#d89928] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                className="min-h-[40px] min-w-[42px] rounded-lg border bg-t-accent border-t-accent text-t-on-accent hover:bg-t-accent-hover flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               >
                 {isAiPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
               </button>
@@ -1270,8 +1270,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 }}
                 className={`min-h-[40px] min-w-[42px] rounded-lg border flex items-center justify-center shrink-0 transition-colors ${
                   canManualEndTurn
-                    ? 'bg-[#E5B34B] border-[#F4CC75] text-[#1C1714] hover:bg-[#EFC364] cursor-pointer'
-                    : 'bg-[#27201B] border-[#D9C7A3]/20 text-[#9E8F7E] opacity-60 cursor-not-allowed'
+                    ? 'bg-t-accent-soft border-t-accent-soft-border text-t-on-accent hover:bg-t-accent-soft-hover cursor-pointer'
+                    : 'bg-t-panel border-t-border/20 text-t-text-faint opacity-60 cursor-not-allowed'
                 }`}
               >
                 <ArrowRight className="w-4 h-4" />
@@ -1292,10 +1292,10 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
       }}
       className={`${
         isLandscapeLayout || isCompactCarousel ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'
-      } bg-archival-table text-[#F5EFE2] flex flex-col`}
+      } bg-archival-table text-t-text flex flex-col`}
     >
       {/* Compact Top HUD */}
-      <header className="sticky top-0 z-30 bg-[#1C1714] border-b border-[#D9C7A3]/15 px-safe sm:px-5 h-10 sm:h-12 flex items-center justify-between gap-2 shrink-0">
+      <header className="sticky top-0 z-30 bg-t-table border-b border-t-border/15 px-safe sm:px-5 h-10 sm:h-12 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <div className="min-w-0 flex flex-col sm:flex-row sm:items-baseline sm:gap-2.5">
             <div className="font-display text-sm sm:text-[15px] font-bold truncate leading-tight">
@@ -1308,7 +1308,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 : `Turn ${view.turnNumber} · ${currentPlayerPublic?.name}`}
             </div>
             {isLandscapeLayout && (
-              <div className="text-[11px] text-[#C8B9A6] font-mono-num truncate leading-tight">
+              <div className="text-[11px] text-t-text-sub font-mono-num truncate leading-tight">
                 {view.phase === 'setup'
                   ? 'Setup Meld'
                   : view.waitingOnPlayerId && view.waitingOnPlayerId !== view.viewerId
@@ -1326,7 +1326,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
               onClick={handleCycleMobileViewMode}
               aria-label={`Switch mobile layout view (current: ${currentMobileViewMeta.label})`}
               title={currentMobileViewMeta.title}
-              className="min-h-[30px] sm:min-h-[34px] w-[76px] sm:w-[82px] px-1.5 rounded-md border border-[#D9C7A3]/20 text-xs font-medium inline-flex items-center justify-center hover:bg-[#F5EFE2]/10 cursor-pointer shrink-0"
+              className="min-h-[30px] sm:min-h-[34px] w-[76px] sm:w-[82px] px-1.5 rounded-md border border-t-border/20 text-xs font-medium inline-flex items-center justify-center hover:bg-t-text/10 cursor-pointer shrink-0"
             >
               <span className="font-mono-num text-[11px]">{currentMobileViewMeta.label}</span>
             </button>
@@ -1336,7 +1336,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
             {...settingsLongPressHandlers}
             aria-label="Settings"
             title="Settings"
-            className="min-h-[30px] min-w-[30px] sm:min-h-[34px] sm:min-w-[34px] px-1.5 sm:px-2 rounded-md border border-[#D9C7A3]/20 text-xs font-medium inline-flex items-center justify-center hover:bg-[#F5EFE2]/10 cursor-pointer select-none"
+            className="min-h-[30px] min-w-[30px] sm:min-h-[34px] sm:min-w-[34px] px-1.5 sm:px-2 rounded-md border border-t-border/20 text-xs font-medium inline-flex items-center justify-center hover:bg-t-text/10 cursor-pointer select-none"
           >
             <SettingsIcon className="w-4 h-4" />
           </button>
@@ -1347,7 +1347,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
       {!isLandscapeLayout && settings.mobileNavBar && (
         <nav
           aria-label="Tabletop Sections"
-          className={`sticky top-10 sm:top-12 z-30 bg-[#1C1714] border-b border-[#D9C7A3]/15 px-2 py-0.5 grid ${
+          className={`sticky top-10 sm:top-12 z-30 bg-t-table border-b border-t-border/15 px-2 py-0.5 grid ${
             settings.mobileViewMode === 'large_swipe' ? 'grid-cols-4' : 'grid-cols-3'
           } gap-1 shrink-0`}
         >
@@ -1381,8 +1381,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 onClick={() => navigateMobileTab(tab.id)}
                 className={`min-h-[32px] rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap truncate px-1.5 ${
                   active
-                    ? 'bg-[#C88A1E] text-[#1C1714]'
-                    : 'bg-[#27201B] text-[#D9C7A3] hover:text-[#F5EFE2]'
+                    ? 'bg-t-accent text-t-on-accent'
+                    : 'bg-t-panel text-t-text-muted hover:text-t-text'
                 }`}
               >
                 {tab.label}
@@ -1460,10 +1460,10 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                   : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate';
               const compactSixthNavBtnClass =
                 settings.cardSize === 'large'
-                  ? 'h-[34px] min-h-[34px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[12px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center truncate'
+                  ? 'h-[34px] min-h-[34px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-t-border/20 bg-t-table font-mono-num text-[12px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center truncate'
                   : settings.cardSize === 'medium'
-                  ? 'h-[30px] min-h-[30px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[11px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center truncate'
-                  : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[10px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center truncate';
+                  ? 'h-[30px] min-h-[30px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-t-border/20 bg-t-table font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center truncate'
+                  : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-0.5 rounded border border-t-border/20 bg-t-table font-mono-num text-[10px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center truncate';
 
               const renderMobileSupplyLogPair = (
                 heightClass: string,
@@ -1473,7 +1473,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                   <button
                     type="button"
                     onClick={() => navigateMobileTab('supply')}
-                    className={`${heightClass} w-full min-w-0 px-1 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num ${textClass} text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center truncate`}
+                    className={`${heightClass} w-full min-w-0 px-1 rounded border border-t-border/20 bg-t-table font-mono-num ${textClass} text-t-text-soft hover:border-t-highlight cursor-pointer text-center truncate`}
                     title="View Decks & Achievements"
                   >
                     Decks
@@ -1481,7 +1481,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                   <button
                     type="button"
                     onClick={() => navigateMobileTab('chronicle')}
-                    className={`${heightClass} w-full min-w-0 px-1 rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num ${textClass} text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center truncate`}
+                    className={`${heightClass} w-full min-w-0 px-1 rounded border border-t-border/20 bg-t-table font-mono-num ${textClass} text-t-text-soft hover:border-t-highlight cursor-pointer text-center truncate`}
                     title="View Match Log"
                   >
                     Log
@@ -1526,7 +1526,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                         cards: opp.revealedScoreCards,
                       })
                     }
-                    className={`${btnSizingClass} rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center`}
+                    className={`${btnSizingClass} rounded border border-t-border/20 bg-t-table font-mono-num text-t-text-soft hover:border-t-highlight cursor-pointer text-center`}
                   >
                     Score {opp.scoreTotal}
                   </button>
@@ -1548,8 +1548,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                           ? compactSixthBtnSizingClass
                           : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate'
                         : 'min-h-[26px] min-w-[56px] py-0.5 px-2 text-[11px]'
-                    } rounded border bg-[#1C1714] font-mono-num text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center ${
-                      achievedLastTurn ? 'border-[#E5B842]/55' : 'border-[#D9C7A3]/20'
+                    } rounded border bg-t-table font-mono-num text-t-text-soft hover:border-t-highlight cursor-pointer text-center ${
+                      achievedLastTurn ? 'border-t-highlight-dim/55' : 'border-t-border/20'
                     }`}
                   >
                     {isTwoLineHeader
@@ -1577,8 +1577,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                           ? compactSixthBtnSizingClass
                           : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1.5 text-[10.5px] truncate text-center'
                         : 'min-h-[26px] py-0.5 px-2 text-[11px]'
-                    } rounded border bg-[#1C1714] font-mono-num text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer ${
-                      drewLastTurn ? 'border-[#E5B842]/55' : 'border-[#D9C7A3]/20'
+                    } rounded border bg-t-table font-mono-num text-t-text-soft hover:border-t-highlight cursor-pointer ${
+                      drewLastTurn ? 'border-t-highlight-dim/55' : 'border-t-border/20'
                     }`}
                   >
                     H {opp.handCount}
@@ -1603,11 +1603,11 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                       <div className="flex flex-col gap-1">
                         <div className="flex items-center justify-between gap-1.5 min-w-0">
                           <div className="flex items-center gap-1 min-w-0">
-                            <h2 className="font-display text-sm font-bold text-[#F5EFE2] truncate">
+                            <h2 className="font-display text-sm font-bold text-t-text truncate">
                               {opp.name}
                             </h2>
                             {opp.isAI && (
-                              <span className="text-[10.5px] font-mono-num text-[#C8B9A6] shrink-0">
+                              <span className="text-[10.5px] font-mono-num text-t-text-sub shrink-0">
                                 AI
                               </span>
                             )}
@@ -1634,11 +1634,11 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
                           <div className="lg:w-[152px] shrink-0 flex items-center gap-1.5 min-w-0">
-                            <h2 className="font-display text-sm font-bold text-[#F5EFE2] truncate">
+                            <h2 className="font-display text-sm font-bold text-t-text truncate">
                               {opp.name}
                             </h2>
                             {opp.isAI && (
-                              <span className="text-[10.5px] font-mono-num text-[#C8B9A6] shrink-0">
+                              <span className="text-[10.5px] font-mono-num text-t-text-sub shrink-0">
                                 AI
                               </span>
                             )}
@@ -1755,7 +1755,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                         ? compactSixthBtnSizingClass
                         : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate'
                       : 'min-h-[26px] min-w-[66px] py-0.5 px-2 text-[11px]'
-                  } inline-flex items-center justify-center rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer`}
+                  } inline-flex items-center justify-center rounded border border-t-border/20 bg-t-table font-mono-num text-t-text-soft hover:border-t-highlight cursor-pointer`}
                   title="Inspect your score pile"
                 >
                   <span>Score {view.viewer.scoreTotal}</span>
@@ -1778,7 +1778,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                         ? compactSixthBtnSizingClass
                         : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate'
                       : 'min-h-[26px] min-w-[56px] py-0.5 px-2 text-[11px]'
-                  } inline-flex items-center justify-center rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer`}
+                  } inline-flex items-center justify-center rounded border border-t-border/20 bg-t-table font-mono-num text-t-text-soft hover:border-t-highlight cursor-pointer`}
                   title="Inspect claimed achievements"
                 >
                   <span>
@@ -1805,7 +1805,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                         ? compactSixthBtnSizingClass
                         : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1.5 text-[10.5px] truncate text-center'
                       : 'min-h-[26px] py-0.5 px-2 text-[11px]'
-                  } rounded border border-[#D9C7A3]/20 bg-[#1C1714] font-mono-num text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer`}
+                  } rounded border border-t-border/20 bg-t-table font-mono-num text-t-text-soft hover:border-t-highlight cursor-pointer`}
                   title={`Inspect ${view.viewer.name}'s hand`}
                 >
                   H {view.viewer.hand.length}
@@ -1834,7 +1834,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                             <button
                               type="button"
                               onClick={() => setMobileTab('play')}
-                              className="min-h-[32px] px-2 rounded-md border border-[#D9C7A3]/20 bg-[#27201B] text-xs font-medium text-[#E5DAC5] hover:border-[#F6C945] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                              className="min-h-[32px] px-2 rounded-md border border-t-border/20 bg-t-panel text-xs font-medium text-t-text-soft hover:border-t-highlight inline-flex items-center gap-1 cursor-pointer shrink-0"
                             >
                               <ChevronLeft className="w-3.5 h-3.5" />
                               <span>Board</span>
@@ -1848,8 +1848,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                 onClick={() => setActiveOpponentIdx(idx)}
                                 className={`flex-1 min-h-[32px] rounded-md px-2 text-xs font-semibold border transition-colors cursor-pointer truncate ${
                                   idx === safeOpponentIdx
-                                    ? 'bg-[#C88A1E] text-[#1C1714] border-[#C88A1E]'
-                                    : 'bg-[#27201B] text-[#D9C7A3] border-[#D9C7A3]/20'
+                                    ? 'bg-t-accent text-t-on-accent border-t-accent'
+                                    : 'bg-t-panel text-t-text-muted border-t-border/20'
                                 }`}
                               >
                                 {opp.name}
@@ -1902,14 +1902,14 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                             )}`}
                           >
                             <div className="flex items-center justify-between gap-1.5 min-w-0">
-                              <strong className="font-sans text-xs text-[#F5EFE2] truncate">
+                              <strong className="font-sans text-xs text-t-text truncate">
                                 {opp.name}
                               </strong>
                               {renderPlayerIconStrip(opp.id, opp.visibleIcons, 22)}
                             </div>
-                            <div className="font-mono-num text-[10.5px] text-[#C8B9A6] leading-tight">
+                            <div className="font-mono-num text-[10.5px] text-t-text-sub leading-tight">
                               Score {opp.scoreTotal} ·{' '}
-                              <span className="text-[#E5DAC5]">Ach {opp.achievementCount}</span> · H{' '}
+                              <span className="text-t-text-soft">Ach {opp.achievementCount}</span> · H{' '}
                               {opp.handCount}
                             </div>
                           </button>
@@ -1952,11 +1952,11 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                 <div className="flex flex-col gap-1">
                                   <div className="flex items-center justify-between gap-1.5 min-w-0">
                                     <div className="flex items-center gap-1 min-w-0">
-                                      <h2 className="font-display text-sm sm:text-[15px] font-bold text-[#F5EFE2] truncate">
+                                      <h2 className="font-display text-sm sm:text-[15px] font-bold text-t-text truncate">
                                         {view.viewer.name}
                                       </h2>
                                       {viewerPublic?.isAI && (
-                                        <span className="text-[10.5px] font-mono-num text-[#C8B9A6] shrink-0">
+                                        <span className="text-[10.5px] font-mono-num text-t-text-sub shrink-0">
                                           AI
                                         </span>
                                       )}
@@ -1983,11 +1983,11 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
                                     <div className="lg:w-[152px] shrink-0 flex items-center gap-1.5 min-w-0">
-                                      <h2 className="font-display text-sm sm:text-[15px] font-bold text-[#F5EFE2] truncate">
+                                      <h2 className="font-display text-sm sm:text-[15px] font-bold text-t-text truncate">
                                         {view.viewer.name}
                                       </h2>
                                       {viewerPublic?.isAI && (
-                                        <span className="text-[10.5px] font-mono-num text-[#C8B9A6] shrink-0">
+                                        <span className="text-[10.5px] font-mono-num text-t-text-sub shrink-0">
                                           AI
                                         </span>
                                       )}
@@ -2139,15 +2139,15 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                           renderOtherPlayerCard(nextClockwise3, true, false)}
                       </div>
 
-                      {/* Hand Section (neutral brown; hidden in All-AI mode where H modal inspects hands) */}
+                      {/* Hand Section (neutral surface; hidden in All-AI mode where H modal inspects hands) */}
                       {!isAllAI && (
                         <section
                           ref={handSectionRef}
-                          className="rounded-lg border px-1.5 sm:px-2.5 py-1 sm:py-1.5 space-y-0.5 sm:space-y-1 bg-[#221B17]/95 border-[#D9C7A3]/25"
+                          className="rounded-lg border px-1.5 sm:px-2.5 py-1 sm:py-1.5 space-y-0.5 sm:space-y-1 bg-t-surface/95 border-t-border/25"
                           aria-label="Viewer Hand"
                         >
                           <div className="flex items-center justify-between gap-2 min-h-[24px]">
-                            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#C8B9A6] truncate min-w-0">
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-t-text-sub truncate min-w-0">
                               {viewerPublic?.isAI ? `${view.viewer.name}'s Hand` : 'Your Hand'}
                             </span>
                             <div className="flex items-center justify-end gap-1 sm:gap-1.5 shrink-0">
@@ -2155,7 +2155,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                 type="button"
                                 onClick={() => setMobileHandCompact((prev) => !prev)}
                                 aria-pressed={mobileHandCompact}
-                                className="h-6 w-[64px] inline-flex items-center justify-center rounded border border-[#D9C7A3]/15 bg-[#1C1714]/80 text-[11px] font-medium text-[#C8B9A6] hover:text-[#F5EFE2] hover:border-[#F6C945]/50 transition-colors cursor-pointer"
+                                className="h-6 w-[64px] inline-flex items-center justify-center rounded border border-t-border/15 bg-t-table/80 text-[11px] font-medium text-t-text-sub hover:text-t-text hover:border-t-highlight/50 transition-colors cursor-pointer"
                               >
                                 {mobileHandCompact ? 'Expand' : 'Compact'}
                               </button>
@@ -2174,8 +2174,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                 }
                                 className={`h-6 px-2 rounded border text-[11px] font-medium transition-colors cursor-pointer ${
                                   handSortMode === 'sorted'
-                                    ? 'border-[#C88A1E] bg-[#3A2D19] text-[#F6C945]'
-                                    : 'border-[#D9C7A3]/15 bg-[#1C1714]/80 text-[#C8B9A6] hover:text-[#F5EFE2] hover:border-[#F6C945]/50'
+                                    ? 'border-t-accent bg-t-accent-surface text-t-highlight'
+                                    : 'border-t-border/15 bg-t-table/80 text-t-text-sub hover:text-t-text hover:border-t-highlight/50'
                                 }`}
                               >
                                 {handSortMode === 'sorted' ? 'Sorted' : 'Sort'}
@@ -2186,7 +2186,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                     type="button"
                                     onClick={() => scrollHandBy(-220)}
                                     aria-label="Scroll hand left"
-                                    className="h-6 w-7 sm:w-8 rounded border border-[#D9C7A3]/15 bg-[#1C1714]/80 text-[#C8B9A6] hover:text-[#F5EFE2] hover:border-[#F6C945]/50 flex items-center justify-center cursor-pointer"
+                                    className="h-6 w-7 sm:w-8 rounded border border-t-border/15 bg-t-table/80 text-t-text-sub hover:text-t-text hover:border-t-highlight/50 flex items-center justify-center cursor-pointer"
                                   >
                                     <ChevronLeft className="w-3.5 h-3.5" />
                                   </button>
@@ -2194,7 +2194,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                     type="button"
                                     onClick={() => scrollHandBy(220)}
                                     aria-label="Scroll hand right"
-                                    className="h-6 w-7 sm:w-8 rounded border border-[#D9C7A3]/15 bg-[#1C1714]/80 text-[#C8B9A6] hover:text-[#F5EFE2] hover:border-[#F6C945]/50 flex items-center justify-center cursor-pointer"
+                                    className="h-6 w-7 sm:w-8 rounded border border-t-border/15 bg-t-table/80 text-t-text-sub hover:text-t-text hover:border-t-highlight/50 flex items-center justify-center cursor-pointer"
                                   >
                                     <ChevronRight className="w-3.5 h-3.5" />
                                   </button>
@@ -2205,7 +2205,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
 
                           <div className={`${handContainerHeightClass} relative`}>
                             {displayedHand.length === 0 ? (
-                              <div className="h-full rounded-md border border-dashed border-[#D9C7A3]/20 flex items-center justify-center text-xs text-[#8D7F70]">
+                              <div className="h-full rounded-md border border-dashed border-t-border/20 flex items-center justify-center text-xs text-t-text-faint">
                                 Hand is empty — take a Draw action to add cards.
                               </div>
                             ) : (
@@ -2346,7 +2346,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onReopenVictory?.()}
-                  className="w-full min-h-[40px] rounded-lg border bg-[#C88A1E] border-[#C88A1E] text-[#1C1714] text-sm font-bold flex items-center justify-center px-4 hover:bg-[#d89928] transition-colors cursor-pointer"
+                  className="w-full min-h-[40px] rounded-lg border bg-t-accent border-t-accent text-t-on-accent text-sm font-bold flex items-center justify-center px-4 hover:bg-t-accent-hover transition-colors cursor-pointer"
                 >
                   End Game
                 </button>
@@ -2354,7 +2354,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setMinimizedPromptId(null)}
-                  className="w-full min-h-[40px] rounded-lg border bg-[#C88A1E] border-[#C88A1E] text-[#1C1714] text-sm font-bold flex items-center justify-center px-4 hover:bg-[#d89928] transition-colors cursor-pointer"
+                  className="w-full min-h-[40px] rounded-lg border bg-t-accent border-t-accent text-t-on-accent text-sm font-bold flex items-center justify-center px-4 hover:bg-t-accent-hover transition-colors cursor-pointer"
                 >
                   Return
                 </button>
@@ -2368,8 +2368,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                   aria-pressed={setupMeldMode}
                   className={`w-full min-h-[40px] rounded-lg border text-sm font-bold flex items-center justify-center px-4 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                     setupMeldMode
-                      ? 'bg-[#F6C945] border-[#FAE078] text-[#1C1714] ring-1 ring-[#FAE078] hover:bg-[#fae078]'
-                      : 'bg-[#27201B] border-[#D9C7A3]/35 text-[#F5EFE2] hover:border-[#F6C945]'
+                      ? 'bg-t-highlight border-t-highlight-bright text-t-on-accent ring-1 ring-t-highlight-bright hover:bg-t-highlight-bright'
+                      : 'bg-t-panel border-t-border/35 text-t-text hover:border-t-highlight'
                   }`}
                 >
                   {isSetupMeldReady
@@ -2383,12 +2383,12 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                   <div className="flex items-center gap-1.5 lg:gap-2">
                     <div
                       title="Actions remaining this turn"
-                      className="min-h-[40px] min-w-[52px] lg:min-w-[68px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] px-2 flex flex-col items-center justify-center shrink-0"
+                      className="min-h-[40px] min-w-[52px] lg:min-w-[68px] rounded-lg border border-t-border/25 bg-t-table px-2 flex flex-col items-center justify-center shrink-0"
                     >
-                      <span className="text-[9px] uppercase tracking-wider text-[#C8B9A6] leading-none">
+                      <span className="text-[9px] uppercase tracking-wider text-t-text-sub leading-none">
                         Actions
                       </span>
-                      <span className="font-mono-num text-sm font-bold text-[#F6C945] leading-tight">
+                      <span className="font-mono-num text-sm font-bold text-t-highlight leading-tight">
                         {view.actionsRemaining}
                       </span>
                     </div>
@@ -2404,8 +2404,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                         }}
                         className={`min-h-[40px] rounded-lg border text-xs lg:text-sm font-bold transition-colors px-1.5 lg:px-3 whitespace-nowrap truncate ${
                           canActOnTurn
-                            ? 'bg-[#C88A1E] border-[#C88A1E] text-[#1C1714] hover:bg-[#d89928] cursor-pointer'
-                            : 'bg-[#27201B] border-[#D9C7A3]/15 text-[#7D7061] opacity-50 cursor-not-allowed'
+                            ? 'bg-t-accent border-t-accent text-t-on-accent hover:bg-t-accent-hover cursor-pointer'
+                            : 'bg-t-panel border-t-border/15 text-t-text-disabled opacity-50 cursor-not-allowed'
                         }`}
                       >
                         {drawAgeTarget ? `Draw [${drawAgeTarget}]` : 'Draw [12+]'}
@@ -2417,10 +2417,10 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                         onClick={handleMeldButtonPress}
                         className={`min-h-[40px] rounded-lg border text-xs lg:text-sm font-bold transition-colors px-1.5 lg:px-3 whitespace-nowrap truncate ${
                           actionMode === 'meld' && canActOnTurn
-                            ? 'bg-[#F6C945] border-[#FAE078] text-[#1C1714] ring-1 ring-[#FAE078] hover:bg-[#fae078] cursor-pointer'
+                            ? 'bg-t-highlight border-t-highlight-bright text-t-on-accent ring-1 ring-t-highlight-bright hover:bg-t-highlight-bright cursor-pointer'
                             : canActOnTurn && view.viewer.hand.length > 0
-                            ? 'bg-[#C88A1E] border-[#C88A1E] text-[#1C1714] hover:bg-[#d89928] cursor-pointer'
-                            : 'bg-[#27201B] border-[#D9C7A3]/15 text-[#7D7061] opacity-50 cursor-not-allowed'
+                            ? 'bg-t-accent border-t-accent text-t-on-accent hover:bg-t-accent-hover cursor-pointer'
+                            : 'bg-t-panel border-t-border/15 text-t-text-disabled opacity-50 cursor-not-allowed'
                         }`}
                       >
                         {actionMode === 'meld' ? 'Cancel Meld' : 'Meld'}
@@ -2437,10 +2437,10 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                         onClick={handleDogmaButtonPress}
                         className={`min-h-[40px] rounded-lg border text-xs lg:text-sm font-bold transition-colors px-1.5 lg:px-3 whitespace-nowrap truncate ${
                           actionMode === 'dogma' && canActOnTurn
-                            ? 'bg-[#F6C945] border-[#FAE078] text-[#1C1714] ring-1 ring-[#FAE078] hover:bg-[#fae078] cursor-pointer'
+                            ? 'bg-t-highlight border-t-highlight-bright text-t-on-accent ring-1 ring-t-highlight-bright hover:bg-t-highlight-bright cursor-pointer'
                             : canActOnTurn && dogmaReadyColors.length > 0
-                            ? 'bg-[#C88A1E] border-[#C88A1E] text-[#1C1714] hover:bg-[#d89928] cursor-pointer'
-                            : 'bg-[#27201B] border-[#D9C7A3]/15 text-[#7D7061] opacity-50 cursor-not-allowed'
+                            ? 'bg-t-accent border-t-accent text-t-on-accent hover:bg-t-accent-hover cursor-pointer'
+                            : 'bg-t-panel border-t-border/15 text-t-text-disabled opacity-50 cursor-not-allowed'
                         }`}
                       >
                         {actionMode === 'dogma' ? 'Cancel Dogma' : 'Dogma'}
@@ -2452,8 +2452,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                         onClick={handleAchieveButtonPress}
                         className={`min-h-[40px] rounded-lg border text-xs lg:text-sm font-bold transition-colors px-1.5 lg:px-3 whitespace-nowrap truncate ${
                           canActOnTurn && eligibleAchieveAges.length > 0
-                            ? 'bg-[#E5B34B] border-[#F4CC75] text-[#1C1714] hover:bg-[#EFC364] cursor-pointer'
-                            : 'bg-[#27201B] border-[#D9C7A3]/20 text-[#9E8F7E] opacity-60 cursor-not-allowed'
+                            ? 'bg-t-accent-soft border-t-accent-soft-border text-t-on-accent hover:bg-t-accent-soft-hover cursor-pointer'
+                            : 'bg-t-panel border-t-border/20 text-t-text-faint opacity-60 cursor-not-allowed'
                         }`}
                       >
                         Achieve
@@ -2466,7 +2466,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                         aria-label={isAiPaused ? 'Resume AI' : 'Pause AI'}
                         title={isAiPaused ? 'Resume AI' : 'Pause AI'}
                         onClick={() => onToggleAiPause?.()}
-                        className="min-h-[40px] min-w-[52px] lg:min-w-[68px] rounded-lg border bg-[#C88A1E] border-[#C88A1E] text-[#1C1714] hover:bg-[#d89928] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                        className="min-h-[40px] min-w-[52px] lg:min-w-[68px] rounded-lg border bg-t-accent border-t-accent text-t-on-accent hover:bg-t-accent-hover flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                       >
                         {isAiPaused ? (
                           <Play className="w-4 h-4" />
@@ -2487,8 +2487,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                         }}
                         className={`min-h-[40px] min-w-[52px] lg:min-w-[68px] rounded-lg border flex items-center justify-center shrink-0 transition-colors ${
                           canManualEndTurn
-                            ? 'bg-[#E5B34B] border-[#F4CC75] text-[#1C1714] hover:bg-[#EFC364] cursor-pointer'
-                            : 'bg-[#27201B] border-[#D9C7A3]/20 text-[#9E8F7E] opacity-60 cursor-not-allowed'
+                            ? 'bg-t-accent-soft border-t-accent-soft-border text-t-on-accent hover:bg-t-accent-soft-hover cursor-pointer'
+                            : 'bg-t-panel border-t-border/20 text-t-text-faint opacity-60 cursor-not-allowed'
                         }`}
                       >
                         <ArrowRight className="w-4 h-4" />
@@ -2521,13 +2521,13 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 : 'w-[200px] md:w-[236px] lg:w-[280px] xl:w-[320px] min-[1920px]:w-[376px]'
             } shrink-0 gap-2 min-h-0 overflow-y-auto`}
           >
-            <section className="shrink-0 rounded-lg bg-[#221B17]/95 border border-[#D9C7A3]/18 p-2.5">
+            <section className="shrink-0 rounded-lg bg-t-surface/95 border border-t-border/18 p-2.5">
               {renderSupplySectionContent(false)}
             </section>
 
-            <section className="flex-1 min-h-[120px] flex flex-col rounded-lg bg-[#221B17]/95 border border-[#D9C7A3]/18 p-2.5">
-              <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-[#D9C7A3]/15 shrink-0">
-                <h2 className="font-display text-xs font-bold uppercase tracking-wider text-[#F5EFE2]">
+            <section className="flex-1 min-h-[120px] flex flex-col rounded-lg bg-t-surface/95 border border-t-border/18 p-2.5">
+              <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-t-border/15 shrink-0">
+                <h2 className="font-display text-xs font-bold uppercase tracking-wider text-t-text">
                   {sidebarTab === 'ai' && showAiTab ? 'AI Decisions' : 'Chronicle'}
                 </h2>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -2537,7 +2537,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                       onClick={() =>
                         setSidebarTab((prev) => (prev === 'chronicle' ? 'ai' : 'chronicle'))
                       }
-                      className="min-h-[26px] w-[88px] rounded border border-[#D9C7A3]/20 bg-[#1C1714] px-2 py-0.5 font-mono-num text-[11px] text-[#E5DAC5] hover:border-[#F6C945] cursor-pointer text-center shrink-0"
+                      className="min-h-[26px] w-[88px] rounded border border-t-border/20 bg-t-table px-2 py-0.5 font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center shrink-0"
                     >
                       {sidebarTab === 'ai' ? 'Chronicle' : 'AI'}
                     </button>
@@ -2548,7 +2548,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                       onClick={() => setLogNewestFirst((prev) => !prev)}
                       aria-label={logNewestFirst ? 'Newest on top' : 'Newest on bottom'}
                       title={logNewestFirst ? 'Newest on top' : 'Newest on bottom'}
-                      className="h-6 w-6 rounded border border-[#D9C7A3]/20 bg-[#1C1714] text-[#C8B9A6] hover:text-[#F5EFE2] hover:border-[#D9C7A3]/45 inline-flex items-center justify-center cursor-pointer shrink-0"
+                      className="h-6 w-6 rounded border border-t-border/20 bg-t-table text-t-text-sub hover:text-t-text hover:border-t-border/45 inline-flex items-center justify-center cursor-pointer shrink-0"
                     >
                       {logNewestFirst ? (
                         <ArrowUp className="w-3.5 h-3.5" />

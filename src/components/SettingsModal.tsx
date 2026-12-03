@@ -16,6 +16,7 @@ import type {
   LayoutMode,
   ShowOpponentMovesMode,
 } from '../engine/settings';
+import { COLOR_SCHEME_OPTIONS, getColorSchemeOption } from '../engine/themes';
 import type { Age, GameState } from '../engine/types';
 import { usePwaInstall } from '../hooks/usePwaInstall';
 import { ColorShapeMark } from './IconGlyph';
@@ -63,21 +64,21 @@ const ToggleRow: React.FC<{
     role="switch"
     aria-checked={checked}
     onClick={() => onChange(!checked)}
-    className="w-full flex items-center justify-between gap-3 rounded-lg border border-[#D9C7A3]/18 bg-[#1C1714] px-3 py-1.5 text-left hover:border-[#F6C945]/60 cursor-pointer transition-colors"
+    className="w-full flex items-center justify-between gap-3 rounded-lg border border-t-border/18 bg-t-table px-3 py-1.5 text-left hover:border-t-highlight/60 cursor-pointer transition-colors"
   >
     <div className="min-w-0">
-      <div className="text-[13px] sm:text-sm font-semibold text-[#F5EFE2] leading-snug">{label}</div>
+      <div className="text-[13px] sm:text-sm font-semibold text-t-text leading-snug">{label}</div>
       {description && (
-        <div className="text-[11px] text-[#B8A996] leading-tight">{description}</div>
+        <div className="text-[11px] text-t-text-faint leading-tight">{description}</div>
       )}
     </div>
     <span
       className={`shrink-0 inline-flex items-center w-11 h-6 rounded-full p-0.5 transition-colors ${
-        checked ? 'bg-[#C88A1E]' : 'bg-[#382F29]'
+        checked ? 'bg-t-accent' : 'bg-t-elevated'
       }`}
     >
       <span
-        className={`w-5 h-5 rounded-full bg-[#F5EFE2] shadow transition-transform ${
+        className={`w-5 h-5 rounded-full bg-t-text shadow transition-transform ${
           checked ? 'translate-x-5' : 'translate-x-0'
         }`}
       />
@@ -98,11 +99,11 @@ const SegmentedRow = <T extends string>({
   options: Array<{ value: T; label: string }>;
   onChange: (next: T) => void;
 }) => (
-  <div className="rounded-lg border border-[#D9C7A3]/18 bg-[#1C1714] px-3 py-1.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-4">
+  <div className="rounded-lg border border-t-border/18 bg-t-table px-3 py-1.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-4">
     <div className="min-w-0">
-      <div className="text-[13px] sm:text-sm font-semibold text-[#F5EFE2] leading-snug">{label}</div>
+      <div className="text-[13px] sm:text-sm font-semibold text-t-text leading-snug">{label}</div>
       {description && (
-        <div className="text-[11px] text-[#B8A996] leading-tight">{description}</div>
+        <div className="text-[11px] text-t-text-faint leading-tight">{description}</div>
       )}
     </div>
     <div
@@ -116,8 +117,8 @@ const SegmentedRow = <T extends string>({
           onClick={() => onChange(opt.value)}
           className={`min-h-[32px] px-2.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
             value === opt.value
-              ? 'bg-[#C88A1E] text-[#1C1714] border-[#C88A1E]'
-              : 'bg-[#27201B] text-[#D9C7A3] border-[#D9C7A3]/20 hover:text-[#F5EFE2]'
+              ? 'bg-t-accent text-t-on-accent border-t-accent'
+              : 'bg-t-panel text-t-text-muted border-t-border/20 hover:text-t-text'
           }`}
         >
           {opt.label}
@@ -218,6 +219,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   if (!open) return null;
 
   const inActiveMatch = Boolean(currentState && currentState.phase !== 'gameover' && viewerId);
+  const activeScheme = getColorSchemeOption(settings.colorScheme);
 
   return (
     <>
@@ -230,19 +232,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           if (e.target === e.currentTarget) onClose();
         }}
       >
-        <div className="w-full sm:max-w-4xl h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[88vh] flex flex-col rounded-none sm:rounded-xl bg-[#27201B] border border-[#D9C7A3]/25 text-[#F5EFE2] shadow-2xl overflow-hidden">
-          <div className="flex items-center justify-between gap-2 px-safe pt-safe pb-2.5 sm:px-5 sm:py-3 border-b border-[#D9C7A3]/15 shrink-0">
+        <div className="w-full sm:max-w-4xl h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[88vh] flex flex-col rounded-none sm:rounded-xl bg-t-panel border border-t-border/25 text-t-text shadow-2xl overflow-hidden">
+          <div className="flex items-center justify-between gap-2 px-safe pt-safe pb-2.5 sm:px-5 sm:py-3 border-b border-t-border/15 shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="Back from Settings"
-                className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-lg border border-[#D9C7A3]/20 text-xs font-medium text-[#D9C7A3] hover:text-[#F5EFE2] hover:bg-[#F5EFE2]/10 cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-lg border border-t-border/20 text-xs font-medium text-t-text-muted hover:text-t-text hover:bg-t-text/10 cursor-pointer shrink-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Back</span>
               </button>
-              <span className="h-4 w-px bg-[#C88A1E]/40 shrink-0" aria-hidden="true" />
+              <span className="h-4 w-px bg-t-accent/40 shrink-0" aria-hidden="true" />
               <h2 className="font-display text-base sm:text-xl font-bold truncate">Settings</h2>
             </div>
             {canUseFullscreen && (
@@ -252,7 +254,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 aria-pressed={isFullscreen}
                 aria-label={isFullscreen ? 'Exit Full Screen' : 'Enter Full Screen'}
                 title={isFullscreen ? 'Exit Full Screen' : 'Full Screen'}
-                className="inline-flex items-center justify-center gap-1 min-h-[34px] w-[68px] px-2.5 rounded-lg border border-[#D9C7A3]/20 text-xs font-medium text-[#D9C7A3] hover:text-[#F5EFE2] hover:bg-[#F5EFE2]/10 cursor-pointer shrink-0 transition-colors"
+                className="inline-flex items-center justify-center gap-1 min-h-[34px] w-[68px] px-2.5 rounded-lg border border-t-border/20 text-xs font-medium text-t-text-muted hover:text-t-text hover:bg-t-text/10 cursor-pointer shrink-0 transition-colors"
               >
                 {isFullscreen ? (
                   <Minimize2 className="w-3.5 h-3.5" />
@@ -274,7 +276,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onClose();
                     onSaveAndExitToMenu?.();
                   }}
-                  className="w-full min-h-[40px] rounded-lg border border-[#D9C7A3]/20 px-3.5 py-1.5 text-sm font-medium text-[#D9C7A3] hover:text-[#F5EFE2] hover:bg-[#F5EFE2]/10 inline-flex items-center justify-center cursor-pointer transition-colors"
+                  className="w-full min-h-[40px] rounded-lg border border-t-border/20 px-3.5 py-1.5 text-sm font-medium text-t-text-muted hover:text-t-text hover:bg-t-text/10 inline-flex items-center justify-center cursor-pointer transition-colors"
                 >
                   <span>Exit to Menu and Save Game</span>
                 </button>
@@ -283,7 +285,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {/* Gameplay Settings */}
             <section className="space-y-1.5">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#F6C945]">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-t-highlight">
                 Gameplay
               </h3>
 
@@ -320,9 +322,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {/* Display & Accessibility */}
             <section className="space-y-1.5">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#F6C945]">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-t-highlight">
                 Display &amp; Layout
               </h3>
+
+              <div className="rounded-lg border border-t-border/18 bg-t-table px-3 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13px] sm:text-sm font-semibold text-t-text leading-snug">
+                    Colour Scheme
+                  </div>
+                  <div className="text-[11px] text-t-text-faint leading-tight">
+                    {activeScheme.label} — {activeScheme.description}
+                  </div>
+                </div>
+                <div
+                  className="grid grid-cols-3 gap-1.5 sm:shrink-0 sm:w-[276px]"
+                  role="group"
+                  aria-label="Colour Scheme"
+                >
+                  {COLOR_SCHEME_OPTIONS.map((scheme) => {
+                    const active = settings.colorScheme === scheme.id;
+                    return (
+                      <button
+                        key={scheme.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onUpdateSettings({ colorScheme: scheme.id })}
+                        className={`min-h-[32px] px-1.5 rounded-md text-[11.5px] font-semibold border transition-colors cursor-pointer inline-flex items-center justify-center gap-1 whitespace-nowrap ${
+                          active
+                            ? 'bg-t-accent text-t-on-accent border-t-accent'
+                            : 'bg-t-panel text-t-text-muted border-t-border/20 hover:text-t-text hover:border-t-border/45'
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/40"
+                          style={{
+                            background: `linear-gradient(135deg, ${scheme.previewPanel} 50%, ${scheme.previewAccent} 50%)`,
+                          }}
+                        />
+                        <span>{scheme.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
               <SegmentedRow<CardSizeMode>
                 label="Card Size"
@@ -377,8 +421,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {/* Main Menu Settings: Saves & Offline HTML (second from bottom, ahead of Debug Tools) */}
             {!currentState && (
-              <section className="space-y-1.5 pt-1.5 border-t border-[#D9C7A3]/15">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#F6C945]">
+              <section className="space-y-1.5 pt-1.5 border-t border-t-border/15">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-t-highlight">
                   Saves &amp; Offline HTML
                 </h3>
                 <div className={`grid grid-cols-1 ${canInstall ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-2`}>
@@ -388,9 +432,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClose();
                       onOpenSaves();
                     }}
-                    className="min-h-[40px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] px-3 py-1.5 text-sm font-semibold text-[#F5EFE2] hover:border-[#F6C945] inline-flex items-center justify-center gap-2 cursor-pointer"
+                    className="min-h-[40px] rounded-lg border border-t-border/25 bg-t-table px-3 py-1.5 text-sm font-semibold text-t-text hover:border-t-highlight inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <FolderOpen className="w-4 h-4 text-[#F6C945]" />
+                    <FolderOpen className="w-4 h-4 text-t-highlight" />
                     <span>Saves &amp; Resume</span>
                   </button>
                   {canInstall && (
@@ -399,9 +443,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClick={() => {
                         void triggerInstall();
                       }}
-                      className="min-h-[40px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] px-3 py-1.5 text-sm font-semibold text-[#F5EFE2] hover:border-[#F6C945] inline-flex items-center justify-center gap-2 cursor-pointer"
+                      className="min-h-[40px] rounded-lg border border-t-border/25 bg-t-table px-3 py-1.5 text-sm font-semibold text-t-text hover:border-t-highlight inline-flex items-center justify-center gap-2 cursor-pointer"
                     >
-                      <Download className="w-4 h-4 text-[#F6C945]" />
+                      <Download className="w-4 h-4 text-t-highlight" />
                       <span>Install App</span>
                     </button>
                   )}
@@ -410,7 +454,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
                 {canInstall && installHint && (
-                  <p className="text-[11px] text-[#E5DAC5] bg-[#1C1714] border border-[#D9C7A3]/20 rounded-lg px-3 py-2">
+                  <p className="text-[11px] text-t-text-soft bg-t-table border border-t-border/20 rounded-lg px-3 py-2">
                     {installHint}
                   </p>
                 )}
@@ -419,8 +463,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {/* Debug Tools (unlocked via 5-second hold on Settings button) */}
             {settings.debugUnlocked && (
-              <section className="space-y-1.5 pt-1.5 border-t border-[#D9C7A3]/15">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#C8B9A6]">
+              <section className="space-y-1.5 pt-1.5 border-t border-t-border/15">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-t-text-sub">
                   Debug Tools
                 </h3>
 
@@ -439,8 +483,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
 
                 {inActiveMatch && onDebugEndGame && onDebugTakeCard && (
-                  <div className="rounded-lg border border-[#D9C7A3]/18 bg-[#1C1714] px-3 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4">
-                    <div className="text-[13px] sm:text-sm font-semibold text-[#F5EFE2]">
+                  <div className="rounded-lg border border-t-border/18 bg-t-table px-3 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4">
+                    <div className="text-[13px] sm:text-sm font-semibold text-t-text">
                       Match Overrides
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:shrink-0">
@@ -467,7 +511,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setShowTakeCardPicker(true)}
-                        className="min-h-[36px] px-3 rounded-md border border-[#D9C7A3]/20 bg-[#27201B] hover:bg-[#342B24] text-[#F5EFE2] text-xs font-semibold inline-flex items-center justify-center cursor-pointer whitespace-nowrap transition-colors"
+                        className="min-h-[36px] px-3 rounded-md border border-t-border/20 bg-t-panel hover:bg-t-elevated text-t-text text-xs font-semibold inline-flex items-center justify-center cursor-pointer whitespace-nowrap transition-colors"
                       >
                         <span>Take Any Card</span>
                       </button>
@@ -491,13 +535,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             if (e.target === e.currentTarget) setShowTakeCardPicker(false);
           }}
         >
-          <div className="w-full sm:max-w-2xl h-[82vh] flex flex-col rounded-t-2xl sm:rounded-xl bg-[#27201B] border border-[#C88A1E] text-[#F5EFE2] shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[#D9C7A3]/15 shrink-0">
+          <div className="w-full sm:max-w-2xl h-[82vh] flex flex-col rounded-t-2xl sm:rounded-xl bg-t-panel border border-t-accent text-t-text shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-t-border/15 shrink-0">
               <div>
-                <h2 className="font-display text-lg font-bold text-[#F6C945]">
+                <h2 className="font-display text-lg font-bold text-t-highlight">
                   Debug: Take Any Card
                 </h2>
-                <p className="text-xs text-[#C8B9A6]">
+                <p className="text-xs text-t-text-sub">
                   Moves any card into your hand (or spawns a copy if already in your hand).
                 </p>
               </div>
@@ -505,21 +549,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="button"
                 onClick={() => setShowTakeCardPicker(false)}
                 aria-label="Close Take Any Card"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg hover:bg-[#F5EFE2]/10 cursor-pointer"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg hover:bg-t-text/10 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="px-5 py-3 border-b border-[#D9C7A3]/15 space-y-2 bg-[#1C1714]/65 shrink-0">
+            <div className="px-5 py-3 border-b border-t-border/15 space-y-2 bg-t-table/65 shrink-0">
               <div className="relative">
-                <Search className="w-4 h-4 text-[#A99B89] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-4 h-4 text-t-text-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={cardSearch}
                   onChange={(e) => setCardSearch(e.target.value)}
                   placeholder="Search card name, ID (e.g. B016), or location..."
-                  className="w-full min-h-[38px] rounded-lg bg-[#1C1714] border border-[#D9C7A3]/25 pl-9 pr-3 text-xs sm:text-sm text-[#F5EFE2] placeholder:text-[#7D7061]"
+                  className="w-full min-h-[38px] rounded-lg bg-t-table border border-t-border/25 pl-9 pr-3 text-xs sm:text-sm text-t-text placeholder:text-t-text-disabled"
                 />
               </div>
 
@@ -529,8 +573,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={() => setCardAgeFilter('all')}
                   className={`min-h-[30px] px-2.5 rounded text-xs font-semibold border cursor-pointer shrink-0 ${
                     cardAgeFilter === 'all'
-                      ? 'bg-[#C88A1E] text-[#1C1714] border-[#C88A1E]'
-                      : 'bg-[#1C1714] text-[#D9C7A3] border-[#D9C7A3]/20'
+                      ? 'bg-t-accent text-t-on-accent border-t-accent'
+                      : 'bg-t-table text-t-text-muted border-t-border/20'
                   }`}
                 >
                   All
@@ -542,8 +586,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onClick={() => setCardAgeFilter(age)}
                     className={`min-h-[30px] min-w-[30px] px-2 rounded text-xs font-mono-num font-semibold border cursor-pointer shrink-0 ${
                       cardAgeFilter === age
-                        ? 'bg-[#C88A1E] text-[#1C1714] border-[#C88A1E]'
-                        : 'bg-[#1C1714] text-[#D9C7A3] border-[#D9C7A3]/20'
+                        ? 'bg-t-accent text-t-on-accent border-t-accent'
+                        : 'bg-t-table text-t-text-muted border-t-border/20'
                     }`}
                   >
                     {age}
@@ -556,21 +600,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {filteredDebugCards.map(({ def, locationLabel }) => (
                 <div
                   key={def.id}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-[#D9C7A3]/15 bg-[#1C1714] px-3 py-2"
+                  className="flex items-center justify-between gap-3 rounded-lg border border-t-border/15 bg-t-table px-3 py-2"
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded bg-[#27201B] border border-[#D9C7A3]/20 text-[#F6C945] shrink-0">
+                    <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded bg-t-panel border border-t-border/20 text-t-highlight shrink-0">
                       [{def.age}]
                     </span>
                     <ColorShapeMark color={def.color} size={12} />
                     <div className="min-w-0">
-                      <div className="text-xs sm:text-sm font-semibold text-[#F5EFE2] truncate">
+                      <div className="text-xs sm:text-sm font-semibold text-t-text truncate">
                         {def.name}{' '}
-                        <span className="font-mono-num text-[10px] text-[#9E8F7E]">
+                        <span className="font-mono-num text-[10px] text-t-text-faint">
                           {def.id}
                         </span>
                       </div>
-                      <div className="text-[11px] text-[#B8A996] truncate">{locationLabel}</div>
+                      <div className="text-[11px] text-t-text-faint truncate">{locationLabel}</div>
                     </div>
                   </div>
                   <button
@@ -579,7 +623,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onDebugTakeCard(def.id);
                       setShowTakeCardPicker(false);
                     }}
-                    className="min-h-[34px] px-3 rounded-md bg-[#C88A1E] text-[#1C1714] text-xs font-bold hover:bg-[#d89928] cursor-pointer shrink-0"
+                    className="min-h-[34px] px-3 rounded-md bg-t-accent text-t-on-accent text-xs font-bold hover:bg-t-accent-hover cursor-pointer shrink-0"
                   >
                     Take
                   </button>

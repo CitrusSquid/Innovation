@@ -278,10 +278,10 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
             showResultsScreen
               ? 'h-[100dvh] max-h-[100dvh] sm:h-[86vh]'
               : 'h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[88vh]'
-          } flex flex-col rounded-none sm:rounded-xl bg-[#27201B] border border-[#C88A1E]/45 text-[#F5EFE2] shadow-2xl overflow-hidden`}
+          } flex flex-col rounded-none sm:rounded-xl bg-t-panel border border-t-accent/45 text-t-text shadow-2xl overflow-hidden`}
         >
           {/* Modal Header */}
-          <div className="flex items-center justify-between gap-2 px-safe pt-safe pb-2.5 sm:px-5 sm:py-3.5 border-b border-[#D9C7A3]/15 shrink-0">
+          <div className="flex items-center justify-between gap-2 px-safe pt-safe pb-2.5 sm:px-5 sm:py-3.5 border-b border-t-border/15 shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
@@ -293,12 +293,12 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                     ? 'Back to AI Arena Setup'
                     : 'Back from AI Arena Setup'
                 }
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-2.5 rounded-lg border border-[#D9C7A3]/20 text-xs font-medium text-[#D9C7A3] hover:text-[#F5EFE2] hover:bg-[#F5EFE2]/10 cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-2.5 rounded-lg border border-t-border/20 text-xs font-medium text-t-text-muted hover:text-t-text hover:bg-t-text/10 cursor-pointer shrink-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Back</span>
               </button>
-              <span className="h-4 w-px bg-[#C88A1E]/40 shrink-0" aria-hidden="true" />
+              <span className="h-4 w-px bg-t-accent/40 shrink-0" aria-hidden="true" />
               <h2 className="font-display text-base sm:text-lg font-bold truncate">
                 {inspectedMatch
                   ? `Match #${inspectedMatch.matchIndex} End State`
@@ -318,8 +318,8 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                 title="AI Difficulty Details"
                 className={`min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border transition-colors cursor-pointer ${
                   showDifficultyHelp
-                    ? 'border-[#F6C945] bg-[#3A2D19] text-[#F6C945]'
-                    : 'border-[#D9C7A3]/20 text-[#D9C7A3] hover:text-[#F5EFE2] hover:bg-[#F5EFE2]/10'
+                    ? 'border-t-highlight bg-t-accent-surface text-t-highlight'
+                    : 'border-t-border/20 text-t-text-muted hover:text-t-text hover:bg-t-text/10'
                 }`}
               >
                 <HelpCircle className="w-4 h-4" />
@@ -332,7 +332,7 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                   disabled={results.length === 0}
                   aria-label="Save AI Arena Log"
                   title="Save Log (.txt)"
-                  className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-[#D9C7A3]/20 text-[#D9C7A3] hover:text-[#F6C945] hover:border-[#F6C945]/60 disabled:opacity-35 cursor-pointer transition-colors"
+                  className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-t-border/20 text-t-text-muted hover:text-t-highlight hover:border-t-highlight/60 disabled:opacity-35 cursor-pointer transition-colors"
                 >
                   <Save className="w-4 h-4" />
                 </button>
@@ -342,7 +342,7 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                   disabled={results.length === 0}
                   aria-label="Copy AI Arena Log"
                   title="Copy Log"
-                  className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-[#D9C7A3]/20 text-[#D9C7A3] hover:text-[#F6C945] hover:border-[#F6C945]/60 disabled:opacity-35 cursor-pointer transition-colors"
+                  className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-t-border/20 text-t-text-muted hover:text-t-highlight hover:border-t-highlight/60 disabled:opacity-35 cursor-pointer transition-colors"
                 >
                   {copiedLog ? (
                     <Check className="w-4 h-4 text-[#8FD19E]" />
@@ -358,11 +358,11 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
         {!showResultsScreen ? (
           <div className="flex-1 overflow-y-auto p-5 space-y-4">
             {showDifficultyHelp && (
-              <div className="rounded-lg border border-[#C88A1E]/45 bg-[#1C1714] p-3 text-xs space-y-1.5">
-                <div className="font-semibold text-[#F6C945]">AI Difficulty Guide</div>
+              <div className="rounded-lg border border-t-accent/45 bg-t-table p-3 text-xs space-y-1.5">
+                <div className="font-semibold text-t-highlight">AI Difficulty Guide</div>
                 {AI_DIFFICULTY_PROFILES.map((prof) => (
-                  <div key={prof.id} className="leading-snug text-[#D9C7A3]">
-                    <strong className="text-[#F5EFE2]">{prof.label}:</strong> {prof.description}
+                  <div key={prof.id} className="leading-snug text-t-text-muted">
+                    <strong className="text-t-text">{prof.label}:</strong> {prof.description}
                   </div>
                 ))}
               </div>
@@ -379,8 +379,8 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                     aria-pressed={variant === v}
                     className={`min-h-[42px] rounded-lg border text-sm font-semibold transition-colors cursor-pointer ${
                       variant === v
-                        ? 'bg-[#F5EFE2] text-[#1C1714] border-[#F5EFE2]'
-                        : 'bg-[#1C1714] text-[#D9C7A3] border-[#D9C7A3]/20 hover:border-[#D9C7A3]/50'
+                        ? 'bg-t-text text-t-on-text-btn border-t-text'
+                        : 'bg-t-table text-t-text-muted border-t-border/20 hover:border-t-border/50'
                     }`}
                   >
                     {v === '1v1' ? '1 v 1' : v === '1v1v1' ? '3p FFA' : '2 v 2'}
@@ -388,7 +388,7 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                 ))}
               </div>
               {!tdWeightsAvailable && (
-                <p className="text-[11px] text-[#C8B9A6] text-center">
+                <p className="text-[11px] text-t-text-sub text-center">
                   TD weights not detected for {variant === '1v1v1' ? '3p FFA' : variant} — TD AI
                   options are greyed out.
                 </p>
@@ -397,7 +397,7 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
 
             {/* Match Count Selector */}
             <div className="space-y-1.5">
-              <div className="text-xs font-semibold text-[#C8B9A6]">Number of Matches</div>
+              <div className="text-xs font-semibold text-t-text-sub">Number of Matches</div>
               <div className="grid grid-cols-5 gap-1.5">
                 {MATCH_COUNTS.map((cnt) => (
                   <button
@@ -407,8 +407,8 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                     aria-pressed={matchCount === cnt}
                     className={`min-h-[40px] rounded-lg border font-mono-num text-sm font-bold transition-colors cursor-pointer ${
                       matchCount === cnt
-                        ? 'bg-[#C88A1E] text-[#1C1714] border-[#C88A1E]'
-                        : 'bg-[#1C1714] text-[#D9C7A3] border-[#D9C7A3]/20 hover:border-[#F6C945]/50'
+                        ? 'bg-t-accent text-t-on-accent border-t-accent'
+                        : 'bg-t-table text-t-text-muted border-t-border/20 hover:border-t-highlight/50'
                     }`}
                   >
                     {cnt}
@@ -428,15 +428,15 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                     key={idx}
                     className={`rounded-lg border p-2.5 space-y-2 ${
                       isTeamA
-                        ? 'bg-[#192420]/90 border-[#4D856B]/45'
+                        ? 'bg-t-team-a-bg/90 border-t-team-a-border/45'
                         : isTeamB
-                        ? 'bg-[#261A1D]/90 border-[#924E53]/45'
-                        : 'bg-[#1C1714]/65 border-[#D9C7A3]/15'
+                        ? 'bg-t-team-b-bg/90 border-t-team-b-border/45'
+                        : 'bg-t-table/65 border-t-border/15'
                     }`}
                   >
                     <label
                       htmlFor={`bench-p${idx + 1}-name`}
-                      className="block text-[11px] font-medium text-[#C8B9A6]"
+                      className="block text-[11px] font-medium text-t-text-sub"
                     >
                       {getSeatLabel(idx)}
                     </label>
@@ -454,10 +454,10 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                             return next;
                           });
                         }}
-                        className="flex-1 min-w-0 min-h-[38px] rounded-lg bg-[#1C1714] border border-[#D9C7A3]/25 px-3 text-sm text-[#F5EFE2]"
+                        className="flex-1 min-w-0 min-h-[38px] rounded-lg bg-t-table border border-t-border/25 px-3 text-sm text-t-text"
                       />
                       <div
-                        className="grid grid-cols-2 rounded-lg bg-[#1C1714] border border-[#D9C7A3]/20 p-0.5 shrink-0"
+                        className="grid grid-cols-2 rounded-lg bg-t-table border border-t-border/20 p-0.5 shrink-0"
                         role="group"
                         aria-label={`${getSeatLabel(idx)} controller`}
                       >
@@ -465,14 +465,14 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                           type="button"
                           disabled
                           aria-disabled="true"
-                          className="min-h-[34px] px-2.5 rounded-md text-xs font-semibold text-[#7D7061] opacity-40 cursor-not-allowed"
+                          className="min-h-[34px] px-2.5 rounded-md text-xs font-semibold text-t-text-disabled opacity-40 cursor-not-allowed"
                         >
                           Human
                         </button>
                         <button
                           type="button"
                           aria-pressed="true"
-                          className="min-h-[34px] px-2.5 rounded-md text-xs font-semibold bg-[#C88A1E] text-[#1C1714]"
+                          className="min-h-[34px] px-2.5 rounded-md text-xs font-semibold bg-t-accent text-t-on-accent"
                         >
                           AI
                         </button>
@@ -481,7 +481,7 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
 
                     {/* All 5 AI Difficulty Options */}
                     <div
-                      className="grid grid-cols-3 sm:grid-cols-5 gap-1 pt-1 border-t border-[#D9C7A3]/10"
+                      className="grid grid-cols-3 sm:grid-cols-5 gap-1 pt-1 border-t border-t-border/10"
                       role="group"
                       aria-label={`${getSeatLabel(idx)} AI Difficulty`}
                     >
@@ -509,10 +509,10 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                             aria-pressed={active}
                             className={`min-h-[34px] px-1.5 rounded-md text-[11px] font-semibold border transition-colors whitespace-nowrap truncate ${
                               disabled
-                                ? 'bg-[#1C1714]/50 border-[#D9C7A3]/10 text-[#7D7061] opacity-35 cursor-not-allowed'
+                                ? 'bg-t-table/50 border-t-border/10 text-t-text-disabled opacity-35 cursor-not-allowed'
                                 : active
-                                ? 'bg-[#F5EFE2] text-[#1C1714] border-[#F5EFE2] cursor-pointer'
-                                : 'bg-[#1C1714] text-[#D9C7A3] border-[#D9C7A3]/20 hover:border-[#F6C945]/60 cursor-pointer'
+                                ? 'bg-t-text text-t-on-text-btn border-t-text cursor-pointer'
+                                : 'bg-t-table text-t-text-muted border-t-border/20 hover:border-t-highlight/60 cursor-pointer'
                             }`}
                           >
                             {prof.shortLabel}
@@ -528,7 +528,7 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
             <button
               type="button"
               onClick={handleStart}
-              className="w-full min-h-[48px] rounded-xl bg-[#C88A1E] text-[#1C1714] font-bold text-base flex items-center justify-center gap-2 hover:bg-[#d89928] transition-colors shadow-lg cursor-pointer"
+              className="w-full min-h-[48px] rounded-xl bg-t-accent text-t-on-accent font-bold text-base flex items-center justify-center gap-2 hover:bg-t-accent-hover transition-colors shadow-lg cursor-pointer"
             >
               <Play className="w-5 h-5 fill-current" />
               <span>Start Benchmark ({matchCount} {matchCount === 1 ? 'Match' : 'Matches'})</span>
@@ -537,16 +537,16 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
         ) : inspectedMatch?.finalState ? (
           <div className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-3">
             {/* Match Summary Header */}
-            <div className="rounded-lg border border-[#C88A1E]/45 bg-[#1C1714] p-3 space-y-1">
+            <div className="rounded-lg border border-t-accent/45 bg-t-table p-3 space-y-1">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="font-display text-sm sm:text-base font-bold text-[#F6C945]">
+                <div className="font-display text-sm sm:text-base font-bold text-t-highlight">
                   {inspectedMatch.summary}
                 </div>
-                <span className="font-mono-num text-[11px] text-[#B8A996]">
+                <span className="font-mono-num text-[11px] text-t-text-faint">
                   Seed {inspectedMatch.seed}
                 </span>
               </div>
-              <div className="text-xs font-mono-num text-[#E5DAC5]">
+              <div className="text-xs font-mono-num text-t-text-soft">
                 {formatVictoryDetailLabel(inspectedMatch.reason, inspectedMatch.summary)} ·{' '}
                 {inspectedMatch.turns} Turns ·{' '}
                 {inspectedMatch.variant === '1v1v1' ? '3p FFA' : inspectedMatch.variant}
@@ -568,30 +568,30 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                     key={p.id}
                     className={`rounded-lg border p-2.5 space-y-2 ${
                       isWinner
-                        ? 'border-[#C88A1E] bg-[#2D2318]'
-                        : 'border-[#D9C7A3]/20 bg-[#1C1714]/80'
+                        ? 'border-t-accent bg-t-stack-active'
+                        : 'border-t-border/20 bg-t-table/80'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0 flex items-center gap-1.5">
-                        <span className="font-display text-sm font-bold text-[#F5EFE2] truncate">
+                        <span className="font-display text-sm font-bold text-t-text truncate">
                           {p.name}
                         </span>
-                        <span className="font-mono-num text-[10px] text-[#B8A996] shrink-0">
+                        <span className="font-mono-num text-[10px] text-t-text-faint shrink-0">
                           ({backendLabel})
                         </span>
                         {isWinner && (
-                          <span className="font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#C88A1E] text-[#1C1714] shrink-0">
+                          <span className="font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded bg-t-accent text-t-on-accent shrink-0">
                             WIN
                           </span>
                         )}
                       </div>
-                      <span className="font-mono-num text-xs text-[#F6C945] shrink-0">
+                      <span className="font-mono-num text-xs text-t-highlight shrink-0">
                         {p.achievements.length} Ach · {scoreTotal} Pts
                       </span>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10.5px] font-mono-num text-[#C8B9A6]">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10.5px] font-mono-num text-t-text-sub">
                       <span>{iconLabels.tower} {visibleIcons.tower}</span>
                       <span>{useOfficialIconNames ? iconLabels.coin : 'Crown'} {visibleIcons.coin}</span>
                       <span>{iconLabels.leaf} {visibleIcons.leaf}</span>
@@ -615,15 +615,15 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                           (a, b) => b.age - a.age || a.name.localeCompare(b.name)
                         );
                         return (
-                          <div className="h-[54px] rounded-lg border border-[#D9C7A3]/15 bg-[#1C1714]/65 p-1.5 flex flex-col justify-between text-[10px] font-mono-num text-[#D9C7A3]">
+                          <div className="h-[54px] rounded-lg border border-t-border/15 bg-t-table/65 p-1.5 flex flex-col justify-between text-[10px] font-mono-num text-t-text-muted">
                             <div className="truncate">
-                              <span className="text-[#9E8F7E]">Hand ({p.hand.length}): </span>
+                              <span className="text-t-text-faint">Hand ({p.hand.length}): </span>
                               {sortedHand.length === 0
                                 ? 'Empty'
                                 : sortedHand.map((c) => `[${c.age}]`).join(' ')}
                             </div>
                             <div className="truncate">
-                              <span className="text-[#9E8F7E]">Ach: </span>
+                              <span className="text-t-text-faint">Ach: </span>
                               {p.achievements.length === 0
                                 ? 'None'
                                 : p.achievements
@@ -670,8 +670,8 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
             </div>
 
             {/* Remaining Decks & Junk */}
-            <div className="rounded-lg border border-[#D9C7A3]/18 bg-[#1C1714] p-2.5 text-[11px] font-mono-num text-[#C8B9A6] flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="font-semibold text-[#F5EFE2]">Decks Left:</span>
+            <div className="rounded-lg border border-t-border/18 bg-t-table p-2.5 text-[11px] font-mono-num text-t-text-sub flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="font-semibold text-t-text">Decks Left:</span>
               {ALL_AGES.map((age) => (
                 <span key={age}>
                   [{age}]:{inspectedMatch.finalState!.decks[age].length}
@@ -683,11 +683,11 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
         ) : (
           <>
             {/* Live Progress Bar & Aggregate Summary */}
-            <div className="px-4 sm:px-5 py-2.5 border-b border-[#D9C7A3]/15 bg-[#1C1714]/75 space-y-1 shrink-0">
+            <div className="px-4 sm:px-5 py-2.5 border-b border-t-border/15 bg-t-table/75 space-y-1 shrink-0">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-mono-num">
-                  <span className="font-bold text-[#F6C945]">{statusText}</span>
-                  <span className="text-[#C8B9A6]">
+                  <span className="font-bold text-t-highlight">{statusText}</span>
+                  <span className="text-t-text-sub">
                     · {variant === '1v1v1' ? '3p FFA' : variant} · Avg{' '}
                     {aggregateStats.avgTurns.toFixed(1)}t · {aggregateStats.draws}D
                   </span>
@@ -711,7 +711,7 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
               </div>
 
               {/* Line 1: Aggregate Wins Bar */}
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-xs font-mono-num text-[#E5DAC5]">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-xs font-mono-num text-t-text-soft">
                 {variant === '2v2' ? (
                   <>
                     <span>
@@ -730,7 +730,7 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                     return (
                       <span key={idx}>
                         {name} ({bLabel}):{' '}
-                        <strong className="text-[#F6C945]">
+                        <strong className="text-t-highlight">
                           {aggregateStats.winsBySeat[idx]}W
                         </strong>
                       </span>
@@ -741,23 +741,23 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
 
               {/* Line 2: Victory Method Breakdown */}
               <div
-                className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[11px] font-mono-num text-[#C8B9A6]"
+                className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[11px] font-mono-num text-t-text-sub"
                 data-testid="arena-win-methods"
               >
                 <span>
-                  Ach wins: <strong className="text-[#F5EFE2]">{aggregateStats.achWins}</strong>
+                  Ach wins: <strong className="text-t-text">{aggregateStats.achWins}</strong>
                 </span>
                 <span>
                   Special wins:{' '}
-                  <strong className="text-[#F5EFE2]">{aggregateStats.specialWins}</strong>
+                  <strong className="text-t-text">{aggregateStats.specialWins}</strong>
                 </span>
                 <span>
-                  Score wins: <strong className="text-[#F5EFE2]">{aggregateStats.scoreWins}</strong>
+                  Score wins: <strong className="text-t-text">{aggregateStats.scoreWins}</strong>
                 </span>
                 {aggregateStats.eliminationWins > 0 && (
                   <span>
                     Elim wins:{' '}
-                    <strong className="text-[#F5EFE2]">{aggregateStats.eliminationWins}</strong>
+                    <strong className="text-t-text">{aggregateStats.eliminationWins}</strong>
                   </span>
                 )}
               </div>
@@ -766,7 +766,7 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
             {/* Streamed Match Results List (Clickable to inspect end-game board state) */}
             <div className="flex-1 overflow-y-auto p-2.5 sm:p-3 space-y-1.5">
               {results.length === 0 ? (
-                <div className="py-10 text-center text-xs text-[#C8B9A6] font-mono-num">
+                <div className="py-10 text-center text-xs text-t-text-sub font-mono-num">
                   Running match #1…
                 </div>
               ) : (
@@ -784,18 +784,18 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                     }}
                     data-testid={`benchmark-row-${res.matchIndex}`}
                     title={res.finalState ? 'Click to inspect end-game board state' : undefined}
-                    className="w-full text-left rounded-lg border border-[#D9C7A3]/20 bg-[#1C1714] hover:border-[#F6C945]/60 px-2.5 py-1.5 flex flex-col md:flex-row md:items-center md:justify-between gap-1.5 md:gap-2.5 transition-colors cursor-pointer disabled:cursor-default"
+                    className="w-full text-left rounded-lg border border-t-border/20 bg-t-table hover:border-t-highlight/60 px-2.5 py-1.5 flex flex-col md:flex-row md:items-center md:justify-between gap-1.5 md:gap-2.5 transition-colors cursor-pointer disabled:cursor-default"
                   >
                     {/* Left Summary Block */}
                     <div className="flex items-center justify-between md:justify-start gap-2.5 md:w-[256px] shrink-0">
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 text-xs font-mono-num">
-                          <span className="font-bold text-[#F6C945]">#{res.matchIndex}</span>
-                          <span className="text-[#D9C7A3] font-semibold truncate">
+                          <span className="font-bold text-t-highlight">#{res.matchIndex}</span>
+                          <span className="text-t-text-muted font-semibold truncate">
                             {res.summary}
                           </span>
                         </div>
-                        <div className="text-[11px] font-mono-num text-[#B8A996] leading-tight truncate">
+                        <div className="text-[11px] font-mono-num text-t-text-faint leading-tight truncate">
                           {formatVictoryDetailLabel(res.reason, res.summary)} · {res.turns} Turns
                         </div>
                       </div>
@@ -816,21 +816,21 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                           key={p.id}
                           className={`rounded-md border px-2 py-1 flex items-center justify-between md:flex-col md:items-start md:justify-center gap-0.5 ${
                             p.isWinner
-                              ? 'bg-[#3A2D19] border-[#C88A1E]'
-                              : 'bg-[#27201B]/80 border-[#D9C7A3]/12'
+                              ? 'bg-t-accent-surface border-t-accent'
+                              : 'bg-t-panel/80 border-t-border/12'
                           }`}
                         >
                           <div className="min-w-0 flex items-center gap-1.5">
-                            <span className="text-xs font-semibold text-[#F5EFE2] truncate leading-tight">
+                            <span className="text-xs font-semibold text-t-text truncate leading-tight">
                               {p.name}
                             </span>
                             {p.isWinner && (
-                              <span className="text-[10px] font-mono-num font-bold text-[#F6C945] shrink-0">
+                              <span className="text-[10px] font-mono-num font-bold text-t-highlight shrink-0">
                                 Win
                               </span>
                             )}
                           </div>
-                          <div className="font-mono-num text-[11px] text-[#E5DAC5] shrink-0 leading-tight">
+                          <div className="font-mono-num text-[11px] text-t-text-soft shrink-0 leading-tight">
                             {p.achievements} Ach · {p.score} Pts
                           </div>
                         </div>

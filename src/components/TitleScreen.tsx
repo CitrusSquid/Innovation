@@ -1,15 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  BookOpen,
-  Compass,
-  Download,
   HelpCircle,
-  Info,
-  Layers,
   Play,
   RotateCcw,
-  Settings as SettingsIcon,
   Trash2,
 } from 'lucide-react';
 import { LATEST_VERSION } from '../data/changelog';
@@ -210,12 +204,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       <div className={`w-full ${showPlaySetup ? 'sm:max-w-4xl' : 'max-w-md space-y-6'}`}>
         {!showPlaySetup && (
           <div className="text-center">
-            <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-[#F5EFE2]">
+            <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-t-text">
               Innovation
               <br />
               4th Edition
             </h1>
-            <p className="mt-1.5 text-sm sm:text-base text-[#C8B9A6]">
+            <p className="mt-1.5 text-sm sm:text-base text-t-text-sub">
               A fan-made digital adaptation
             </p>
           </div>
@@ -223,14 +217,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
         {!showPlaySetup ? (
           <>
-          <section className="relative rounded-2xl bg-[#27201B] border border-[#D9C7A3]/20 p-6 shadow-2xl">
+          <section className="relative rounded-2xl bg-t-panel border border-t-border/20 p-6 shadow-2xl">
             <div className="space-y-3">
               <button
               type="button"
               onClick={() => setShowPlaySetup(true)}
-              className="w-full min-h-[52px] rounded-xl bg-[#C88A1E] text-[#1C1714] font-bold text-base flex items-center justify-center gap-2 hover:bg-[#d89928] transition-colors shadow-lg cursor-pointer"
+              className="w-full min-h-[52px] rounded-xl bg-t-accent text-t-on-accent font-bold text-base flex items-center justify-center hover:bg-t-accent-hover transition-colors shadow-lg cursor-pointer"
             >
-              <Play className="w-5 h-5 fill-current" />
               <span>Play</span>
             </button>
 
@@ -238,45 +231,40 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <button
                 type="button"
                 onClick={onOpenRules}
-                className="min-h-[46px] rounded-xl border border-[#D9C7A3]/25 bg-[#1C1714] px-3 text-sm font-semibold text-[#F5EFE2] hover:border-[#F6C945] inline-flex items-center justify-center gap-2 cursor-pointer"
+                className="min-h-[46px] rounded-xl border border-t-border/25 bg-t-table px-3 text-sm font-semibold text-t-text hover:border-t-highlight inline-flex items-center justify-center cursor-pointer"
               >
-                <BookOpen className="w-4 h-4 text-[#F6C945]" />
                 <span>Rules</span>
               </button>
 
               <button
                 type="button"
                 onClick={onOpenUIGuide}
-                className="min-h-[46px] rounded-xl border border-[#D9C7A3]/25 bg-[#1C1714] px-3 text-sm font-semibold text-[#F5EFE2] hover:border-[#F6C945] inline-flex items-center justify-center gap-2 cursor-pointer"
+                className="min-h-[46px] rounded-xl border border-t-border/25 bg-t-table px-3 text-sm font-semibold text-t-text hover:border-t-highlight inline-flex items-center justify-center cursor-pointer"
               >
-                <Compass className="w-4 h-4 text-[#F6C945]" />
                 <span>UI Guide</span>
               </button>
 
               <button
                 type="button"
                 onClick={onOpenCardBrowser}
-                className="min-h-[46px] rounded-xl border border-[#D9C7A3]/25 bg-[#1C1714] px-3 text-sm font-semibold text-[#F5EFE2] hover:border-[#F6C945] inline-flex items-center justify-center gap-2 cursor-pointer"
+                className="min-h-[46px] rounded-xl border border-t-border/25 bg-t-table px-3 text-sm font-semibold text-t-text hover:border-t-highlight inline-flex items-center justify-center cursor-pointer"
               >
-                <Layers className="w-4 h-4 text-[#F6C945]" />
                 <span>Cards</span>
               </button>
 
               <button
                 type="button"
                 {...settingsLongPressHandlers}
-                className="min-h-[46px] rounded-xl border border-[#D9C7A3]/25 bg-[#1C1714] px-3 text-sm font-semibold text-[#F5EFE2] hover:border-[#F6C945] inline-flex items-center justify-center gap-2 cursor-pointer select-none"
+                className="min-h-[46px] rounded-xl border border-t-border/25 bg-t-table px-3 text-sm font-semibold text-t-text hover:border-t-highlight inline-flex items-center justify-center cursor-pointer select-none"
               >
-                <SettingsIcon className="w-4 h-4 text-[#F6C945]" />
                 <span>Settings</span>
               </button>
 
               <button
                 type="button"
                 onClick={onOpenAbout}
-                className="min-h-[46px] rounded-xl border border-[#D9C7A3]/25 bg-[#1C1714] px-3 text-sm font-semibold text-[#F5EFE2] hover:border-[#F6C945] inline-flex items-center justify-center gap-2 cursor-pointer"
+                className="min-h-[46px] rounded-xl border border-t-border/25 bg-t-table px-3 text-sm font-semibold text-t-text hover:border-t-highlight inline-flex items-center justify-center cursor-pointer"
               >
-                <Info className="w-4 h-4 text-[#F6C945]" />
                 <span>About</span>
               </button>
 
@@ -286,53 +274,50 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 onClick={() => {
                   void triggerInstall();
                 }}
-                className={`min-h-[46px] rounded-xl border px-3 text-sm font-semibold inline-flex items-center justify-center gap-2 ${
+                className={`min-h-[46px] rounded-xl border px-3 text-sm font-semibold inline-flex items-center justify-center ${
                   isStandalone
-                    ? 'border-[#D9C7A3]/15 bg-[#1C1714]/60 text-[#8D7F70] cursor-default'
-                    : 'border-[#D9C7A3]/25 bg-[#1C1714] text-[#F5EFE2] hover:border-[#F6C945] cursor-pointer'
+                    ? 'border-t-border/15 bg-t-table/60 text-t-text-faint cursor-default'
+                    : 'border-t-border/25 bg-t-table text-t-text hover:border-t-highlight cursor-pointer'
                 }`}
               >
-                <Download
-                  className={`w-4 h-4 ${isStandalone ? 'text-[#8D7F70]' : 'text-[#F6C945]'}`}
-                />
                 <span>{isStandalone ? 'Installed' : 'Install App'}</span>
               </button>
             </div>
             {installHint && (
-              <div className="rounded-xl border border-[#D9C7A3]/20 bg-[#1C1714] px-3 py-2 text-xs text-[#E5DAC5] flex items-start justify-between gap-2">
+              <div className="rounded-xl border border-t-border/20 bg-t-table px-3 py-2 text-xs text-t-text-soft flex items-start justify-between gap-2">
                 <span className="leading-snug">{installHint}</span>
                 <button
                   type="button"
                   onClick={dismissHint}
-                  className="text-[11px] text-[#F6C945] underline shrink-0 cursor-pointer"
+                  className="text-[11px] text-t-highlight underline shrink-0 cursor-pointer"
                 >
                   Dismiss
                 </button>
               </div>
             )}
             </div>
-            <span className="pointer-events-none select-none absolute bottom-1.5 right-4 text-xs leading-none text-[#9E8F7E] font-mono-num">
+            <span className="pointer-events-none select-none absolute bottom-1.5 right-4 text-xs leading-none text-t-text-faint font-mono-num">
               {LATEST_VERSION}
             </span>
           </section>
-          <footer className="text-center text-xs text-[#9E8F7E]">
+          <footer className="text-center text-xs text-t-text-faint">
             Innovation is a trademark of Asmadi Games.
           </footer>
           </>
         ) : (
-          <section className="min-h-screen sm:min-h-0 rounded-none sm:rounded-xl bg-[#27201B] border border-[#D9C7A3]/20 px-safe pt-safe pb-4 sm:p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#D9C7A3]/15">
+          <section className="min-h-screen sm:min-h-0 rounded-none sm:rounded-xl bg-t-panel border border-t-border/20 px-safe pt-safe pb-4 sm:p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-t-border/15">
               <div className="flex items-center gap-2.5 min-w-0">
                 <button
                   type="button"
                   onClick={() => setShowPlaySetup(false)}
-                  className="inline-flex items-center gap-1.5 min-h-[36px] px-2.5 rounded-lg border border-[#D9C7A3]/20 text-xs font-medium text-[#D9C7A3] hover:text-[#F5EFE2] hover:bg-[#F5EFE2]/10 cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-2.5 rounded-lg border border-t-border/20 text-xs font-medium text-t-text-muted hover:text-t-text hover:bg-t-text/10 cursor-pointer shrink-0"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>Back</span>
                 </button>
-                <span className="h-4 w-px bg-[#C88A1E]/40 shrink-0" aria-hidden="true" />
-                <h2 className="font-display text-base sm:text-lg font-bold text-[#F5EFE2] truncate">
+                <span className="h-4 w-px bg-t-accent/40 shrink-0" aria-hidden="true" />
+                <h2 className="font-display text-base sm:text-lg font-bold text-t-text truncate">
                   Match Setup
                 </h2>
               </div>
@@ -344,8 +329,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 title="AI Difficulty Details"
                 className={`min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border transition-colors cursor-pointer shrink-0 ${
                   showDifficultyInfo
-                    ? 'border-[#F6C945] bg-[#3A2D19] text-[#F6C945]'
-                    : 'border-[#D9C7A3]/20 text-[#D9C7A3] hover:text-[#F5EFE2] hover:bg-[#F5EFE2]/10'
+                    ? 'border-t-highlight bg-t-accent-surface text-t-highlight'
+                    : 'border-t-border/20 text-t-text-muted hover:text-t-text hover:bg-t-text/10'
                 }`}
               >
                 <HelpCircle className="w-4 h-4" />
@@ -353,19 +338,19 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </div>
 
             {showDifficultyInfo && (
-              <div className="rounded-lg border border-[#C88A1E]/45 bg-[#1C1714] p-3 text-xs space-y-1.5">
-                <div className="font-semibold text-[#F6C945]">AI Difficulty Details</div>
+              <div className="rounded-lg border border-t-accent/45 bg-t-table p-3 text-xs space-y-1.5">
+                <div className="font-semibold text-t-highlight">AI Difficulty Details</div>
                 {AI_DIFFICULTY_PROFILES.map((prof) => (
-                  <div key={prof.id} className="leading-snug text-[#D9C7A3]">
-                    <strong className="text-[#F5EFE2]">{prof.label}:</strong> {prof.description}
+                  <div key={prof.id} className="leading-snug text-t-text-muted">
+                    <strong className="text-t-text">{prof.label}:</strong> {prof.description}
                   </div>
                 ))}
               </div>
             )}
 
             {autoSavedGame && autoSavedGame.phase !== 'gameover' && (
-              <div className="rounded-xl bg-[#1C1714] border border-[#C88A1E]/50 p-3.5 space-y-2.5">
-                <div className="text-xs text-[#E5DAC5]">
+              <div className="rounded-xl bg-t-table border border-t-accent/50 p-3.5 space-y-2.5">
+                <div className="text-xs text-t-text-soft">
                   {autoSavedGame.variant} · Turn {autoSavedGame.turnNumber} ·{' '}
                   {autoSavedGame.players.map((p) => p.name).join(' vs ')}
                 </div>
@@ -373,7 +358,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   <button
                     type="button"
                     onClick={onResumeAutoSave}
-                    className="flex-1 inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-lg bg-[#F5EFE2] text-[#1C1714] text-sm font-semibold hover:bg-[#E8DCC4] cursor-pointer whitespace-nowrap"
+                    className="flex-1 inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-lg bg-t-text text-t-on-text-btn text-sm font-semibold hover:bg-t-text-soft cursor-pointer whitespace-nowrap"
                   >
                     <RotateCcw className="w-4 h-4" />
                     <span>Resume Match</span>
@@ -382,7 +367,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     type="button"
                     onClick={onDeleteAutoSave}
                     aria-label="Delete saved match"
-                    className="inline-flex items-center justify-center min-h-[42px] px-3 py-2 rounded-lg border border-[#D9C7A3]/25 text-xs font-medium text-[#E5DAC5] hover:bg-[#8E2920]/40 hover:border-[#E26D5C] cursor-pointer"
+                    className="inline-flex items-center justify-center min-h-[42px] px-3 py-2 rounded-lg border border-t-border/25 text-xs font-medium text-t-text-soft hover:bg-[#8E2920]/40 hover:border-[#E26D5C] cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -398,8 +383,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   aria-pressed={variant === '1v1'}
                   className={`min-h-[44px] rounded-lg border text-sm font-semibold transition-colors cursor-pointer ${
                     variant === '1v1'
-                      ? 'bg-[#F5EFE2] text-[#1C1714] border-[#F5EFE2]'
-                      : 'bg-[#1C1714] text-[#D9C7A3] border-[#D9C7A3]/20 hover:border-[#D9C7A3]/50'
+                      ? 'bg-t-text text-t-on-text-btn border-t-text'
+                      : 'bg-t-table text-t-text-muted border-t-border/20 hover:border-t-border/50'
                   }`}
                 >
                   1 v 1
@@ -410,8 +395,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   aria-pressed={variant === '1v1v1'}
                   className={`min-h-[44px] rounded-lg border text-sm font-semibold transition-colors cursor-pointer ${
                     variant === '1v1v1'
-                      ? 'bg-[#F5EFE2] text-[#1C1714] border-[#F5EFE2]'
-                      : 'bg-[#1C1714] text-[#D9C7A3] border-[#D9C7A3]/20 hover:border-[#D9C7A3]/50'
+                      ? 'bg-t-text text-t-on-text-btn border-t-text'
+                      : 'bg-t-table text-t-text-muted border-t-border/20 hover:border-t-border/50'
                   }`}
                 >
                   3p FFA
@@ -422,14 +407,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   aria-pressed={variant === '2v2'}
                   className={`min-h-[44px] rounded-lg border text-sm font-semibold transition-colors cursor-pointer ${
                     variant === '2v2'
-                      ? 'bg-[#F5EFE2] text-[#1C1714] border-[#F5EFE2]'
-                      : 'bg-[#1C1714] text-[#D9C7A3] border-[#D9C7A3]/20 hover:border-[#D9C7A3]/50'
+                      ? 'bg-t-text text-t-on-text-btn border-t-text'
+                      : 'bg-t-table text-t-text-muted border-t-border/20 hover:border-t-border/50'
                   }`}
                 >
                   2 v 2
                 </button>
               </div>
-              <div className="min-h-5 flex items-center justify-center text-xs font-mono-num text-[#F6C945]">
+              <div className="min-h-5 flex items-center justify-center text-xs font-mono-num text-t-highlight">
                 {variant === '1v1'
                   ? '6 achievements required to win'
                   : variant === '1v1v1'
@@ -437,7 +422,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   : '6 combined team achievements required to win'}
               </div>
               {!tdWeightsAvailable && (
-                <div className="text-[11px] text-center text-[#B8A996]">
+                <div className="text-[11px] text-center text-t-text-faint">
                   TD weights not detected for {variant === '1v1v1' ? '3p FFA' : variant} — TD AI
                   tiers are greyed out.
                 </div>
@@ -448,7 +433,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               type="button"
               data-start="true"
               onClick={launch}
-              className="w-full min-h-[48px] rounded-xl bg-[#C88A1E] text-[#1C1714] font-bold text-base flex items-center justify-center gap-2 hover:bg-[#d89928] transition-colors shadow-lg cursor-pointer"
+              className="w-full min-h-[48px] rounded-xl bg-t-accent text-t-on-accent font-bold text-base flex items-center justify-center gap-2 hover:bg-t-accent-hover transition-colors shadow-lg cursor-pointer"
             >
               <Play className="w-5 h-5 fill-current" />
               <span>Start Match</span>
@@ -465,15 +450,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     key={idx}
                     className={`rounded-lg border p-2.5 space-y-2 ${
                       isTeamA
-                        ? 'bg-[#192420]/90 border-[#4D856B]/45'
+                        ? 'bg-t-team-a-bg/90 border-t-team-a-border/45'
                         : isTeamB
-                        ? 'bg-[#261A1D]/90 border-[#924E53]/45'
-                        : 'bg-[#1C1714]/65 border-[#D9C7A3]/15'
+                        ? 'bg-t-team-b-bg/90 border-t-team-b-border/45'
+                        : 'bg-t-table/65 border-t-border/15'
                     }`}
                   >
                     <label
                       htmlFor={`p${idx + 1}-name`}
-                      className="block text-[11px] font-medium text-[#C8B9A6]"
+                      className="block text-[11px] font-medium text-t-text-sub"
                     >
                       {getSeatLabel(idx)}
                     </label>
@@ -484,10 +469,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                         maxLength={15}
                         value={playerNames[idx]}
                         onChange={(e) => setSeatName(idx, e.target.value)}
-                        className="flex-1 min-w-0 min-h-[38px] rounded-lg bg-[#1C1714] border border-[#D9C7A3]/25 px-3 text-sm text-[#F5EFE2]"
+                        className="flex-1 min-w-0 min-h-[38px] rounded-lg bg-t-table border border-t-border/25 px-3 text-sm text-t-text"
                       />
                       <div
-                        className="grid grid-cols-2 rounded-lg bg-[#1C1714] border border-[#D9C7A3]/20 p-0.5 shrink-0"
+                        className="grid grid-cols-2 rounded-lg bg-t-table border border-t-border/20 p-0.5 shrink-0"
                         role="group"
                         aria-label={`${getSeatLabel(idx)} controller`}
                       >
@@ -497,8 +482,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                           aria-pressed={!isAI}
                           className={`min-h-[34px] px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                             !isAI
-                              ? 'bg-[#C88A1E] text-[#1C1714]'
-                              : 'text-[#C8B9A6] hover:text-[#F5EFE2]'
+                              ? 'bg-t-accent text-t-on-accent'
+                              : 'text-t-text-sub hover:text-t-text'
                           }`}
                         >
                           Human
@@ -509,8 +494,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                           aria-pressed={isAI}
                           className={`min-h-[34px] px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                             isAI
-                              ? 'bg-[#C88A1E] text-[#1C1714]'
-                              : 'text-[#C8B9A6] hover:text-[#F5EFE2]'
+                              ? 'bg-t-accent text-t-on-accent'
+                              : 'text-t-text-sub hover:text-t-text'
                           }`}
                         >
                           AI
@@ -520,7 +505,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
                     {/* All 5 AI options permanently shown below; greyed out if Human or missing TD weights */}
                     <div
-                      className="grid grid-cols-3 sm:grid-cols-5 gap-1 pt-1 border-t border-[#D9C7A3]/10"
+                      className="grid grid-cols-3 sm:grid-cols-5 gap-1 pt-1 border-t border-t-border/10"
                       role="group"
                       aria-label={`${getSeatLabel(idx)} AI Difficulty`}
                     >
@@ -538,10 +523,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                             aria-pressed={active}
                             className={`min-h-[34px] px-1.5 rounded-md text-[11px] font-semibold border transition-colors whitespace-nowrap truncate ${
                               disabled
-                                ? 'bg-[#1C1714]/50 border-[#D9C7A3]/10 text-[#7D7061] opacity-35 cursor-not-allowed'
+                                ? 'bg-t-table/50 border-t-border/10 text-t-text-disabled opacity-35 cursor-not-allowed'
                                 : active
-                                ? 'bg-[#F5EFE2] text-[#1C1714] border-[#F5EFE2] cursor-pointer'
-                                : 'bg-[#1C1714] text-[#D9C7A3] border-[#D9C7A3]/20 hover:border-[#F6C945]/60 cursor-pointer'
+                                ? 'bg-t-text text-t-on-text-btn border-t-text cursor-pointer'
+                                : 'bg-t-table text-t-text-muted border-t-border/20 hover:border-t-highlight/60 cursor-pointer'
                             }`}
                           >
                             {prof.shortLabel}

@@ -30,16 +30,16 @@ export const OfflineExportButton: React.FC<{ compact?: boolean; className?: stri
       aria-label="Save Offline HTML"
       className={`inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
         compact
-          ? 'min-h-[38px] lg:min-h-[32px] px-2.5 rounded-md border border-[#D9C7A3]/25 bg-[#1C1714] text-xs font-medium text-[#F5EFE2] hover:border-[#F6C945] disabled:opacity-60'
-          : 'min-h-[40px] px-3 py-1.5 rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] text-sm font-semibold text-[#F5EFE2] hover:border-[#F6C945] disabled:opacity-60'
+          ? 'min-h-[38px] lg:min-h-[32px] px-2.5 rounded-md border border-t-border/25 bg-t-table text-xs font-medium text-t-text hover:border-t-highlight disabled:opacity-60'
+          : 'min-h-[40px] px-3 py-1.5 rounded-lg border border-t-border/25 bg-t-table text-sm font-semibold text-t-text hover:border-t-highlight disabled:opacity-60'
       } ${className}`}
     >
       {status === 'building' ? (
-        <Loader2 className="w-4 h-4 animate-spin text-[#F6C945]" />
+        <Loader2 className="w-4 h-4 animate-spin text-t-highlight" />
       ) : status === 'done' ? (
         <Check className="w-4 h-4 text-[#7AE582]" />
       ) : (
-        <Download className="w-4 h-4 text-[#F6C945]" />
+        <Download className="w-4 h-4 text-t-highlight" />
       )}
       <span>
         {status === 'building'

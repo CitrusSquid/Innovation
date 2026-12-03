@@ -1,5 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import { loadSettings } from './engine/settings';
+import { applyColorSchemeToDocument } from './engine/themes';
 import './index.css';
 
 // Capture pristine pre-mount single-file HTML snapshot in standalone builds
@@ -11,6 +13,8 @@ if (
   (window as unknown as { __INNOVATION_OFFLINE_HTML__?: string }).__INNOVATION_OFFLINE_HTML__ =
     `<!doctype html>\n${document.documentElement.outerHTML}`;
 }
+
+applyColorSchemeToDocument(loadSettings().colorScheme);
 
 if (typeof window !== 'undefined') {
   const isSecurePwaOrigin =

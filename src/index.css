@@ -1,25 +1,302 @@
 @import "tailwindcss";
 
+@theme inline {
+  --color-t-table: var(--t-table);
+  --color-t-deep: var(--t-deep);
+  --color-t-panel: var(--t-panel);
+  --color-t-surface: var(--t-surface);
+  --color-t-elevated: var(--t-elevated);
+  --color-t-panel-active: var(--t-panel-active);
+  --color-t-stack-active: var(--t-stack-active);
+  --color-t-accent-surface: var(--t-accent-surface);
+
+  --color-t-text: var(--t-text);
+  --color-t-text-soft: var(--t-text-soft);
+  --color-t-text-muted: var(--t-text-muted);
+  --color-t-text-sub: var(--t-text-sub);
+  --color-t-text-faint: var(--t-text-faint);
+  --color-t-text-disabled: var(--t-text-disabled);
+
+  --color-t-border: var(--t-border);
+  --color-t-accent: var(--t-accent);
+  --color-t-accent-hover: var(--t-accent-hover);
+  --color-t-accent-soft: var(--t-accent-soft);
+  --color-t-accent-soft-hover: var(--t-accent-soft-hover);
+  --color-t-accent-soft-border: var(--t-accent-soft-border);
+  --color-t-highlight: var(--t-highlight);
+  --color-t-highlight-bright: var(--t-highlight-bright);
+  --color-t-highlight-dim: var(--t-highlight-dim);
+  --color-t-on-accent: var(--t-on-accent);
+  --color-t-on-text-btn: var(--t-on-text-btn);
+
+  --color-t-team-a-bg: var(--t-team-a-bg);
+  --color-t-team-a-active: var(--t-team-a-active);
+  --color-t-team-a-border: var(--t-team-a-border);
+  --color-t-team-a-active-border: var(--t-team-a-active-border);
+  --color-t-team-b-bg: var(--t-team-b-bg);
+  --color-t-team-b-active: var(--t-team-b-active);
+  --color-t-team-b-border: var(--t-team-b-border);
+}
+
 @layer base {
-  :root {
+  :root,
+  [data-theme="classic"] {
     color-scheme: only dark;
-    --bg-table: #1c1714;
-    --bg-surface: #27201b;
+    --t-table: #1c1714;
+    --t-deep: #14110f;
+    --t-panel: #27201b;
+    --t-surface: #221b17;
+    --t-elevated: #382f29;
+    --t-panel-active: #2b221b;
+    --t-stack-active: #2a2117;
+    --t-accent-surface: #3a2d19;
+    --t-glow: rgba(200, 138, 30, 0.08);
+    --t-lattice: rgba(245, 239, 226, 0.025);
+
+    --t-text: #f5efe2;
+    --t-text-soft: #e5dac5;
+    --t-text-muted: #d9c7a3;
+    --t-text-sub: #c8b9a6;
+    --t-text-faint: #9e8f7e;
+    --t-text-disabled: #7d7061;
+
+    --t-border: #d9c7a3;
+    --t-accent: #c88a1e;
+    --t-accent-hover: #d89928;
+    --t-accent-soft: #e5b34b;
+    --t-accent-soft-hover: #efc364;
+    --t-accent-soft-border: #f4cc75;
+    --t-highlight: #f6c945;
+    --t-highlight-bright: #fae078;
+    --t-highlight-dim: #e5b842;
+    --t-on-accent: #1c1714;
+    --t-on-text-btn: #1c1714;
+
+    --t-team-a-bg: #18231f;
+    --t-team-a-active: #1c2d27;
+    --t-team-a-border: #4d856b;
+    --t-team-a-active-border: #66b08e;
+    --t-team-b-bg: #261a1d;
+    --t-team-b-active: #321f23;
+    --t-team-b-border: #924e53;
+
+    --bg-table: var(--t-table);
+    --bg-surface: var(--t-panel);
     --bg-parchment: #f5efe2;
     --bg-parchment-deep: #e8dcc4;
     --ink-primary: #1f1a17;
     --ink-muted: #5c5045;
-    --accent-gold: #c88a1e;
+    --accent-gold: var(--t-accent);
     --font-display: 'Fraunces', Georgia, serif;
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
   }
 
+  [data-theme="obsidian"] {
+    --t-table: #111217;
+    --t-deep: #07080b;
+    --t-panel: #0e0f13;
+    --t-surface: #0a0b0e;
+    --t-elevated: #1d1f26;
+    --t-panel-active: #15171f;
+    --t-stack-active: #181b24;
+    --t-accent-surface: #222632;
+    --t-glow: rgba(196, 201, 214, 0.05);
+    --t-lattice: rgba(255, 255, 255, 0.02);
+
+    --t-text: #f4f5f7;
+    --t-text-soft: #d6dae3;
+    --t-text-muted: #b6bcc9;
+    --t-text-sub: #9ea4b3;
+    --t-text-faint: #767c8b;
+    --t-text-disabled: #555a67;
+
+    --t-border: #9ba1b0;
+    --t-accent: #c4c9d6;
+    --t-accent-hover: #d6dbe6;
+    --t-accent-soft: #dde1ea;
+    --t-accent-soft-hover: #eaecef;
+    --t-accent-soft-border: #f4f5f8;
+    --t-highlight: #f3f5fa;
+    --t-highlight-bright: #ffffff;
+    --t-highlight-dim: #d2d6e2;
+    --t-on-accent: #090a0d;
+    --t-on-text-btn: #090a0d;
+
+    --t-team-a-bg: #0d1613;
+    --t-team-a-active: #12211c;
+    --t-team-a-border: #3b6d57;
+    --t-team-a-active-border: #58a080;
+    --t-team-b-bg: #170d10;
+    --t-team-b-active: #241317;
+    --t-team-b-border: #7a3e44;
+  }
+
+  [data-theme="graphite"] {
+    --t-table: #141416;
+    --t-deep: #0e0e10;
+    --t-panel: #212125;
+    --t-surface: #1b1b1e;
+    --t-elevated: #323338;
+    --t-panel-active: #28292f;
+    --t-stack-active: #2a2b31;
+    --t-accent-surface: #34353c;
+    --t-glow: rgba(180, 182, 192, 0.06);
+    --t-lattice: rgba(240, 240, 245, 0.025);
+
+    --t-text: #f2f2f4;
+    --t-text-soft: #d9dadf;
+    --t-text-muted: #bfc1c8;
+    --t-text-sub: #a5a7b0;
+    --t-text-faint: #7e8089;
+    --t-text-disabled: #5d5f67;
+
+    --t-border: #a3a5ae;
+    --t-accent: #989aa4;
+    --t-accent-hover: #aaaab4;
+    --t-accent-soft: #b2b4be;
+    --t-accent-soft-hover: #c2c4ce;
+    --t-accent-soft-border: #d4d6e0;
+    --t-highlight: #e2e4ec;
+    --t-highlight-bright: #f4f5f8;
+    --t-highlight-dim: #b8bac4;
+    --t-on-accent: #111214;
+    --t-on-text-btn: #111214;
+
+    --t-team-a-bg: #192320;
+    --t-team-a-active: #202f2a;
+    --t-team-a-border: #4a7a64;
+    --t-team-a-active-border: #66a88a;
+    --t-team-b-bg: #26191c;
+    --t-team-b-active: #332024;
+    --t-team-b-border: #8b4a50;
+  }
+
+  [data-theme="slate"] {
+    --t-table: #20242b;
+    --t-deep: #171a20;
+    --t-panel: #2b303b;
+    --t-surface: #252a34;
+    --t-elevated: #3a4252;
+    --t-panel-active: #313847;
+    --t-stack-active: #2e3645;
+    --t-accent-surface: #384457;
+    --t-glow: rgba(132, 157, 187, 0.11);
+    --t-lattice: rgba(226, 236, 248, 0.03);
+
+    --t-text: #eef2f7;
+    --t-text-soft: #d5dfeb;
+    --t-text-muted: #bac8db;
+    --t-text-sub: #a2b2c7;
+    --t-text-faint: #7c8ca3;
+    --t-text-disabled: #5d6b80;
+
+    --t-border: #8d9db8;
+    --t-accent: #849dbb;
+    --t-accent-hover: #96afcd;
+    --t-accent-soft: #9fb7d4;
+    --t-accent-soft-hover: #b1c6df;
+    --t-accent-soft-border: #c5d6ea;
+    --t-highlight: #bed7f7;
+    --t-highlight-bright: #daeafe;
+    --t-highlight-dim: #92afd4;
+    --t-on-accent: #10151e;
+    --t-on-text-btn: #161b23;
+
+    --t-team-a-bg: #1f2e30;
+    --t-team-a-active: #273b3d;
+    --t-team-a-border: #53888b;
+    --t-team-a-active-border: #71b2b6;
+    --t-team-b-bg: #2f232a;
+    --t-team-b-active: #3c2b35;
+    --t-team-b-border: #955866;
+  }
+
+  [data-theme="stone"] {
+    --t-table: #43413e;
+    --t-deep: #2e2c2a;
+    --t-panel: #4e4b48;
+    --t-surface: #3c3a37;
+    --t-elevated: #5f5c58;
+    --t-panel-active: #57534e;
+    --t-stack-active: #4c4945;
+    --t-accent-surface: #625e58;
+    --t-glow: rgba(240, 232, 220, 0.08);
+    --t-lattice: rgba(255, 250, 240, 0.03);
+
+    --t-text: #f7f4ee;
+    --t-text-soft: #e6e1d9;
+    --t-text-muted: #d6d1c8;
+    --t-text-sub: #c4bfb6;
+    --t-text-faint: #aba69e;
+    --t-text-disabled: #8a857e;
+
+    --t-border: #d0ccc5;
+    --t-accent: #b9b7b3;
+    --t-accent-hover: #c8c6c2;
+    --t-accent-soft: #cccac6;
+    --t-accent-soft-hover: #dad8d4;
+    --t-accent-soft-border: #e8e6e2;
+    --t-highlight: #f5ebd6;
+    --t-highlight-bright: #fff8ea;
+    --t-highlight-dim: #d8ceba;
+    --t-on-accent: #1a1918;
+    --t-on-text-btn: #1a1918;
+
+    --t-team-a-bg: #333d38;
+    --t-team-a-active: #3b4942;
+    --t-team-a-border: #64947c;
+    --t-team-a-active-border: #7ec09e;
+    --t-team-b-bg: #423335;
+    --t-team-b-active: #4f3b3e;
+    --t-team-b-border: #a5646b;
+  }
+
+  [data-theme="amethyst"] {
+    --t-table: #110b1d;
+    --t-deep: #090612;
+    --t-panel: #150e24;
+    --t-surface: #0f091b;
+    --t-elevated: #261842;
+    --t-panel-active: #1e1336;
+    --t-stack-active: #201438;
+    --t-accent-surface: #2c194d;
+    --t-glow: rgba(157, 107, 255, 0.14);
+    --t-lattice: rgba(216, 180, 254, 0.035);
+
+    --t-text: #f5eeff;
+    --t-text-soft: #ddd0f5;
+    --t-text-muted: #c6b1ec;
+    --t-text-sub: #b39bdf;
+    --t-text-faint: #8a71b8;
+    --t-text-disabled: #65508f;
+
+    --t-border: #a875ff;
+    --t-accent: #a879ff;
+    --t-accent-hover: #b890ff;
+    --t-accent-soft: #b992ff;
+    --t-accent-soft-hover: #c8a9ff;
+    --t-accent-soft-border: #d9c4ff;
+    --t-highlight: #d5b5ff;
+    --t-highlight-bright: #e9d6ff;
+    --t-highlight-dim: #9c6df5;
+    --t-on-accent: #0c0618;
+    --t-on-text-btn: #110a1e;
+
+    --t-team-a-bg: #101b1e;
+    --t-team-a-active: #15262a;
+    --t-team-a-border: #48827e;
+    --t-team-a-active-border: #68b8ae;
+    --t-team-b-bg: #1f0e1d;
+    --t-team-b-active: #2c1429;
+    --t-team-b-border: #9c4d72;
+  }
+
   html,
   body {
     color-scheme: only dark;
-    background-color: var(--bg-table);
-    color: #f5efe2;
+    background-color: var(--t-table);
+    color: var(--t-text);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     overscroll-behavior-y: contain;
@@ -61,15 +338,15 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Subtle archival diamond lattice matching Innovation 4E table craft */
+/* Subtle diamond lattice table backdrop matching the active colour scheme */
 .bg-archival-table {
-  background-color: #1c1714;
+  background-color: var(--t-table);
   background-image:
-    radial-gradient(circle at 50% 25%, rgba(200, 138, 30, 0.08), transparent 62%),
-    linear-gradient(135deg, rgba(245, 239, 226, 0.025) 25%, transparent 25%),
-    linear-gradient(225deg, rgba(245, 239, 226, 0.025) 25%, transparent 25%),
-    linear-gradient(45deg, rgba(245, 239, 226, 0.025) 25%, transparent 25%),
-    linear-gradient(315deg, rgba(245, 239, 226, 0.025) 25%, #1c1714 25%);
+    radial-gradient(circle at 50% 25%, var(--t-glow), transparent 62%),
+    linear-gradient(135deg, var(--t-lattice) 25%, transparent 25%),
+    linear-gradient(225deg, var(--t-lattice) 25%, transparent 25%),
+    linear-gradient(45deg, var(--t-lattice) 25%, transparent 25%),
+    linear-gradient(315deg, var(--t-lattice) 25%, var(--t-table) 25%);
   background-position: 0 0, 24px 0, 24px 0, 0 0, 0 0;
   background-size: 100% 100%, 48px 48px, 48px 48px, 48px 48px, 48px 48px;
 }

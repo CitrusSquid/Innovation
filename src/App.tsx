@@ -4,6 +4,7 @@ import { applyAction, createGame, setManualEndTurn } from './engine/engine';
 import { projectPlayerView } from './engine/playerView';
 import { generateRandomSeed } from './engine/rng';
 import { loadSettings, saveSettings, type AppSettings } from './engine/settings';
+import { applyColorSchemeToDocument } from './engine/themes';
 import { getHighestTopCardAge, getVisibleIconCounts } from './engine/splay';
 import { clearAutoMatch, loadAutoMatch, saveAutoMatch } from './engine/storage';
 import { chooseActionForBackend } from './engine/tdWeights';
@@ -259,6 +260,10 @@ export function App() {
   const activeAIDogmaTrackerRef = useRef<PendingDogmaNoticeTracker | null>(null);
   const gameStateRef = useRef<GameState | null>(gameState);
   gameStateRef.current = gameState;
+
+  useEffect(() => {
+    applyColorSchemeToDocument(settings.colorScheme);
+  }, [settings.colorScheme]);
 
   useEffect(() => {
     return () => {
@@ -943,7 +948,7 @@ export function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[80] pointer-events-none px-4 py-2 rounded-full border border-[#C88A1E]/60 bg-[#1C1714]/95 text-xs sm:text-sm font-medium text-[#F5EFE2] shadow-2xl"
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[80] pointer-events-none px-4 py-2 rounded-full border border-t-accent/60 bg-t-table/95 text-xs sm:text-sm font-medium text-t-text shadow-2xl"
         >
           {debugToast}
         </div>
