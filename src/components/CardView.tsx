@@ -992,19 +992,6 @@ export const ColorStackView: React.FC<{
       ? 'h-[130px] sm:h-[146px]'
       : 'h-[150px] sm:h-[160px]';
 
-  const boardBodyHeightClass =
-    effectiveTextSize === 'large'
-      ? ultraCompact
-        ? 'h-[120px] sm:h-[130px]'
-        : 'h-[136px] sm:h-[148px]'
-      : effectiveTextSize === 'medium'
-      ? ultraCompact
-        ? 'h-[96px] sm:h-[104px]'
-        : 'h-[110px] sm:h-[120px]'
-      : ultraCompact
-      ? 'h-[72px] sm:h-[78px]'
-      : 'h-[78px] sm:h-[84px]';
-
   const iconSize = isMobileLayout
     ? effectiveTextSize === 'large'
       ? 28
@@ -1106,9 +1093,7 @@ export const ColorStackView: React.FC<{
       <button
         type="button"
         onClick={handleCardPress}
-        className={`group relative w-full text-left rounded-md overflow-hidden border border-[#1F1A17] cursor-pointer hover:brightness-105 transition focus-visible:outline-2 focus-visible:outline-t-highlight flex flex-col ${
-          isMobileLayout ? 'flex-1 min-h-0 justify-between' : 'shrink-0'
-        }`}
+        className="group relative w-full text-left rounded-md overflow-hidden border border-[#1F1A17] cursor-pointer hover:brightness-105 transition focus-visible:outline-2 focus-visible:outline-t-highlight flex flex-col flex-1 min-h-0 justify-between"
         style={{ backgroundColor: theme.soft, color: '#1F1A17' }}
         aria-label={
           isDogmaTargetable
@@ -1131,14 +1116,14 @@ export const ColorStackView: React.FC<{
           </span>
         </div>
 
-        <div className={`flex ${isMobileLayout ? 'flex-1 min-h-0' : 'min-h-0'}`}>
+        <div className="flex flex-1 min-h-0">
           <div className={`${boardTlColClass} shrink-0 flex flex-col items-center`}>
             <IconGlyph slot={topCard.icons.tl} size={iconSize} />
           </div>
           <div
             className={`flex-1 min-w-0 bg-[#F5EFE2] rounded-bl-[4px] border-l border-b border-[#1F1A17]/15 ${
               ultraCompact ? 'p-0.5' : isMobileLayout ? 'px-1 py-0.5' : 'p-1'
-            } overflow-hidden ${isMobileLayout ? 'h-full' : boardBodyHeightClass}`}
+            } overflow-hidden h-full`}
           >
             <AbilityRows
               abilities={topCard.abilities}
@@ -1167,7 +1152,7 @@ export const ColorStackView: React.FC<{
       {/* Single-line Splay Arrow + Sorted Exposed Icons + Stack Depth Box */}
       <div
         className={`${
-          isMobileLayout ? 'mt-0 h-[19px] px-[1px]' : 'mt-auto h-[20px] px-0.5'
+          isMobileLayout ? 'mt-0 h-[19px] px-[1px]' : 'mt-[2px] h-[20px] px-0.5'
         } rounded bg-t-table/85 border border-t-border/10 flex items-center justify-between gap-0.5 overflow-hidden shrink-0`}
         title={coveredCards.length > 0 ? SPLAY_LABELS[stack.splay] : 'Unsplayed'}
       >
