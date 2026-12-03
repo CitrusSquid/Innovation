@@ -1,5 +1,9 @@
 [
   {
+    "version": "1.10",
+    "summary": "Added a two-mode Chronicle logging system: mid-game Chronicle keeps hidden card draws, hidden returns/scores, and third-party hidden transfers concealed (showing participants only their own hidden transfer details), while the Full Chronicle records the RNG seed, seat configuration, starting hands, all opponent draws, and every move—automatically exported when downloading Match Chronicle at game over and view-toggleable mid-game via \"Show full Chronicle\" in Debug Settings; added an Undo [Off / Fair / Full] setting on Match Setup (defaulting to the last match's Undo and Hard TD difficulty settings, with Full disabled when human opponents are present) and Undo/Redo controls on the top HUD bar next to Settings (immediately invalidating Fair Undo on draws, reveals, opponent prompts, or once turn passes to an opponent); narrowed Match Setup and AI Arena Setup width on desktop; normalized Settings row heights (with taller stacked rows in mobile mode); removed the redundant Ages label and equalized colour filter button widths in the Card Database; removed redundant actions-left and Goal text from the desktop top bar; and shortened the empty hand message to \"Hand is empty\"."
+  },
+  {
     "version": "1.9.5",
     "summary": "Split Text Size and Hand Card Size into independent Settings controls (Text Size scales board cards, compact slots, and text on hand cards, while Hand Card Size scales hand card dimensions); removed vertical gap between board cards and exposed icon strips in mobile Vertical and Swipe modes and tightened mobile vertical board spacing; converted mobile Vertical mode into the smooth 3-pane horizontal swipe carousel (Decks left, Board center, Log right); and rebuilt mobile Swipe mode as a smooth swipe carousel (Decks, Your Play Area, Opponent #1, Ally in 2v2, Opponent #2, Log) with a Compact/Vertical-style top player summary bar."
   },

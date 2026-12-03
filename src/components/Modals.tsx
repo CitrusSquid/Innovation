@@ -1864,7 +1864,6 @@ export const CardBrowserModal: React.FC<{ onClose: () => void }> = ({ onClose })
             </div>
 
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-              <span className="text-xs font-semibold text-t-text-sub shrink-0 mr-1">Ages:</span>
               <button
                 type="button"
                 onClick={() => setSelectedAge('all')}
@@ -1892,18 +1891,17 @@ export const CardBrowserModal: React.FC<{ onClose: () => void }> = ({ onClose })
               ))}
             </div>
 
-            <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar">
+            <div className="grid grid-cols-6 w-full sm:w-[516px] gap-1 sm:gap-1.5">
               <button
                 type="button"
                 onClick={() => setSelectedColor('all')}
-                className={`min-h-[30px] px-2 sm:px-2.5 rounded-md text-xs font-medium border cursor-pointer shrink-0 ${
+                className={`min-h-[32px] px-1.5 sm:px-2 rounded-md text-xs font-medium border inline-flex items-center justify-center cursor-pointer ${
                   selectedColor === 'all'
                     ? 'bg-t-text text-t-on-text-btn border-t-text'
                     : 'bg-t-table text-t-text-muted border-t-border/20'
                 }`}
               >
-                <span className="sm:hidden">All</span>
-                <span className="hidden sm:inline">All Colors</span>
+                All
               </button>
               {ALL_COLORS.map((color) => {
                 const shortColor: Record<CardColor, string> = {
@@ -1918,7 +1916,7 @@ export const CardBrowserModal: React.FC<{ onClose: () => void }> = ({ onClose })
                     key={color}
                     type="button"
                     onClick={() => setSelectedColor(color)}
-                    className={`min-h-[30px] px-2 sm:px-2.5 rounded-md text-xs font-medium border inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shrink-0 ${
+                    className={`min-h-[32px] px-1.5 sm:px-2 rounded-md text-xs font-medium border inline-flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer ${
                       selectedColor === color
                         ? 'bg-t-text text-t-on-text-btn border-t-text'
                         : 'bg-t-table text-t-text-muted border-t-border/20 hover:border-t-highlight/50'

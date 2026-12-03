@@ -9,8 +9,10 @@ import {
   ChevronUp,
   Pause,
   Play,
+  Redo2,
   Settings as SettingsIcon,
   Trash2,
+  Undo2,
 } from 'lucide-react';
 import { getSpecialAchievementProgressLabel } from '../engine/ai';
 import {
@@ -67,6 +69,11 @@ interface TabletopViewProps {
   aiAutoMode?: boolean;
   isAiPaused?: boolean;
   suppressPrompts?: boolean;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  historyRevision?: number;
+  onUndo?: () => void;
+  onRedo?: () => void;
   onToggleAiPause?: () => void;
   onReopenVictory?: () => void;
   onAction: (action: TurnAction) => void;
@@ -288,6 +295,11 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   aiAutoMode = true,
   isAiPaused = false,
   suppressPrompts = false,
+  canUndo = false,
+  canRedo = false,
+  historyRevision = 0,
+  onUndo,
+  onRedo,
   onToggleAiPause,
   onReopenVictory,
   onAction,
@@ -374,6 +386,57 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     setSetupMeldMode(false);
     setPendingMobileConfirm(null);
   }, [isSetupMeldReady, view.viewerId]);
+
+  useEffect(() => {
+    setActionMode('none');
+    setHoveredDogmaColor(null);
+    setSetupMeldMode(false);
+    setShowAchievePicker(false);
+    setPendingMobileConfirm(null);
+    setMinimizedPromptId(null);
+    setInspectCard(null);
+    setInspectStack(null);
+    setPileSummary(null);
+  }, [historyRevision]);
+
+  const renderUndoRedoButtons = (compact = false) => {
+    if (view.undoMode === 'off') return null;
+    const btnSize = compact
+      ? 'min-h-[30px] min-w-[30px] sm:min-h-[34px] sm:min-w-[34px] px-1.5 rounded-md'
+      : 'h-6 w-6 rounded';
+    return (
+      <>
+        <button
+          type="button"
+          onClick={onUndo}
+          disabled={!canUndo || !onUndo}
+          aria-label="Undo"
+          title={canUndo ? 'Undo' : 'Nothing to undo'}
+          className={`${btnSize} border inline-flex items-center justify-center shrink-0 transition-colors ${
+            canUndo && onUndo
+              ? 'border-t-border/25 bg-t-table text-t-text-soft hover:text-t-text hover:border-t-highlight cursor-pointer'
+              : 'border-t-border/15 bg-t-table/45 text-t-text-faint opacity-35 cursor-not-allowed'
+          }`}
+        >
+          <Undo2 className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={onRedo}
+          disabled={!canRedo || !onRedo}
+          aria-label="Redo"
+          title={canRedo ? 'Redo' : 'Nothing to redo'}
+          className={`${btnSize} border inline-flex items-center justify-center shrink-0 transition-colors ${
+            canRedo && onRedo
+              ? 'border-t-border/25 bg-t-table text-t-text-soft hover:text-t-text hover:border-t-highlight cursor-pointer'
+              : 'border-t-border/15 bg-t-table/45 text-t-text-faint opacity-35 cursor-not-allowed'
+          }`}
+        >
+          <Redo2 className="w-3.5 h-3.5" />
+        </button>
+      </>
+    );
+  };
 
   const isViewerTurn =
     view.phase === 'playing' &&
@@ -1021,7 +1084,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
               onClick={() =>
                 setSidebarTab((prev) => (prev === 'chronicle' ? 'ai' : 'chronicle'))
               }
-              className="min-h-[26px] w-[88px] rounded border border-t-border/20 bg-t-table px-2 py-0.5 font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center shrink-0"
+              className="min-h-[26px] min-w-[32px] rounded border border-t-border/20 bg-t-table px-2 py-0.5 font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center shrink-0"
             >
               {sidebarTab === 'ai' ? 'Chronicle' : 'AI'}
             </button>
@@ -1509,19 +1572,20 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 ? `Setup · ${currentPlayerPublic?.name}`
                 : `Turn ${view.turnNumber} · ${currentPlayerPublic?.name}`}
             </div>
-            {isLandscapeLayout && (
-              <div className="text-[11px] text-t-text-sub font-mono-num truncate leading-tight">
-                {view.phase === 'setup'
-                  ? 'Setup Meld'
-                  : view.waitingOnPlayerId && view.waitingOnPlayerId !== view.viewerId
-                  ? `Resolving ${view.players.find((p) => p.id === view.waitingOnPlayerId)?.name ?? 'opponent'}…`
-                  : `${view.actionsRemaining} act left · Goal ${view.achievementTarget}`}
-              </div>
-            )}
+            {isLandscapeLayout &&
+              (view.phase === 'setup' ||
+                (view.waitingOnPlayerId && view.waitingOnPlayerId !== view.viewerId)) && (
+                <div className="text-[11px] text-t-text-sub font-mono-num truncate leading-tight">
+                  {view.phase === 'setup'
+                    ? 'Setup Meld'
+                    : `Resolving ${view.players.find((p) => p.id === view.waitingOnPlayerId)?.name ?? 'opponent'}…`}
+                </div>
+              )}
           </div>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {renderUndoRedoButtons(true)}
           {!isLandscapeLayout && (
             <button
               type="button"
@@ -2068,7 +2132,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                           <div className={`${handContainerHeightClass} relative`}>
                             {displayedHand.length === 0 ? (
                               <div className="h-full rounded-md border border-dashed border-t-border/20 flex items-center justify-center text-xs text-t-text-faint">
-                                Hand is empty — take a Draw action to add cards.
+                                Hand is empty
                               </div>
                             ) : (
                               <div
@@ -2412,7 +2476,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                       onClick={() =>
                         setSidebarTab((prev) => (prev === 'chronicle' ? 'ai' : 'chronicle'))
                       }
-                      className="min-h-[26px] w-[88px] rounded border border-t-border/20 bg-t-table px-2 py-0.5 font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center shrink-0"
+                      className="min-h-[26px] min-w-[32px] rounded border border-t-border/20 bg-t-table px-2 py-0.5 font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center shrink-0"
                     >
                       {sidebarTab === 'ai' ? 'Chronicle' : 'AI'}
                     </button>

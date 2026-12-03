@@ -19,6 +19,7 @@ import {
 } from './keywords';
 import { generateRandomSeed, shuffleWithSeed } from './rng';
 import { createEmptyBoard, getHighestTopCardAge, getTopCard } from './splay';
+import { resolveUndoMode } from './undo';
 import type {
   Age,
   CardColor,
@@ -113,6 +114,11 @@ export function createGame(
   const humanCount = players.filter((p) => !p.isAI).length;
   const resolvedControlMode =
     config.controlMode ?? (humanCount > 1 ? 'pass_and_play' : 'vs_ai');
+  const resolvedUndoMode = resolveUndoMode(
+    config.undoMode,
+    config.variant,
+    players.map((p) => p.isAI)
+  );
 
   // Each player draws 2 cards from Age 1
   for (const player of players) {
@@ -141,12 +147,58 @@ export function createGame(
       ? 'vs. AI'
       : 'Mixed Human & AI';
 
+  const seatSummary = players
+    .map((p) => {
+      const role = p.isAI ? p.aiBackend ?? 'heuristic' : 'Human';
+      const teamTag = config.variant === '2v2' ? ` Team ${p.teamId}` : '';
+      return `${p.name} (${role}${teamTag})`;
+    })
+    .join(', ');
+
+  const stdAchSummary = standardAchievements
+    .map((c) => `[${c.age}] ${c.name}`)
+    .join(', ');
+
+  const initialLog = config.fastSimulation
+    ? []
+    : [
+        {
+          id: 'log_0',
+          turn: 0,
+          actorId: 'system',
+          actorName: 'System',
+          message: `New ${config.variant} match started (${modeSummary}).\n${getAchievementTarget(config.variant)} achievements for victory.`,
+          fullMessage: `New ${config.variant} match started (${modeSummary}).\nSeed: ${seed} · Undo: ${resolvedUndoMode} · ${getAchievementTarget(config.variant)} achievements for victory.`,
+        },
+        {
+          id: 'log_0_seats',
+          turn: 0,
+          actorId: 'system',
+          actorName: 'System',
+          actionTag: 'Setup',
+          message: `Seats: ${seatSummary}.`,
+          fullMessage: `Seats: ${seatSummary}.\nStandard Achievements: ${stdAchSummary}.`,
+          fullOnly: true,
+        },
+        ...players.map((p, idx) => ({
+          id: `log_0_deal_${idx + 1}`,
+          turn: 0,
+          actorId: p.id,
+          actorName: p.name,
+          actionTag: 'Setup',
+          message: `Drew ${p.hand.length} starting card(s) from Age 1.`,
+          fullMessage: `Drew starting hand: ${p.hand.map((c) => `${c.name} [${c.age}]`).join(', ')}.`,
+          fullOnly: true,
+        })),
+      ];
+
   const state: GameState = {
     version: 1,
     seed,
     rngState,
     variant: config.variant,
     controlMode: resolvedControlMode,
+    undoMode: resolvedUndoMode,
     ...(config.fastSimulation ? { fastSimulation: true } : {}),
     phase: 'setup',
     turnNumber: 0,
@@ -164,6 +216,9 @@ export function createGame(
     specialAchievementStatus: createInitialSpecialAchievementStatus(),
     junk: [],
     revealedCardIds: [],
+    drawSeq: 0,
+    revealSeq: 0,
+    opponentStepSeq: 0,
     setupSelections: {},
     pendingPrompts,
     activeDogma: null,
@@ -174,17 +229,7 @@ export function createGame(
       ? undefined
       : Object.fromEntries(players.map((p) => [p.id, 1])),
     chronologyEvents: config.fastSimulation ? undefined : [],
-    log: config.fastSimulation
-      ? []
-      : [
-          {
-            id: 'log_0',
-            turn: 0,
-            actorId: 'system',
-            actorName: 'System',
-            message: `New ${config.variant} match started (${modeSummary}).\n${getAchievementTarget(config.variant)} achievements for victory.`,
-          },
-        ],
+    log: initialLog,
     victory: null,
   };
 
@@ -375,7 +420,7 @@ function finalizeSetupIfReady(state: GameState): void {
   }
 }
 
-function advanceActiveDogma(state: GameState): void {
+function advanceActiveDogma(state: GameState, initiatingPlayerId?: string): void {
   while (
     state.activeDogma &&
     state.activeDogma.currentStepIndex < state.activeDogma.steps.length &&
@@ -397,6 +442,10 @@ function advanceActiveDogma(state: GameState): void {
     if (execPlayer.eliminated) {
       ctx.currentStepIndex += 1;
       continue;
+    }
+
+    if (step.executingPlayerId !== (initiatingPlayerId ?? ctx.activatingPlayerId)) {
+      state.opponentStepSeq = (state.opponentStepSeq ?? 0) + 1;
     }
 
     ctx.stepLogCursor = state.log.length;
@@ -442,7 +491,10 @@ function advanceActiveDogma(state: GameState): void {
             ctx.activatingPlayerId,
             `${actor.name}: Free Draw from Age ${drawRes.drawnFromAge} (sharing bonus).`,
             'Free Draw',
-            ctx.parentLogId
+            ctx.parentLogId,
+            {
+              fullMessage: `${actor.name}: Free Draw ${drawRes.card.name} [${drawRes.card.age}] from Age ${drawRes.drawnFromAge} (sharing bonus).`,
+            }
           );
         }
       }
@@ -505,14 +557,14 @@ export function applyAction(
       }
       if (outcome === 'dogma_complete') {
         state.activeDogma.currentStepIndex = state.activeDogma.steps.length;
-        advanceActiveDogma(state);
+        advanceActiveDogma(state, action.playerId);
         return state;
       }
       if (outcome === 'awaiting_prompt') {
         return state;
       }
       state.activeDogma.currentStepIndex += 1;
-      advanceActiveDogma(state);
+      advanceActiveDogma(state, action.playerId);
       return state;
     }
 
@@ -531,6 +583,9 @@ export function applyAction(
     if (state.actionsRemaining > 0) {
       throw new Error('Cannot end turn while actions remain.');
     }
+    appendLog(state, currentPlayer.id, 'Ended turn.', 'End Turn', undefined, {
+      fullOnly: true,
+    });
     advanceToNextTurn(state);
     return state;
   }
@@ -546,10 +601,19 @@ export function applyAction(
       return state;
     }
     recordLastTurnHighlight(state, currentPlayer.id, { kind: 'draw' });
+    const emptyNote =
+      highest > 0 && res.drawnFromAge !== highest ? ` (Age ${highest} empty)` : '';
     appendLog(
       state,
       currentPlayer.id,
-      `Drew 1 card from Age ${res.drawnFromAge}${highest > 0 && res.drawnFromAge !== highest ? ` (Age ${highest} empty)` : ''}.`
+      `Drew 1 card from Age ${res.drawnFromAge}${emptyNote}.`,
+      undefined,
+      undefined,
+      {
+        fullMessage: res.card
+          ? `Drew ${res.card.name} [${res.card.age}] from Age ${res.drawnFromAge}${emptyNote}.`
+          : undefined,
+      }
     );
     advanceTurnOrAction(state);
     return state;
@@ -586,7 +650,16 @@ export function applyAction(
       achCard.age
     );
     recordLastTurnHighlight(state, currentPlayer.id, { kind: 'achieve' });
-    appendLog(state, currentPlayer.id, `Claimed Standard Achievement (Age ${achCard.age}).`);
+    appendLog(
+      state,
+      currentPlayer.id,
+      `Claimed Standard Achievement (Age ${achCard.age}).`,
+      undefined,
+      undefined,
+      {
+        fullMessage: `Claimed Standard Achievement (Age ${achCard.age}: ${achCard.name}).`,
+      }
+    );
     advanceTurnOrAction(state);
     return state;
   }
@@ -603,7 +676,7 @@ export function applyAction(
     const parentEntry = appendLog(state, currentPlayer.id, `Activated Dogma on ${top.name}.`);
     state.activeDogma = createDogmaContext(state, currentPlayer.id, top);
     state.activeDogma.parentLogId = parentEntry.id;
-    advanceActiveDogma(state);
+    advanceActiveDogma(state, action.playerId);
     return state;
   }
 

@@ -274,7 +274,11 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
         }}
       >
         <div
-          className={`w-full sm:max-w-4xl ${
+          className={`w-full ${
+            showResultsScreen || inspectedMatch
+              ? 'sm:max-w-4xl'
+              : 'sm:max-w-lg'
+          } ${
             showResultsScreen
               ? 'h-[100dvh] max-h-[100dvh] sm:h-[86vh]'
               : 'h-[100dvh] max-h-[100dvh] sm:h-auto sm:max-h-[88vh]'

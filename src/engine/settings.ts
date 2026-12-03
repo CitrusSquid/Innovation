@@ -26,6 +26,7 @@ export interface AppSettings {
   useOfficialIconNames: boolean;
   debugUnlocked: boolean;
   debugRevealHidden: boolean;
+  debugShowFullChronicle: boolean;
   debugShowAiDecisions: boolean;
 }
 
@@ -45,6 +46,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   useOfficialIconNames: false,
   debugUnlocked: false,
   debugRevealHidden: false,
+  debugShowFullChronicle: false,
   debugShowAiDecisions: false,
 };
 
@@ -124,6 +126,10 @@ export function loadSettings(): AppSettings {
         typeof parsed.debugRevealHidden === 'boolean'
           ? parsed.debugRevealHidden
           : DEFAULT_SETTINGS.debugRevealHidden,
+      debugShowFullChronicle:
+        typeof parsed.debugShowFullChronicle === 'boolean'
+          ? parsed.debugShowFullChronicle
+          : DEFAULT_SETTINGS.debugShowFullChronicle,
       debugShowAiDecisions:
         typeof parsed.debugShowAiDecisions === 'boolean'
           ? parsed.debugShowAiDecisions

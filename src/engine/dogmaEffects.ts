@@ -3,6 +3,9 @@ import { resolvePromptAges3to5, startDogmaStepAges3to5 } from './dogmaAges3to5';
 import { resolvePromptAges6to8, startDogmaStepAges6to8 } from './dogmaAges6to8';
 import { resolvePromptAges9to11, startDogmaStepAges9to11 } from './dogmaAges9to11';
 import {
+  buildViewerMessagesForParticipants,
+  formatCardListFull,
+  formatDrawnLabel,
   logStep,
   makePromptId,
   parseSplayDirectionFromText,
@@ -129,12 +132,18 @@ function continueOarsDemandLoop(
       ctx.subState = null;
       return 'gameover';
     }
+    const actName = getPlayer(state, ctx.activatingPlayerId).name;
+    const privateMsg = `Transferred ${transferred.name} [${transferred.age}] to ${actName}'s score pile and drew [${drawRes.drawnFromAge}].`;
     logStep(
       state,
       ctx,
       execPlayer.id,
       true,
-      `Transferred ${transferred.name} [${transferred.age}] to ${getPlayer(state, ctx.activatingPlayerId).name}'s score pile and drew [${drawRes.drawnFromAge}].`
+      `Transferred [${transferred.age}] to ${actName}'s score pile and drew [${drawRes.drawnFromAge}].`,
+      {
+        fullMessage: `Transferred ${transferred.name} [${transferred.age}] to ${actName}'s score pile and drew ${formatDrawnLabel(drawRes)}.`,
+        viewerMessages: buildViewerMessagesForParticipants([execPlayer.id, ctx.activatingPlayerId], privateMsg),
+      }
     );
   }
   return 'gameover';
@@ -166,6 +175,7 @@ export function startDogmaStep(
         const maxAge = Math.max(...execPlayer.hand.map((c) => c.age));
         const highest = execPlayer.hand.filter((c) => c.age === maxAge);
         if (highest.length === 1) {
+          const actName = getPlayer(state, ctx.activatingPlayerId).name;
           const moved = transferCardFromHandToZone(
             state,
             execPlayer.id,
@@ -173,16 +183,25 @@ export function startDogmaStep(
             ctx.activatingPlayerId,
             highest[0].instanceId
           );
+          const privateMsg = `Drew [${drawRes.drawnFromAge}] and transferred highest card (${moved.name} [${moved.age}]) to ${actName}.`;
           logStep(
             state,
             ctx,
             execPlayer.id,
             true,
-            `Drew [${drawRes.drawnFromAge}] and transferred highest card (${moved.name} [${moved.age}]) to ${getPlayer(state, ctx.activatingPlayerId).name}.`
+            `Drew [${drawRes.drawnFromAge}] and transferred highest card ([${moved.age}]) to ${actName}.`,
+            {
+              fullMessage: `Drew ${formatDrawnLabel(drawRes)} and transferred highest card (${moved.name} [${moved.age}]) to ${actName}.`,
+              viewerMessages: buildViewerMessagesForParticipants([execPlayer.id, ctx.activatingPlayerId], privateMsg),
+            }
           );
           return 'completed';
         }
-        ctx.subState = { phase: 'archery_pick', chosenValue: drawRes.drawnFromAge ?? 1 };
+        ctx.subState = {
+          phase: 'archery_pick',
+          chosenValue: drawRes.drawnFromAge ?? 1,
+          drawnCardLabel: formatDrawnLabel(drawRes),
+        };
         state.pendingPrompts.push({
           id: makePromptId(state, ctx, 'archery', execPlayer.id),
           kind: 'choose_cards',
@@ -230,6 +249,7 @@ export function startDogmaStep(
       let scored = 0;
       let stepNumber = 0;
       const scoredAges: number[] = [];
+      const scoredCards: CardInstance[] = [];
       let keptCard: CardInstance | null = null;
       while (state.phase !== 'gameover') {
         const drawRes = drawCardFromAge(state, execPlayer.id, 1, 'reveal_hand');
@@ -242,6 +262,7 @@ export function startDogmaStep(
           scoreCardInstance(state, execPlayer.id, card);
           scored += 1;
           scoredAges.push(card.age);
+          scoredCards.push(card);
           recordRepeatDrawStep(state, {
             actorId: execPlayer.id,
             actorName: execPlayer.name,
@@ -272,7 +293,12 @@ export function startDogmaStep(
       const parts: string[] = [];
       if (scored > 0) parts.push(`revealed & scored ${scored} card(s) with Tower (${scoredAges.map((a) => `[${a}]`).join(', ')})`);
       if (keptCard) parts.push(`revealed ${keptCard.name} [${keptCard.age}] (no Tower; kept in hand)`);
-      logStep(state, ctx, execPlayer.id, isDemand, parts.join('; ') || 'No cards left to draw.');
+      const fullParts: string[] = [];
+      if (scored > 0) fullParts.push(`revealed & scored ${scored} card(s) with Tower (${formatCardListFull(scoredCards)})`);
+      if (keptCard) fullParts.push(`revealed ${keptCard.name} [${keptCard.age}] (no Tower; kept in hand)`);
+      logStep(state, ctx, execPlayer.id, isDemand, parts.join('; ') || 'No cards left to draw.', {
+        fullMessage: fullParts.join('; ') || 'No cards left to draw.',
+      });
       return 'completed';
     }
 
@@ -290,7 +316,9 @@ export function startDogmaStep(
       if (drawRes.gameEnded) return 'gameover';
       if (drawRes.card) {
         recordChange(ctx, execPlayer.id, isDemand, true);
-        logStep(state, ctx, execPlayer.id, isDemand, `Drew [${drawRes.drawnFromAge}] (no cards transferred on demand).`);
+        logStep(state, ctx, execPlayer.id, isDemand, `Drew [${drawRes.drawnFromAge}] (no cards transferred on demand).`, {
+          fullMessage: `Drew ${formatDrawnLabel(drawRes)} (no cards transferred on demand).`,
+        });
       }
       return 'completed';
     }
@@ -324,7 +352,9 @@ export function startDogmaStep(
         const drawRes = drawCardFromAge(state, execPlayer.id, 1, 'hand');
         if (drawRes.gameEnded) return 'gameover';
         recordChange(ctx, execPlayer.id, isDemand, Boolean(drawRes.card));
-        logStep(state, ctx, execPlayer.id, isDemand, `Hand empty (no meld); drew [${drawRes.drawnFromAge}].`);
+        logStep(state, ctx, execPlayer.id, isDemand, `Hand empty (no meld); drew [${drawRes.drawnFromAge}].`, {
+          fullMessage: `Hand empty (no meld); drew ${formatDrawnLabel(drawRes)}.`,
+        });
         return 'completed';
       }
       const minAge = Math.min(...execPlayer.hand.map((c) => c.age));
@@ -340,7 +370,10 @@ export function startDogmaStep(
           ctx,
           execPlayer.id,
           isDemand,
-          `Melded lowest card (${card.name} [${card.age}]) and drew [${drawRes.drawnFromAge}].`
+          `Melded lowest card (${card.name} [${card.age}]) and drew [${drawRes.drawnFromAge}].`,
+          {
+            fullMessage: `Melded lowest card (${card.name} [${card.age}]) and drew ${formatDrawnLabel(drawRes)}.`,
+          }
         );
         return 'completed';
       }
@@ -444,10 +477,12 @@ export function startDogmaStep(
         return 'completed';
       }
       const scoredAges: number[] = [];
+      const scoredCards: CardInstance[] = [];
       for (let i = 0; i < exclusive.length; i++) {
         const drawRes = drawCardFromAge(state, execPlayer.id, 1, 'score');
         if (drawRes.gameEnded) return 'gameover';
         if (drawRes.drawnFromAge) scoredAges.push(drawRes.drawnFromAge);
+        if (drawRes.card) scoredCards.push(drawRes.card);
       }
       recordChange(ctx, execPlayer.id, isDemand, scoredAges.length > 0);
       logStep(
@@ -455,7 +490,10 @@ export function startDogmaStep(
         ctx,
         execPlayer.id,
         isDemand,
-        `Scored ${scoredAges.length} card(s) (${scoredAges.map((a) => `[${a}]`).join(', ')}) for exclusive colors (${exclusive.join(', ')}).`
+        `Scored ${scoredAges.length} card(s) (${scoredAges.map((a) => `[${a}]`).join(', ')}) for exclusive colors (${exclusive.join(', ')}).`,
+        {
+          fullMessage: `Scored ${scoredCards.length} card(s) (${formatCardListFull(scoredCards)}) for exclusive colors (${exclusive.join(', ')}).`,
+        }
       );
       return 'completed';
     }
@@ -480,10 +518,12 @@ export function startDogmaStep(
     // (1) THE WHEEL [Green] B009
     case 'B009': {
       const drawn: number[] = [];
+      const drawnCards: CardInstance[] = [];
       for (let i = 0; i < 2; i++) {
         const drawRes = drawCardFromAge(state, execPlayer.id, 1, 'hand');
         if (drawRes.gameEnded) return 'gameover';
         if (drawRes.drawnFromAge) drawn.push(drawRes.drawnFromAge);
+        if (drawRes.card) drawnCards.push(drawRes.card);
       }
       recordChange(ctx, execPlayer.id, isDemand, drawn.length > 0);
       logStep(
@@ -491,7 +531,10 @@ export function startDogmaStep(
         ctx,
         execPlayer.id,
         isDemand,
-        `Drew ${drawn.length} card(s) (${drawn.map((a) => `[${a}]`).join(', ')}).`
+        `Drew ${drawn.length} card(s) (${drawn.map((a) => `[${a}]`).join(', ')}).`,
+        {
+          fullMessage: `Drew ${drawnCards.length} card(s) (${formatCardListFull(drawnCards)}).`,
+        }
       );
       return 'completed';
     }
@@ -524,7 +567,9 @@ export function startDogmaStep(
       if (drawRes.gameEnded) return 'gameover';
       if (drawRes.drawnFromAge) {
         recordChange(ctx, execPlayer.id, isDemand, true);
-        logStep(state, ctx, execPlayer.id, isDemand, `Drew [${drawRes.drawnFromAge}].`);
+        logStep(state, ctx, execPlayer.id, isDemand, `Drew [${drawRes.drawnFromAge}].`, {
+          fullMessage: `Drew ${formatDrawnLabel(drawRes)}.`,
+        });
       }
       return 'completed';
     }
@@ -580,7 +625,9 @@ export function startDogmaStep(
       if (drawRes.gameEnded) return 'gameover';
       if (drawRes.drawnFromAge) {
         recordChange(ctx, execPlayer.id, isDemand, true);
-        logStep(state, ctx, execPlayer.id, isDemand, `Drew [${drawRes.drawnFromAge}].`);
+        logStep(state, ctx, execPlayer.id, isDemand, `Drew [${drawRes.drawnFromAge}].`, {
+          fullMessage: `Drew ${formatDrawnLabel(drawRes)}.`,
+        });
       }
       return 'completed';
     }
@@ -609,12 +656,16 @@ export function startDogmaStep(
         );
         const drawRes = drawCardFromAge(state, execPlayer.id, 1, 'hand');
         if (drawRes.gameEnded) return 'gameover';
+        const actName = getPlayer(state, ctx.activatingPlayerId).name;
         logStep(
           state,
           ctx,
           execPlayer.id,
           true,
-          `Transferred top ${target.name} to ${getPlayer(state, ctx.activatingPlayerId).name}'s board and drew [${drawRes.drawnFromAge}].`
+          `Transferred top ${target.name} to ${actName}'s board and drew [${drawRes.drawnFromAge}].`,
+          {
+            fullMessage: `Transferred top ${target.name} to ${actName}'s board and drew ${formatDrawnLabel(drawRes)}.`,
+          }
         );
         return 'completed';
       }
@@ -675,7 +726,10 @@ export function startDogmaStep(
           ctx,
           execPlayer.id,
           isDemand,
-          `Revealed & melded ${card.name} [${card.age}] (${card.color} matched board) and drew [${draw2.drawnFromAge}].`
+          `Revealed & melded ${card.name} [${card.age}] (${card.color} matched board) and drew [${draw2.drawnFromAge}].`,
+          {
+            fullMessage: `Revealed & melded ${card.name} [${card.age}] (${card.color} matched board) and drew ${formatDrawnLabel(draw2)}.`,
+          }
         );
       } else {
         logStep(
@@ -693,7 +747,7 @@ export function startDogmaStep(
     case 'B016': {
       if (ability.index === 1) {
         if (execPlayer.hand.length <= 2) {
-          const moved: string[] = [];
+          const moved: CardInstance[] = [];
           while (execPlayer.hand.length > 0) {
             const c = transferCardFromHandToZone(
               state,
@@ -702,16 +756,24 @@ export function startDogmaStep(
               ctx.activatingPlayerId,
               execPlayer.hand[0].instanceId
             );
-            moved.push(`${c.name} [${c.age}]`);
+            moved.push(c);
           }
           const drawRes = drawCardFromAge(state, execPlayer.id, 2, 'hand');
           if (drawRes.gameEnded) return 'gameover';
+          const actName = getPlayer(state, ctx.activatingPlayerId).name;
+          const publicMoved = moved.length > 0 ? ` (${moved.map((c) => `[${c.age}]`).join(', ')})` : '';
+          const fullMoved = moved.length > 0 ? ` (${formatCardListFull(moved)})` : '';
+          const privateMsg = `Transferred ${moved.length} card(s)${fullMoved} to ${actName} and drew [${drawRes.drawnFromAge}].`;
           logStep(
             state,
             ctx,
             execPlayer.id,
             true,
-            `Transferred ${moved.length} card(s) to ${getPlayer(state, ctx.activatingPlayerId).name} and drew [${drawRes.drawnFromAge}].`
+            `Transferred ${moved.length} card(s)${publicMoved} to ${actName} and drew [${drawRes.drawnFromAge}].`,
+            {
+              fullMessage: `Transferred ${moved.length} card(s)${fullMoved} to ${actName} and drew ${formatDrawnLabel(drawRes)}.`,
+              viewerMessages: buildViewerMessagesForParticipants([execPlayer.id, ctx.activatingPlayerId], privateMsg),
+            }
           );
           return 'completed';
         }
@@ -825,10 +887,12 @@ export function startDogmaStep(
           return 'completed';
         }
         const drawn: number[] = [];
+        const drawnCards: CardInstance[] = [];
         for (let i = 0; i < leafColorCount; i++) {
           const drawRes = drawCardFromAge(state, execPlayer.id, 2, 'hand');
           if (drawRes.gameEnded) return 'gameover';
           if (drawRes.drawnFromAge) drawn.push(drawRes.drawnFromAge);
+          if (drawRes.card) drawnCards.push(drawRes.card);
         }
         recordChange(ctx, execPlayer.id, isDemand, drawn.length > 0);
         logStep(
@@ -836,7 +900,10 @@ export function startDogmaStep(
           ctx,
           execPlayer.id,
           isDemand,
-          `Drew ${drawn.length} card(s) (${drawn.map((a) => `[${a}]`).join(', ')}) for ${leafColorCount} color(s) with Leaf.`
+          `Drew ${drawn.length} card(s) (${drawn.map((a) => `[${a}]`).join(', ')}) for ${leafColorCount} color(s) with Leaf.`,
+          {
+            fullMessage: `Drew ${drawnCards.length} card(s) (${formatCardListFull(drawnCards)}) for ${leafColorCount} color(s) with Leaf.`,
+          }
         );
         return 'completed';
       }
@@ -902,12 +969,18 @@ export function startDogmaStep(
             ones[0].instanceId
           );
           recordDemandTransfer(ctx, 1);
+          const actName = getPlayer(state, ctx.activatingPlayerId).name;
+          const fullMsg = `Transferred ${moved.name} [1] to ${actName}'s score pile.`;
           logStep(
             state,
             ctx,
             execPlayer.id,
             true,
-            `Transferred ${moved.name} [1] to ${getPlayer(state, ctx.activatingPlayerId).name}'s score pile.`
+            `Transferred [${moved.age}] to ${actName}'s score pile.`,
+            {
+              fullMessage: fullMsg,
+              viewerMessages: buildViewerMessagesForParticipants([execPlayer.id, ctx.activatingPlayerId], fullMsg),
+            }
           );
           return 'completed';
         }
@@ -934,7 +1007,9 @@ export function startDogmaStep(
       if (drawRes.gameEnded) return 'gameover';
       if (drawRes.drawnFromAge) {
         recordChange(ctx, execPlayer.id, isDemand, true);
-        logStep(state, ctx, execPlayer.id, isDemand, `Drew and scored [${drawRes.drawnFromAge}].`);
+        logStep(state, ctx, execPlayer.id, isDemand, `Drew and scored [${drawRes.drawnFromAge}].`, {
+          fullMessage: `Drew and scored ${formatDrawnLabel(drawRes)}.`,
+        });
       }
       return 'completed';
     }
@@ -943,10 +1018,12 @@ export function startDogmaStep(
     case 'B022': {
       if (execPlayer.scorePile.length > execPlayer.hand.length) {
         const drawn: number[] = [];
+        const drawnCards: CardInstance[] = [];
         for (let i = 0; i < 2; i++) {
           const drawRes = drawCardFromAge(state, execPlayer.id, 3, 'hand');
           if (drawRes.gameEnded) return 'gameover';
           if (drawRes.drawnFromAge) drawn.push(drawRes.drawnFromAge);
+          if (drawRes.card) drawnCards.push(drawRes.card);
         }
         recordChange(ctx, execPlayer.id, isDemand, drawn.length > 0);
         logStep(
@@ -954,7 +1031,10 @@ export function startDogmaStep(
           ctx,
           execPlayer.id,
           isDemand,
-          `Score count (${execPlayer.scorePile.length}) > Hand (${execPlayer.hand.length - drawn.length}); drew ${drawn.map((a) => `[${a}]`).join(', ')}.`
+          `Score count (${execPlayer.scorePile.length}) > Hand (${execPlayer.hand.length - drawn.length}); drew ${drawn.map((a) => `[${a}]`).join(', ')}.`,
+          {
+            fullMessage: `Score count (${execPlayer.scorePile.length}) > Hand (${execPlayer.hand.length - drawnCards.length}); drew ${formatCardListFull(drawnCards)}.`,
+          }
         );
       } else {
         logStep(
@@ -1201,12 +1281,20 @@ export function resolveDogmaPromptAnswer(
         ctx.activatingPlayerId,
         selectedIds[0]
       );
+      const actName = getPlayer(state, ctx.activatingPlayerId).name;
+      const drawnAgeLabel = `[${prevSubState?.chosenValue ?? 1}]`;
+      const drawnFullLabel = prevSubState?.drawnCardLabel ?? drawnAgeLabel;
+      const privateMsg = `Drew ${drawnAgeLabel} and transferred highest card (${moved.name} [${moved.age}]) to ${actName}.`;
       logStep(
         state,
         ctx,
         execPlayer.id,
         true,
-        `Drew [${prevSubState?.chosenValue ?? 1}] and transferred highest card (${moved.name} [${moved.age}]) to ${getPlayer(state, ctx.activatingPlayerId).name}.`
+        `Drew ${drawnAgeLabel} and transferred highest card ([${moved.age}]) to ${actName}.`,
+        {
+          fullMessage: `Drew ${drawnFullLabel} and transferred highest card (${moved.name} [${moved.age}]) to ${actName}.`,
+          viewerMessages: buildViewerMessagesForParticipants([execPlayer.id, ctx.activatingPlayerId], privateMsg),
+        }
       );
       return 'completed';
     }
@@ -1234,12 +1322,18 @@ export function resolveDogmaPromptAnswer(
       recordDemandTransfer(ctx, ability.index);
       const drawRes = drawCardFromAge(state, execPlayer.id, 1, 'hand');
       if (drawRes.gameEnded) return 'gameover';
+      const actName = getPlayer(state, ctx.activatingPlayerId).name;
+      const privateMsg = `Transferred ${transferred.name} [${transferred.age}] to ${actName}'s score pile and drew [${drawRes.drawnFromAge}].`;
       logStep(
         state,
         ctx,
         execPlayer.id,
         true,
-        `Transferred ${transferred.name} [${transferred.age}] to ${getPlayer(state, ctx.activatingPlayerId).name}'s score pile and drew [${drawRes.drawnFromAge}].`
+        `Transferred [${transferred.age}] to ${actName}'s score pile and drew [${drawRes.drawnFromAge}].`,
+        {
+          fullMessage: `Transferred ${transferred.name} [${transferred.age}] to ${actName}'s score pile and drew ${formatDrawnLabel(drawRes)}.`,
+          viewerMessages: buildViewerMessagesForParticipants([execPlayer.id, ctx.activatingPlayerId], privateMsg),
+        }
       );
       return continueOarsDemandLoop(state, ctx, execPlayer, ability);
     }
@@ -1259,7 +1353,14 @@ export function resolveDogmaPromptAnswer(
         ctx,
         execPlayer.id,
         isDemand,
-        `Returned ${card.name} [${card.age}] and scored [${drawRes.drawnFromAge}].`
+        `Returned [${card.age}] and scored [${drawRes.drawnFromAge}].`,
+        {
+          fullMessage: `Returned ${card.name} [${card.age}] and scored ${formatDrawnLabel(drawRes)}.`,
+          viewerMessages: buildViewerMessagesForParticipants(
+            [execPlayer.id],
+            `Returned ${card.name} [${card.age}] and scored [${drawRes.drawnFromAge}].`
+          ),
+        }
       );
       return 'completed';
     }
@@ -1275,7 +1376,10 @@ export function resolveDogmaPromptAnswer(
         ctx,
         execPlayer.id,
         isDemand,
-        `Melded ${card.name} [${card.age}] and drew [${drawRes.drawnFromAge}].`
+        `Melded ${card.name} [${card.age}] and drew [${drawRes.drawnFromAge}].`,
+        {
+          fullMessage: `Melded ${card.name} [${card.age}] and drew ${formatDrawnLabel(drawRes)}.`,
+        }
       );
       return 'completed';
     }
@@ -1309,21 +1413,30 @@ export function resolveDogmaPromptAnswer(
         logStep(state, ctx, execPlayer.id, isDemand, 'Declined to return any cards.');
         return 'completed';
       }
-      const returnedNames: string[] = [];
+      const returnedCards: CardInstance[] = [];
       for (const cid of selectedIds) {
         const card = removeCardFromHand(execPlayer, cid);
         returnCardInstance(state, card);
-        returnedNames.push(`${card.name} [${card.age}]`);
+        returnedCards.push(card);
       }
       recordChange(ctx, execPlayer.id, isDemand, true);
       const drawRes = drawCardFromAge(state, execPlayer.id, selectedIds.length, 'score');
       if (drawRes.gameEnded) return 'gameover';
+      const retPublic = returnedCards.map((c) => `[${c.age}]`).join(', ');
+      const retFull = formatCardListFull(returnedCards);
       logStep(
         state,
         ctx,
         execPlayer.id,
         isDemand,
-        `Returned ${returnedNames.join(', ')} and scored [${drawRes.drawnFromAge}].`
+        `Returned ${retPublic} and scored [${drawRes.drawnFromAge}].`,
+        {
+          fullMessage: `Returned ${retFull} and scored ${formatDrawnLabel(drawRes)}.`,
+          viewerMessages: buildViewerMessagesForParticipants(
+            [execPlayer.id],
+            `Returned ${retFull} and scored [${drawRes.drawnFromAge}].`
+          ),
+        }
       );
       return 'completed';
     }
@@ -1333,19 +1446,30 @@ export function resolveDogmaPromptAnswer(
         logStep(state, ctx, execPlayer.id, isDemand, 'Declined to return 3 cards.');
         return 'completed';
       }
+      const returnedCards: CardInstance[] = [];
       for (const cid of selectedIds) {
         const card = removeCardFromHand(execPlayer, cid);
         returnCardInstance(state, card);
+        returnedCards.push(card);
       }
       recordChange(ctx, execPlayer.id, isDemand, true);
       const drawRes = drawCardFromAge(state, execPlayer.id, 3, 'meld');
       if (drawRes.gameEnded) return 'gameover';
+      const retFull = formatCardListFull(returnedCards);
+      const retPublic = returnedCards.map((c) => `[${c.age}]`).join(', ');
       logStep(
         state,
         ctx,
         execPlayer.id,
         isDemand,
-        `Returned 3 cards and drew & melded ${drawRes.card?.name ?? '[3]'} [${drawRes.drawnFromAge}].`
+        `Returned 3 cards (${retPublic}) and drew & melded ${drawRes.card?.name ?? '[3]'} [${drawRes.drawnFromAge}].`,
+        {
+          fullMessage: `Returned 3 cards (${retFull}) and drew & melded ${formatDrawnLabel(drawRes)}.`,
+          viewerMessages: buildViewerMessagesForParticipants(
+            [execPlayer.id],
+            `Returned 3 cards (${retFull}) and drew & melded ${drawRes.card?.name ?? '[3]'} [${drawRes.drawnFromAge}].`
+          ),
+        }
       );
       return 'completed';
     }
@@ -1359,17 +1483,27 @@ export function resolveDogmaPromptAnswer(
       returnCardInstance(state, card);
       recordChange(ctx, execPlayer.id, isDemand, true);
       const drawn: number[] = [];
+      const drawnCards: CardInstance[] = [];
       for (let i = 0; i < 3; i++) {
         const drawRes = drawCardFromAge(state, execPlayer.id, 1, 'hand');
         if (drawRes.gameEnded) return 'gameover';
         if (drawRes.drawnFromAge) drawn.push(drawRes.drawnFromAge);
+        if (drawRes.card) drawnCards.push(drawRes.card);
       }
+      const drawnPublic = drawn.map((a) => `[${a}]`).join(', ');
       logStep(
         state,
         ctx,
         execPlayer.id,
         isDemand,
-        `Returned ${card.name} [3] and drew ${drawn.map((a) => `[${a}]`).join(', ')}.`
+        `Returned [${card.age}] and drew ${drawnPublic}.`,
+        {
+          fullMessage: `Returned ${card.name} [3] and drew ${formatCardListFull(drawnCards)}.`,
+          viewerMessages: buildViewerMessagesForParticipants(
+            [execPlayer.id],
+            `Returned ${card.name} [3] and drew ${drawnPublic}.`
+          ),
+        }
       );
       return 'completed';
     }
@@ -1386,12 +1520,16 @@ export function resolveDogmaPromptAnswer(
       );
       const drawRes = drawCardFromAge(state, execPlayer.id, 1, 'hand');
       if (drawRes.gameEnded) return 'gameover';
+      const actName = getPlayer(state, ctx.activatingPlayerId).name;
       logStep(
         state,
         ctx,
         execPlayer.id,
         true,
-        `Transferred top ${target.name} to ${getPlayer(state, ctx.activatingPlayerId).name}'s board and drew [${drawRes.drawnFromAge}].`
+        `Transferred top ${target.name} to ${actName}'s board and drew [${drawRes.drawnFromAge}].`,
+        {
+          fullMessage: `Transferred top ${target.name} to ${actName}'s board and drew ${formatDrawnLabel(drawRes)}.`,
+        }
       );
       return 'completed';
     }
@@ -1447,7 +1585,7 @@ export function resolveDogmaPromptAnswer(
     }
 
     case 'construction_transfer': {
-      const moved: string[] = [];
+      const moved: CardInstance[] = [];
       for (const cid of selectedIds) {
         const c = transferCardFromHandToZone(
           state,
@@ -1456,16 +1594,24 @@ export function resolveDogmaPromptAnswer(
           ctx.activatingPlayerId,
           cid
         );
-        moved.push(`${c.name} [${c.age}]`);
+        moved.push(c);
       }
       const drawRes = drawCardFromAge(state, execPlayer.id, 2, 'hand');
       if (drawRes.gameEnded) return 'gameover';
+      const actName = getPlayer(state, ctx.activatingPlayerId).name;
+      const publicMoved = moved.length > 0 ? ` (${moved.map((c) => `[${c.age}]`).join(', ')})` : '';
+      const fullMoved = moved.length > 0 ? ` (${formatCardListFull(moved)})` : '';
+      const privateMsg = `Transferred ${moved.length} card(s)${fullMoved} to ${actName} and drew [${drawRes.drawnFromAge}].`;
       logStep(
         state,
         ctx,
         execPlayer.id,
         true,
-        `Transferred ${moved.length} card(s) to ${getPlayer(state, ctx.activatingPlayerId).name} and drew [${drawRes.drawnFromAge}].`
+        `Transferred ${moved.length} card(s)${publicMoved} to ${actName} and drew [${drawRes.drawnFromAge}].`,
+        {
+          fullMessage: `Transferred ${moved.length} card(s)${fullMoved} to ${actName} and drew ${formatDrawnLabel(drawRes)}.`,
+          viewerMessages: buildViewerMessagesForParticipants([execPlayer.id, ctx.activatingPlayerId], privateMsg),
+        }
       );
       return 'completed';
     }
@@ -1576,9 +1722,11 @@ export function resolveDogmaPromptAnswer(
       }
       if (action.selectedOptionId === 'exchange') {
         const maxHand = execPlayer.hand.length > 0 ? Math.max(...execPlayer.hand.map((c) => c.age)) : 0;
-        const highHandIds = execPlayer.hand.filter((c) => c.age === maxHand).map((c) => c.instanceId);
+        const highHandCards = execPlayer.hand.filter((c) => c.age === maxHand);
+        const highHandIds = highHandCards.map((c) => c.instanceId);
         const maxScore = execPlayer.scorePile.length > 0 ? Math.max(...execPlayer.scorePile.map((c) => c.age)) : 0;
-        const highScoreIds = execPlayer.scorePile.filter((c) => c.age === maxScore).map((c) => c.instanceId);
+        const highScoreCards = execPlayer.scorePile.filter((c) => c.age === maxScore);
+        const highScoreIds = highScoreCards.map((c) => c.instanceId);
 
         if (highHandIds.length + highScoreIds.length === 0) {
           logStep(state, ctx, execPlayer.id, isDemand, 'Exchanged 0 cards (Hand & Score empty).');
@@ -1592,12 +1740,17 @@ export function resolveDogmaPromptAnswer(
           highScoreIds
         );
         recordChange(ctx, execPlayer.id, isDemand, true);
+        const detailedMsg = `Exchanged highest hand (${highHandCards.length > 0 ? formatCardListFull(highHandCards) : 'none'}) with highest score (${highScoreCards.length > 0 ? formatCardListFull(highScoreCards) : 'none'}).`;
         logStep(
           state,
           ctx,
           execPlayer.id,
           isDemand,
-          `Exchanged ${highHandIds.length} highest hand card(s) [${maxHand || '-'}] with ${highScoreIds.length} highest score card(s) [${maxScore || '-'}].`
+          `Exchanged ${highHandIds.length} highest hand card(s) [${maxHand || '-'}] with ${highScoreIds.length} highest score card(s) [${maxScore || '-'}].`,
+          {
+            fullMessage: detailedMsg,
+            viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], detailedMsg),
+          }
         );
         return 'completed';
       }
@@ -1622,24 +1775,36 @@ export function resolveDogmaPromptAnswer(
         return 'completed';
       }
       const distinctAges = new Set<number>();
+      const returnedCards: CardInstance[] = [];
       for (const cid of selectedIds) {
         const card = removeCardFromHand(execPlayer, cid);
         distinctAges.add(card.age);
+        returnedCards.push(card);
         returnCardInstance(state, card);
       }
       recordChange(ctx, execPlayer.id, isDemand, true);
       const drawn: number[] = [];
+      const drawnCards: CardInstance[] = [];
       for (let i = 0; i < distinctAges.size; i++) {
         const drawRes = drawCardFromAge(state, execPlayer.id, 2, 'score');
         if (drawRes.gameEnded) return 'gameover';
         if (drawRes.drawnFromAge) drawn.push(drawRes.drawnFromAge);
+        if (drawRes.card) drawnCards.push(drawRes.card);
       }
+      const drawnAges = drawn.map((a) => `[${a}]`).join(', ');
       logStep(
         state,
         ctx,
         execPlayer.id,
         isDemand,
-        `Returned ${selectedIds.length} card(s) (${distinctAges.size} distinct value(s)) and scored ${drawn.map((a) => `[${a}]`).join(', ')}.`
+        `Returned ${returnedCards.length} card(s) (${returnedCards.map((c) => `[${c.age}]`).join(', ')}; ${distinctAges.size} distinct value(s)) and scored ${drawnAges}.`,
+        {
+          fullMessage: `Returned ${formatCardListFull(returnedCards)} (${distinctAges.size} distinct value(s)) and scored ${formatCardListFull(drawnCards)}.`,
+          viewerMessages: buildViewerMessagesForParticipants(
+            [execPlayer.id],
+            `Returned ${formatCardListFull(returnedCards)} (${distinctAges.size} distinct value(s)) and scored ${drawnAges}.`
+          ),
+        }
       );
       return 'completed';
     }
@@ -1652,12 +1817,18 @@ export function resolveDogmaPromptAnswer(
         selectedIds[0]
       );
       recordDemandTransfer(ctx, ability.index);
+      const actName = getPlayer(state, ctx.activatingPlayerId).name;
+      const fullMsg = `Transferred ${moved.name} [1] to ${actName}'s score pile.`;
       logStep(
         state,
         ctx,
         execPlayer.id,
         true,
-        `Transferred ${moved.name} [1] to ${getPlayer(state, ctx.activatingPlayerId).name}'s score pile.`
+        `Transferred [${moved.age}] to ${actName}'s score pile.`,
+        {
+          fullMessage: fullMsg,
+          viewerMessages: buildViewerMessagesForParticipants([execPlayer.id, ctx.activatingPlayerId], fullMsg),
+        }
       );
       return 'completed';
     }
@@ -1677,7 +1848,14 @@ export function resolveDogmaPromptAnswer(
         ctx,
         execPlayer.id,
         isDemand,
-        `Returned ${card.name} [${card.age}] and drew & melded ${drawRes.card?.name ?? ''} [${drawRes.drawnFromAge}].`
+        `Returned [${card.age}] and drew & melded ${drawRes.card?.name ?? ''} [${drawRes.drawnFromAge}].`,
+        {
+          fullMessage: `Returned ${card.name} [${card.age}] and drew & melded ${formatDrawnLabel(drawRes)}.`,
+          viewerMessages: buildViewerMessagesForParticipants(
+            [execPlayer.id],
+            `Returned ${card.name} [${card.age}] and drew & melded ${drawRes.card?.name ?? ''} [${drawRes.drawnFromAge}].`
+          ),
+        }
       );
       return 'completed';
     }
@@ -1715,7 +1893,13 @@ export function resolveDogmaPromptAnswer(
       const card = removeCardFromHand(execPlayer, selectedIds[0]);
       scoreCardInstance(state, execPlayer.id, card);
       recordChange(ctx, execPlayer.id, isDemand, true);
-      logStep(state, ctx, execPlayer.id, isDemand, `Scored ${card.name} [${card.age}] from hand.`);
+      logStep(state, ctx, execPlayer.id, isDemand, `Scored [${card.age}] from hand.`, {
+        fullMessage: `Scored ${card.name} [${card.age}] from hand.`,
+        viewerMessages: buildViewerMessagesForParticipants(
+          [execPlayer.id],
+          `Scored ${card.name} [${card.age}] from hand.`
+        ),
+      });
       return 'completed';
     }
 

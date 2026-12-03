@@ -148,12 +148,20 @@ export interface TurnLogGroup {
 
 export function groupLogEntries(
   log: ReadonlyArray<ActionLogEntry>,
-  newestFirst = true
+  newestFirst = true,
+  options?: { useFullChronicle?: boolean; viewerId?: string }
 ): TurnLogGroup[] {
+  const useFull = options?.useFullChronicle ?? false;
+  const filtered = useFull ? log : log.filter((entry) => !entry.fullOnly);
   const byParent = new Map<string, ActionLogEntry[]>();
   const topLevelEntries: ActionLogEntry[] = [];
 
-  for (const entry of log) {
+  for (const rawEntry of filtered) {
+    const resolvedMessage = useFull
+      ? (rawEntry.fullMessage ?? rawEntry.message)
+      : ((options?.viewerId ? rawEntry.viewerMessages?.[options.viewerId] : undefined) ?? rawEntry.message);
+    const entry =
+      resolvedMessage === rawEntry.message ? rawEntry : { ...rawEntry, message: resolvedMessage };
     if (entry.parentLogId) {
       const children = byParent.get(entry.parentLogId) ?? [];
       children.push(entry);
@@ -216,6 +224,7 @@ export function formatMatchChronicleText(params: {
   chronology: ReadonlyArray<MatchChronologyEvent>;
   log: ReadonlyArray<ActionLogEntry>;
   useOfficialIconNames?: boolean;
+  useFullChronicle?: boolean;
 }): string {
   const {
     summary,
@@ -227,6 +236,7 @@ export function formatMatchChronicleText(params: {
     chronology,
     log,
     useOfficialIconNames = false,
+    useFullChronicle = true,
   } = params;
   const variantLabel = variant === '1v1v1' ? '3p FFA' : variant;
   const lines: string[] = [
@@ -257,7 +267,7 @@ export function formatMatchChronicleText(params: {
   }
 
   lines.push('', 'Turn-by-Turn Chronicle:');
-  const turnGroups = groupLogEntries(log, false);
+  const turnGroups = groupLogEntries(log, false, { useFullChronicle });
   for (const tg of turnGroups) {
     lines.push('');
     lines.push(tg.turn === 0 ? '=== Setup ===' : `=== Turn ${tg.turn} ===`);
@@ -575,6 +585,7 @@ export function flushPendingDogmaNotice(
   options?: {
     excludeSelfExecuteSubEntries?: boolean;
     skipEmitIfOnlyActorId?: string;
+    viewerId?: string;
   }
 ): {
   details: string[] | null;
@@ -590,7 +601,7 @@ export function flushPendingDogmaNotice(
   }
 
   const allSubEntries = nextState.log.filter(
-    (e) => e.parentLogId === tracker.parentLogId && !tracker.shownLogIds.has(e.id)
+    (e) => e.parentLogId === tracker.parentLogId && !tracker.shownLogIds.has(e.id) && !e.fullOnly
   );
   let visibleSubEntries = options?.excludeSelfExecuteSubEntries
     ? allSubEntries.filter((e) => !e.selfExecuteEventId)
@@ -613,7 +624,11 @@ export function flushPendingDogmaNotice(
   }
 
   return {
-    details: shouldEmit ? visibleSubEntries.map((e) => e.message) : null,
+    details: shouldEmit
+      ? visibleSubEntries.map((e) =>
+          (options?.viewerId ? e.viewerMessages?.[options.viewerId] : undefined) ?? e.message
+        )
+      : null,
     done: nextState.activeDogma === null,
   };
 }

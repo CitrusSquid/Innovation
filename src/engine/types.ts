@@ -38,6 +38,8 @@ export type GameVariant = '1v1' | '1v1v1' | '2v2';
 
 export type ControlMode = 'vs_ai' | 'pass_and_play';
 
+export type UndoMode = 'off' | 'fair' | 'full';
+
 export type AIBackend =
   | 'heuristic'
   | 'td'
@@ -235,6 +237,7 @@ export interface DogmaSubState {
   chosenColor?: CardColor;
   chosenColors?: CardColor[];
   chosenIcon?: FunctionalIcon;
+  drawnCardLabel?: string;
   remainingCount?: number;
   tempCards?: CardInstance[];
   targetAge?: Age;
@@ -280,6 +283,9 @@ export interface ActionLogEntry {
   actorName: string;
   actionTag?: string;
   message: string;
+  fullMessage?: string;
+  fullOnly?: boolean;
+  viewerMessages?: Record<string, string>;
   parentLogId?: string;
   selfExecuteEventId?: string;
 }
@@ -373,6 +379,7 @@ export interface GameConfig {
   playerIsAI?: boolean[];
   playerAIBackends?: AIBackend[];
   seed?: number;
+  undoMode?: UndoMode;
   manualEndTurn?: boolean;
   manualEndTurnForAI?: boolean;
   fastSimulation?: boolean;
@@ -384,6 +391,7 @@ export interface GameState {
   rngState: number;
   variant: GameVariant;
   controlMode: ControlMode;
+  undoMode?: UndoMode;
   fastSimulation?: boolean;
   phase: GamePhase;
   turnNumber: number;
@@ -403,6 +411,10 @@ export interface GameState {
   junk: CardInstance[];
   /** Cards legally revealed to all players during the current action/turn */
   revealedCardIds: string[];
+  /** Monotonic counters used for Fair Undo information-gain detection */
+  drawSeq?: number;
+  revealSeq?: number;
+  opponentStepSeq?: number;
   /** Setup choices collected before simultaneous reveal */
   setupSelections: Record<string, string>;
   pendingPrompts: PendingPrompt[];
@@ -458,6 +470,7 @@ export interface PlayerView {
   viewerId: string;
   variant: GameVariant;
   controlMode: ControlMode;
+  undoMode: UndoMode;
   phase: GamePhase;
   turnNumber: number;
   currentPlayerId: string;

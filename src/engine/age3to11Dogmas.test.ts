@@ -1016,7 +1016,14 @@ test('Dogma sub-logs explicitly record draws/melds for Optics, Chemistry, and At
     selectedCardIds: ['B001_p1_s1'],
   });
   assert.ok(
-    rChem.log.some((e) => e.message.includes('Drew & scored [6]') && e.message.includes('returned ARCHERY [1]'))
+    rChem.log.some(
+      (e) =>
+        e.message.includes('Drew & scored [6]') &&
+        e.message.includes('returned [1]') &&
+        !e.message.includes('ARCHERY') &&
+        (e.fullMessage ?? '').includes('returned ARCHERY [1]') &&
+        (e.viewerMessages?.p1 ?? '').includes('returned ARCHERY [1]')
+    )
   );
 
   // B062 Atomic Theory logs splay prompt clearly and records Drew & melded [7]

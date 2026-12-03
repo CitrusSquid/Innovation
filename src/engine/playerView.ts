@@ -1,6 +1,7 @@
 import { getAllSpecialAchievementStatuses } from './keywords';
 import { getHighestTopCardAge, getVisibleIconCounts } from './splay';
 import type {
+  ActionLogEntry,
   Age,
   CardBack,
   CardInstance,
@@ -9,6 +10,25 @@ import type {
   PlayerView,
   PublicPlayerView,
 } from './types';
+
+function projectActionLog(
+  log: ReadonlyArray<ActionLogEntry>,
+  viewerId: string,
+  showFullChronicle: boolean
+): ActionLogEntry[] {
+  if (showFullChronicle) {
+    return log.map(({ fullMessage, viewerMessages: _vm, fullOnly: _fo, ...rest }) => ({
+      ...rest,
+      message: fullMessage ?? rest.message,
+    }));
+  }
+  return log
+    .filter((entry) => !entry.fullOnly)
+    .map(({ fullMessage: _fm, viewerMessages, fullOnly: _fo, ...rest }) => ({
+      ...rest,
+      message: viewerMessages?.[viewerId] ?? rest.message,
+    }));
+}
 import { ALL_AGES, ALL_COLORS } from './constants';
 
 function toBack(card: CardInstance): CardBack {
@@ -67,7 +87,7 @@ function toPublicPlayerView(player: PlayerState, revealHidden: boolean): PublicP
 export function projectPlayerView(
   state: GameState,
   viewerId: string,
-  options?: { revealHidden?: boolean }
+  options?: { revealHidden?: boolean; showFullChronicle?: boolean }
 ): PlayerView {
   const viewer = state.players.find((p) => p.id === viewerId);
   if (!viewer) {
@@ -75,6 +95,7 @@ export function projectPlayerView(
   }
 
   const revealHidden = Boolean(options?.revealHidden);
+  const showFullChronicle = Boolean(options?.showFullChronicle);
 
   const deckCounts = {} as Record<Age, number>;
   for (const age of ALL_AGES) {
@@ -178,6 +199,7 @@ export function projectPlayerView(
     viewerId,
     variant: state.variant,
     controlMode: state.controlMode,
+    undoMode: state.undoMode ?? 'off',
     phase: state.phase,
     turnNumber: state.turnNumber,
     currentPlayerId: currentPlayer.id,
@@ -217,7 +239,7 @@ export function projectPlayerView(
     activeDogmaForViewer,
     waitingOnPlayerId: topPrompt ? topPrompt.playerId : null,
     lastTurnActionsByPlayer,
-    log: state.fastSimulation ? [] : [...state.log],
+    log: state.fastSimulation ? [] : projectActionLog(state.log, viewerId, showFullChronicle),
     victory: state.victory,
   };
 }

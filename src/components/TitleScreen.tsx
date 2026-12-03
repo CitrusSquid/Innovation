@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   HelpCircle,
@@ -14,10 +14,13 @@ import {
   hasTrainedTDWeights,
   type CanonicalAIBackend,
 } from '../engine/tdWeights';
+import { hasHumanOpponents, resolveUndoMode } from '../engine/undo';
+import { loadLastMatchSetup, saveLastMatchSetup } from '../engine/storage';
 import type {
   GameConfig,
   GameState,
   GameVariant,
+  UndoMode,
 } from '../engine/types';
 import { useLongPress } from '../hooks/useLongPress';
 import { usePwaInstall } from '../hooks/usePwaInstall';
@@ -67,13 +70,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const [showPlaySetup, setShowPlaySetup] = useState(false);
   const [showDifficultyInfo, setShowDifficultyInfo] = useState(false);
   const [variant, setVariant] = useState<GameVariant>('1v1');
+  const [initialSetup] = useState(() => loadLastMatchSetup());
+  const [undoMode, setUndoMode] = useState<UndoMode>(() => initialSetup?.undoMode ?? 'off');
   const [playerIsAI, setPlayerIsAI] = useState<[boolean, boolean, boolean, boolean]>(DEFAULT_AI_IS_AI);
   const [playerAIBackends, setPlayerAIBackends] = useState<
     [CanonicalAIBackend, CanonicalAIBackend, CanonicalAIBackend, CanonicalAIBackend]
-  >(DEFAULT_AI_BACKENDS);
+  >(() => initialSetup?.playerAIBackends ?? DEFAULT_AI_BACKENDS);
   const [playerNames, setPlayerNames] = useState<[string, string, string, string]>(() => {
     const hasWeights = hasTrainedTDWeights('1v1');
-    const effective = DEFAULT_AI_BACKENDS.map((b) =>
+    const baseBackends = initialSetup?.playerAIBackends ?? DEFAULT_AI_BACKENDS;
+    const effective = baseBackends.map((b) =>
       !hasWeights && getAIDifficultyProfile(b).isTD ? 'heuristic' : b
     );
     return pickInitialBotNamesForSeats(effective, DEFAULT_AI_IS_AI, DEFAULT_HUMAN_NAMES);
@@ -174,14 +180,30 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       return resolved;
     });
     const humanCount = aiFlags.filter((x) => !x).length;
+    const resolvedUndo = resolveUndoMode(undoMode, variant, aiFlags);
+    saveLastMatchSetup({
+      undoMode: resolvedUndo,
+      playerAIBackends,
+    });
     onStartGame({
       variant,
       controlMode: humanCount > 1 ? 'pass_and_play' : 'vs_ai',
+      undoMode: resolvedUndo,
       playerNames: names,
       playerIsAI: aiFlags,
       playerAIBackends: backends,
     });
   };
+
+  const activeSeatAiFlags = playerIsAI.slice(0, activeSeatCount);
+  const humanOpponentsPresent = hasHumanOpponents(variant, activeSeatAiFlags);
+  const effectiveUndoMode = resolveUndoMode(undoMode, variant, activeSeatAiFlags);
+
+  useEffect(() => {
+    if (humanOpponentsPresent && undoMode === 'full') {
+      setUndoMode('fair');
+    }
+  }, [humanOpponentsPresent, undoMode]);
 
   const getSeatLabel = (idx: number) => {
     if (variant !== '2v2') {
@@ -201,7 +223,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           : 'justify-center px-4 py-8 sm:px-8'
       }`}
     >
-      <div className={`w-full ${showPlaySetup ? 'sm:max-w-4xl' : 'max-w-md space-y-6'}`}>
+      <div className={`w-full ${showPlaySetup ? 'sm:max-w-lg' : 'max-w-md space-y-6'}`}>
         {!showPlaySetup && (
           <div className="text-center">
             <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-t-text">
@@ -438,6 +460,49 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <Play className="w-5 h-5 fill-current" />
               <span>Start Match</span>
             </button>
+
+            <div className="rounded-lg border border-t-border/15 bg-t-table/65 px-3 py-2 flex items-center justify-between gap-3">
+              <div className="text-xs font-semibold text-t-text">Undo</div>
+              <div
+                className="inline-grid grid-cols-3 rounded-lg bg-t-table border border-t-border/20 p-0.5 shrink-0"
+                role="group"
+                aria-label="Undo mode"
+              >
+                {(
+                  [
+                    { id: 'off', label: 'Off' },
+                    { id: 'fair', label: 'Fair' },
+                    { id: 'full', label: 'Full' },
+                  ] as const
+                ).map((opt) => {
+                  const disabled = opt.id === 'full' && humanOpponentsPresent;
+                  const active = effectiveUndoMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => setUndoMode(opt.id)}
+                      aria-pressed={active}
+                      title={
+                        disabled
+                          ? 'Full undo is unavailable in matches with human opponents'
+                          : undefined
+                      }
+                      className={`min-h-[30px] px-3 rounded-md text-xs font-semibold transition-colors ${
+                        disabled
+                          ? 'opacity-35 cursor-not-allowed text-t-text-faint'
+                          : active
+                          ? 'bg-t-accent text-t-on-accent cursor-pointer'
+                          : 'text-t-text-sub hover:text-t-text cursor-pointer'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             <div className="flex flex-col gap-2.5">
               {Array.from({ length: activeSeatCount }, (_, idx) => {

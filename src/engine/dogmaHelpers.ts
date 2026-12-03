@@ -15,6 +15,7 @@ import {
   transferCard,
   triggerChainRuleIfNested,
   tuckCardInstance,
+  type AppendLogExtra,
 } from './keywords';
 import {
   canSplayStack,
@@ -45,21 +46,57 @@ export function getTagPrefix(ctx: DogmaExecutionContext, execPlayerId: string, i
   return execPlayerId !== ctx.activatingPlayerId ? 'Share' : 'Dogma';
 }
 
+export function formatCardListFull(cards: readonly CardInstance[]): string {
+  return cards.map((c) => `${c.name} [${c.age}]`).join(', ');
+}
+
+export function formatAgeListPublic(cards: readonly CardInstance[]): string {
+  return cards.map((c) => `[${c.age}]`).join(', ');
+}
+
+export function formatCardListPublic(state: GameState, cards: readonly CardInstance[]): string {
+  const revealed = new Set(state.revealedCardIds);
+  return cards
+    .map((c) => (revealed.has(c.instanceId) ? `${c.name} [${c.age}]` : `[${c.age}]`))
+    .join(', ');
+}
+
+export function formatDrawnLabel(drawRes: { card: CardInstance | null; drawnFromAge: Age | null }): string {
+  if (drawRes.card) return `${drawRes.card.name} [${drawRes.card.age}]`;
+  return drawRes.drawnFromAge !== null ? `[${drawRes.drawnFromAge}]` : '[?]';
+}
+
+export function buildViewerMessagesForParticipants(
+  playerIds: readonly string[],
+  message: string
+): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const id of playerIds) {
+    map[id] = message;
+  }
+  return map;
+}
+
 export function logStep(
   state: GameState,
   ctx: DogmaExecutionContext,
   execPlayerId: string,
   isDemand: boolean,
-  message: string
+  message: string,
+  extra?: AppendLogExtra
 ): void {
   const player = getPlayer(state, execPlayerId);
-  appendLog(
-    state,
-    execPlayerId,
-    `${player.name}: ${message}`,
-    getTagPrefix(ctx, execPlayerId, isDemand),
-    ctx.parentLogId
-  );
+  const tag = getTagPrefix(ctx, execPlayerId, isDemand);
+  const prefixedViewerMessages = extra?.viewerMessages
+    ? Object.fromEntries(
+        Object.entries(extra.viewerMessages).map(([pid, msg]) => [pid, `${player.name}: ${msg}`])
+      )
+    : undefined;
+  appendLog(state, execPlayerId, `${player.name}: ${message}`, tag, ctx.parentLogId, {
+    ...(extra?.fullMessage !== undefined ? { fullMessage: `${player.name}: ${extra.fullMessage}` } : {}),
+    ...(extra?.fullOnly ? { fullOnly: true } : {}),
+    ...(prefixedViewerMessages ? { viewerMessages: prefixedViewerMessages } : {}),
+  });
 }
 
 export function flushStepLogsToSelfExecute(
@@ -77,6 +114,7 @@ export function flushStepLogsToSelfExecute(
     const ev = state.selfExecuteEvents?.find((item) => item.id === eventId);
     for (let i = start; i < state.log.length; i++) {
       const entry = state.log[i];
+      if (entry.fullOnly) continue;
       state.log[i] = { ...entry, selfExecuteEventId: eventId };
       if (ev) {
         ev.details.push(entry.message);
@@ -558,13 +596,19 @@ export function applyMultiReturnWithOrderCheck(
   cardLabel: string,
   options?: {
     summaryPrefix?: string;
+    fullSummaryPrefix?: string;
     postReturnAction?: DogmaSubState['postReturnAction'];
     ability?: CardAbility;
+    publicHideNames?: boolean;
   }
 ): DogmaStepOutcome {
   if (cardsToReturn.length === 0) {
     if (options?.summaryPrefix) {
-      logStep(state, ctx, execPlayer.id, isDemand, `${options.summaryPrefix} Returned 0 cards.`);
+      logStep(state, ctx, execPlayer.id, isDemand, `${options.summaryPrefix} Returned 0 cards.`, {
+        ...(options.fullSummaryPrefix
+          ? { fullMessage: `${options.fullSummaryPrefix} Returned 0 cards.` }
+          : {}),
+      });
     }
     if (options?.postReturnAction === 'satellites_splay_purple' && options.ability) {
       return promptSplayColor(state, ctx, execPlayer, isDemand, options.ability, 'up', cardLabel, ['purple']);
@@ -581,13 +625,13 @@ export function applyMultiReturnWithOrderCheck(
 
   const remainingMulti: CardInstance[] = [];
   let firstMultiAge: Age | null = null;
-  const returnedNames: string[] = [];
+  const returnedCards: CardInstance[] = [];
 
   for (const [age, group] of byAge.entries()) {
     if (group.length === 1 || firstMultiAge !== null) {
       if (group.length === 1) {
         returnCardInstance(state, group[0]);
-        returnedNames.push(`${group[0].name} [${group[0].age}]`);
+        returnedCards.push(group[0]);
       } else {
         remainingMulti.push(...group);
       }
@@ -597,25 +641,36 @@ export function applyMultiReturnWithOrderCheck(
     }
   }
 
-  if (options?.summaryPrefix && firstMultiAge !== null) {
-    if (returnedNames.length > 0) recordChange(ctx, execPlayer.id, isDemand, true);
+  const publicList = options?.publicHideNames
+    ? formatAgeListPublic(returnedCards)
+    : formatCardListPublic(state, returnedCards);
+  const fullList = formatCardListFull(returnedCards);
+  const pubPrefix = options?.summaryPrefix;
+  const fullPrefix = options?.fullSummaryPrefix ?? pubPrefix;
+
+  if (pubPrefix && firstMultiAge !== null) {
+    if (returnedCards.length > 0) recordChange(ctx, execPlayer.id, isDemand, true);
     logStep(
       state,
       ctx,
       execPlayer.id,
       isDemand,
-      `${options.summaryPrefix}${
-        returnedNames.length > 0 ? ` Returned ${returnedNames.join(', ')}.` : ''
-      }`
+      `${pubPrefix}${returnedCards.length > 0 ? ` Returned ${publicList}.` : ''}`,
+      {
+        fullMessage: `${fullPrefix}${returnedCards.length > 0 ? ` Returned ${fullList}.` : ''}`,
+      }
     );
-  } else if (returnedNames.length > 0) {
+  } else if (returnedCards.length > 0) {
     recordChange(ctx, execPlayer.id, isDemand, true);
     logStep(
       state,
       ctx,
       execPlayer.id,
       isDemand,
-      `${options?.summaryPrefix ? `${options.summaryPrefix} ` : ''}Returned ${returnedNames.join(', ')}.`
+      `${pubPrefix ? `${pubPrefix} ` : ''}Returned ${publicList}.`,
+      {
+        fullMessage: `${fullPrefix ? `${fullPrefix} ` : ''}Returned ${fullList}.`,
+      }
     );
   }
 
@@ -634,7 +689,7 @@ export function applyMultiReturnWithOrderCheck(
       playerId: execPlayer.id,
       title: `${getTagPrefix(ctx, execPlayer.id, isDemand)} (${cardLabel}): Return Age ${firstMultiAge} Cards in Order`,
       subtitle: `${
-        options?.summaryPrefix ? `${options.summaryPrefix} ` : ''
+        pubPrefix ? `${pubPrefix} ` : ''
       }Choose the return order for Age ${firstMultiAge} (#1 = first / nearer top, #${currentBatch.length} = last / bottom).`,
       cards: currentBatch,
     });
@@ -665,18 +720,25 @@ export function resolveMultiReturnOrderPrompt(
   if (orderedIds.length !== prompt.cards.length || !orderedIds.every((id) => cardMap.has(id))) {
     throw new Error('Invalid card order provided.');
   }
-  const names: string[] = [];
+  const orderedCards: CardInstance[] = [];
   for (const id of orderedIds) {
     const c = cardMap.get(id)!;
     returnCardInstance(state, c);
-    names.push(`${c.name} [${c.age}]`);
+    orderedCards.push(c);
   }
-  recordChange(ctx, execPlayer.id, isDemand, names.length > 0);
-  logStep(state, ctx, execPlayer.id, isDemand, `Returned in order: ${names.join(', ')}.`);
+  recordChange(ctx, execPlayer.id, isDemand, orderedCards.length > 0);
+  const publicHideNames = cardLabel === 'RAILROAD' || cardLabel === 'SATELLITES';
+  const publicNames = publicHideNames
+    ? formatAgeListPublic(orderedCards)
+    : formatCardListPublic(state, orderedCards);
+  logStep(state, ctx, execPlayer.id, isDemand, `Returned in order: ${publicNames}.`, {
+    fullMessage: `Returned in order: ${formatCardListFull(orderedCards)}.`,
+  });
   if (tailCards.length > 0 || postReturnAction) {
     return applyMultiReturnWithOrderCheck(state, ctx, execPlayer, isDemand, tailCards, cardLabel, {
       postReturnAction,
       ability,
+      publicHideNames,
     });
   }
   return 'completed';

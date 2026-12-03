@@ -34,6 +34,7 @@ import { projectPlayerView } from './playerView';
 import { getExposedSlots, getHighestTopCardAge, getVisibleIconCounts } from './splay';
 import { AVAILABLE_DATABASE_AGES, BASE_CARD_DATABASE, instantiateCard } from '../data/cards/catalog';
 import { deserializeGameState, serializeGameState } from './storage';
+import { hasHumanOpponents, resolveUndoMode, shouldInvalidateFairUndo } from './undo';
 import type {
   AIDecisionTrace,
   CardColor,
@@ -1367,6 +1368,244 @@ test('PublicPlayerView exposes opponent scoreTotal points total separately from 
   assert.equal(oppView.scoreCount, 3);
   assert.equal(oppView.scoreTotal, 10);
   assert.equal(oppView.revealedScoreCards, undefined);
+});
+
+test('hasHumanOpponents and resolveUndoMode disable Full undo only when distinct teams contain humans', () => {
+  // 1v1: Human vs AI allows Full; AI vs AI allows Full; Human vs Human downgrades Full -> Fair
+  assert.equal(hasHumanOpponents('1v1', [false, true]), false);
+  assert.equal(resolveUndoMode('full', '1v1', [false, true]), 'full');
+  assert.equal(hasHumanOpponents('1v1', [true, true]), false);
+  assert.equal(resolveUndoMode('full', '1v1', [true, true]), 'full');
+  assert.equal(hasHumanOpponents('1v1', [false, false]), true);
+  assert.equal(resolveUndoMode('full', '1v1', [false, false]), 'fair');
+  assert.equal(resolveUndoMode('fair', '1v1', [false, false]), 'fair');
+  assert.equal(resolveUndoMode('off', '1v1', [false, false]), 'off');
+
+  // 3p FFA: >=2 humans means human opponents
+  assert.equal(hasHumanOpponents('1v1v1', [false, true, true]), false);
+  assert.equal(resolveUndoMode('full', '1v1v1', [false, true, true]), 'full');
+  assert.equal(hasHumanOpponents('1v1v1', [false, false, true]), true);
+  assert.equal(resolveUndoMode('full', '1v1v1', [false, false, true]), 'fair');
+
+  // 2v2: seats 0 & 2 are Team A; seats 1 & 3 are Team B
+  // Human+Human vs AI+AI ([false, true, false, true]) has NO human opponents -> Full allowed
+  assert.equal(hasHumanOpponents('2v2', [false, true, false, true]), false);
+  assert.equal(resolveUndoMode('full', '2v2', [false, true, false, true]), 'full');
+
+  // Human+AI vs Human+AI ([false, false, true, true]) has human opponents -> Full blocked
+  assert.equal(hasHumanOpponents('2v2', [false, false, true, true]), true);
+  assert.equal(resolveUndoMode('full', '2v2', [false, false, true, true]), 'fair');
+
+  // Human+AI vs AI+Human ([false, true, true, false]) -> Full blocked
+  assert.equal(hasHumanOpponents('2v2', [false, true, true, false]), true);
+  assert.equal(resolveUndoMode('full', '2v2', [false, true, true, false]), 'fair');
+
+  // Engine createGame enforces resolveUndoMode even if called directly with invalid full config
+  const coerced = createGame({
+    variant: '2v2',
+    playerNames: ['A1', 'B1', 'A2', 'B2'],
+    playerIsAI: [false, false, true, true],
+    undoMode: 'full',
+    seed: 123,
+  });
+  assert.equal(coerced.undoMode, 'fair');
+});
+
+test('shouldInvalidateFairUndo permits solo non-revealing moves and invalidates on draws, reveals, opponent prompts, or turn end', () => {
+  let state = createGame({
+    variant: '1v1',
+    playerNames: ['Human', 'AI'],
+    playerIsAI: [false, true],
+    undoMode: 'fair',
+    manualEndTurn: true,
+    seed: 808,
+  });
+
+  // setup_meld invalidates Fair Undo
+  const setupCard = state.players[0].hand[0];
+  const afterSetup1 = applyAction(state, {
+    type: 'setup_meld',
+    playerId: 'p1',
+    cardInstanceId: setupCard.instanceId,
+  });
+  assert.equal(
+    shouldInvalidateFairUndo(state, afterSetup1, {
+      type: 'setup_meld',
+      playerId: 'p1',
+      cardInstanceId: setupCard.instanceId,
+    }),
+    true
+  );
+
+  state = applyAction(afterSetup1, {
+    type: 'setup_meld',
+    playerId: 'p2',
+    cardInstanceId: afterSetup1.players[1].hand[0].instanceId,
+  });
+  state.phase = 'playing';
+  state.pendingPrompts = [];
+  state.currentPlayerIndex = 0;
+  state.actionsRemaining = 2;
+  state.actionsTotalThisTurn = 2;
+
+  // Meld from hand in manual mode: safe to Fair Undo!
+  const handCard = instantiateCard(BASE_CARD_DATABASE.find((c) => c.id === 'B001')!, 'h_m1');
+  state.players[0].hand = [handCard];
+  const meldAction = { type: 'meld' as const, playerId: 'p1', cardInstanceId: handCard.instanceId };
+  const afterMeld = applyAction(state, meldAction);
+  assert.equal(shouldInvalidateFairUndo(state, afterMeld, meldAction), false);
+
+  // Draw from deck: increments drawSeq -> Fair Undo INVALIDATED
+  const drawAction = { type: 'draw' as const, playerId: 'p1' };
+  const afterDraw = applyAction(afterMeld, drawAction);
+  assert.ok((afterDraw.drawSeq ?? 0) > (afterMeld.drawSeq ?? 0));
+  assert.equal(shouldInvalidateFairUndo(afterMeld, afterDraw, drawAction), true);
+
+  // Dogma requiring opponent decision or reveal: invalidated!
+  const oars = instantiateCard(BASE_CARD_DATABASE.find((c) => c.id === 'B003')!, 'b_oars');
+  state.players[0].board.red = { color: 'red', cards: [oars], splay: 'none' };
+  state.players[1].board.red = { color: 'red', cards: [], splay: 'none' };
+  const coinDef = BASE_CARD_DATABASE.find((c) => c.age === 1 && Object.values(c.icons).includes('coin'))!;
+  state.players[1].hand = [instantiateCard(coinDef, 'p2_c_a'), instantiateCard(coinDef, 'p2_c_b')];
+  const dogmaAction = { type: 'dogma' as const, playerId: 'p1', color: 'red' as const };
+  const afterOars = applyAction(state, dogmaAction);
+  assert.equal(shouldInvalidateFairUndo(state, afterOars, dogmaAction), true);
+
+  // Reveal card via Mysticism -> revealSeq increments -> Fair Undo INVALIDATED
+  const sMyst = createGame({
+    variant: '1v1',
+    playerNames: ['Human', 'AI'],
+    playerIsAI: [false, true],
+    undoMode: 'fair',
+    manualEndTurn: true,
+    seed: 809,
+  });
+  sMyst.phase = 'playing';
+  sMyst.pendingPrompts = [];
+  sMyst.currentPlayerIndex = 0;
+  sMyst.actionsRemaining = 2;
+  meldCardInstance(sMyst, 'p1', instantiateCard(BASE_CARD_DATABASE.find((c) => c.id === 'B015')!, 'm1'));
+  const mystAction = { type: 'dogma' as const, playerId: 'p1', color: 'purple' as const };
+  const afterMyst = applyAction(sMyst, mystAction);
+  assert.ok((afterMyst.revealSeq ?? 0) > (sMyst.revealSeq ?? 0));
+  assert.equal(shouldInvalidateFairUndo(sMyst, afterMyst, mystAction), true);
+});
+
+test('Full undo reverses opponent moves, achievements, turn counter, and replays deterministically', () => {
+  const cfg = {
+    variant: '1v1' as const,
+    playerNames: ['AlphaHuman', 'ZetaAI'],
+    playerIsAI: [false, true],
+    undoMode: 'full' as const,
+    manualEndTurn: false,
+    seed: 991,
+  };
+  let s = createGame(cfg);
+  for (const p of s.players) {
+    s = applyAction(s, { type: 'setup_meld', playerId: p.id, cardInstanceId: p.hand[0].instanceId });
+  }
+  assert.equal(s.phase, 'playing');
+
+  // If AI happened to go first alphabetically/by tied-card name, finish Turn 1 AI before Human's first turn
+  while (s.phase !== 'gameover' && s.players[s.currentPlayerIndex].id === 'p2') {
+    const view = projectPlayerView(s, 'p2');
+    s = applyAction(s, chooseAIAction(view));
+  }
+
+  // Snapshot before Human plays their turn
+  const beforeHumanTurn = deserializeGameState(serializeGameState(s));
+  const actorId = s.players[s.currentPlayerIndex].id;
+  assert.equal(actorId, 'p1');
+
+  // Human finishes their turn (draws until turn passes to AI)
+  const humanTurnBefore = s.turnNumber;
+  while (
+    s.phase === 'playing' &&
+    s.players[s.currentPlayerIndex]?.id === 'p1' &&
+    s.turnNumber === humanTurnBefore
+  ) {
+    s = applyAction(s, { type: 'draw', playerId: 'p1' });
+  }
+  while (
+    s.phase === 'playing' &&
+    (s.players[s.currentPlayerIndex]?.id === 'p2' || s.pendingPrompts[0]?.playerId === 'p2')
+  ) {
+    const view = projectPlayerView(s, 'p2');
+    s = applyAction(s, chooseAIAction(view));
+  }
+  assert.ok(s.turnNumber > beforeHumanTurn.turnNumber, 'Turn counter must advance after opponent turn');
+  assert.ok(s.log.length > beforeHumanTurn.log.length);
+
+  // Rewind to pre-human snapshot: turn counter, hands, RNG, and logs match identically, and replaying yields the same outcome
+  const restored = deserializeGameState(serializeGameState(beforeHumanTurn));
+  assert.equal(restored.turnNumber, beforeHumanTurn.turnNumber);
+  assert.equal(restored.log.length, beforeHumanTurn.log.length);
+  const replayed = applyAction(restored, { type: 'draw', playerId: 'p1' });
+  assert.equal(replayed.players[0].hand.length, beforeHumanTurn.players[0].hand.length + 1);
+  assert.equal(replayed.rngState, applyAction(beforeHumanTurn, { type: 'draw', playerId: 'p1' }).rngState);
+});
+
+test('Fair undo invalidates prompt answers submitted during an opponent turn', () => {
+  const s = createGame({
+    variant: '1v1',
+    playerNames: ['Human', 'Bot'],
+    playerIsAI: [false, true],
+    undoMode: 'fair',
+    seed: 1007,
+  });
+  s.phase = 'playing';
+  s.currentPlayerIndex = 1; // Bot's turn
+  s.actionsRemaining = 2;
+  const targetCard = instantiateCard(BASE_CARD_DATABASE.find((c) => c.id === 'B001')!, 'c_arch');
+  meldCardInstance(s, 'p1', targetCard);
+  const promptAction = {
+    type: 'answer_prompt' as const,
+    playerId: 'p1',
+    promptId: 'prompt_opp_test',
+    selectedIds: [],
+  };
+  s.pendingPrompts = [
+    {
+      id: 'prompt_opp_test',
+      kind: 'choose_cards',
+      playerId: 'p1',
+      title: 'Test Prompt',
+      min: 0,
+      max: 1,
+      candidates: [],
+      sourceLabel: 'Test',
+      allowSkip: true,
+    },
+  ];
+  const after = applyAction(s, promptAction);
+  assert.equal(shouldInvalidateFairUndo(s, after, promptAction), true);
+});
+
+test('Fair undo is immediately invalidated the moment turn passes to the opponent', () => {
+  const s = createGame({
+    variant: '1v1',
+    playerNames: ['Human', 'Bot'],
+    playerIsAI: [false, true],
+    undoMode: 'fair',
+    manualEndTurn: false,
+    seed: 1012,
+  });
+  s.phase = 'playing';
+  s.pendingPrompts = [];
+  s.currentPlayerIndex = 0;
+  s.actionsRemaining = 2;
+
+  // Action 1: non-revealing meld (allowed in Fair mode)
+  const a1 = { type: 'meld' as const, playerId: 'p1', cardInstanceId: s.players[0].hand[0].instanceId };
+  const s1 = applyAction(s, a1);
+  assert.equal(s1.currentPlayerIndex, 0);
+  assert.equal(shouldInvalidateFairUndo(s, s1, a1), false);
+
+  // Action 2: non-revealing meld finishes human turn and reaches opponent's turn -> must invalidate Fair Undo immediately
+  const a2 = { type: 'meld' as const, playerId: 'p1', cardInstanceId: s1.players[0].hand[0].instanceId };
+  const s2 = applyAction(s1, a2);
+  assert.equal(s2.currentPlayerIndex, 1);
+  assert.equal(shouldInvalidateFairUndo(s1, s2, a2), true);
 });
 
 

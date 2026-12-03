@@ -81,9 +81,9 @@ const DESKTOP_LEGEND: UIGuideLegendItem[] = [
   },
   {
     id: 8,
-    title: 'Chronicle Log and Order Toggle',
+    title: 'Chronicle Log, Undo, and Order Toggle',
     summary:
-      'Scrollable match history grouped by turn. Click the up/down arrow in the top-right corner of the Chronicle header to switch between Newest on top and Newest on bottom.',
+      'Scrollable match history grouped by turn. When Undo is enabled in Match Setup, Undo/Redo buttons appear beside the Chronicle header controls. Click the up/down arrow to switch between Newest on top and Newest on bottom.',
   },
 ];
 
@@ -97,9 +97,9 @@ const MOBILE_LEGEND: UIGuideLegendItem[] = [
   },
   {
     id: 8,
-    title: 'Chronicle Log and Order Toggle',
+    title: 'Chronicle Log, Undo, and Order Toggle',
     summary:
-      'Tap Log in the 6th board slot (or swipe right across to the end) to read match history. The up/down arrow at the top-right switches between Newest on top and Newest on bottom.',
+      'Tap Log in the 6th board slot (or swipe right across to the end) to read match history. When Undo is enabled, Undo/Redo buttons appear in the top bar and Chronicle header.',
   },
   {
     id: 9,

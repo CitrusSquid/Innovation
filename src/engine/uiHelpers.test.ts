@@ -19,7 +19,9 @@ import {
   meldCardInstance,
   scoreCardInstance,
 } from './keywords';
+import { projectPlayerView } from './playerView';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
+import { clearUndoHistory, loadUndoHistory, saveUndoHistory } from './storage';
 import { COLOR_SCHEME_OPTIONS, getColorSchemeOption } from './themes';
 import type { ActionLogEntry, GameState, PendingPrompt, SpecialAchievementId } from './types';
 import {
@@ -33,8 +35,8 @@ import {
   getSwipeModeOtherPlayers,
   getZeroSelectionSkipLabels,
   groupLogEntries,
-  PendingDogmaNoticeTracker,
   sortCardsByAge,
+  type PendingDogmaNoticeTracker,
 } from './uiHelpers';
 import { sanitizeStandaloneHtml } from '../utils/offlineExport';
 
@@ -954,4 +956,267 @@ test('getSwipeModeOtherPlayers orders clockwise: Opponent 1, Ally (2v2), Opponen
     ).map((p) => p.id),
     ['p3', 'p0', 'p1']
   );
+});
+
+test('v1.10 version bump and debugShowFullChronicle setting persistence', () => {
+  assert.equal(LATEST_VERSION, '1.10');
+  assert.equal(DEFAULT_SETTINGS.debugShowFullChronicle, false);
+
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const store = new Map<string, string>();
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    },
+  };
+  try {
+    saveSettings({ ...DEFAULT_SETTINGS, debugShowFullChronicle: true });
+    assert.equal(loadSettings().debugShowFullChronicle, true);
+
+    store.set('innovation_4e_settings_v1', JSON.stringify({ debugShowFullChronicle: 'yes' }));
+    assert.equal(loadSettings().debugShowFullChronicle, false);
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
+});
+
+test('two-mode Chronicle hides hidden card names mid-game and exports Full Chronicle with seed and draws', () => {
+  let state = createGame({
+    variant: '1v1v1',
+    playerNames: ['Alice', 'Bob', 'Carol'],
+    playerIsAI: [false, true, true],
+    undoMode: 'fair',
+    seed: 4242,
+  });
+
+  // Public view hides starting hands, seed setup detail, and strips full-only metadata
+  const midPublicView = projectPlayerView(state, 'p1', { showFullChronicle: false });
+  assert.equal(midPublicView.undoMode, 'fair');
+  assert.ok(midPublicView.log.some((e) => e.message.includes('New 1v1v1 match started')));
+  assert.ok(!midPublicView.log.some((e) => e.message.includes('Seed: 4242')));
+  assert.ok(!midPublicView.log.some((e) => e.message.includes('Drew starting hand:')));
+  assert.ok(midPublicView.log.every((e) => e.fullMessage === undefined && e.viewerMessages === undefined && e.fullOnly === undefined));
+
+  // Debug Full Chronicle view includes seed, setup details, and starting hands
+  const midFullView = projectPlayerView(state, 'p1', { showFullChronicle: true });
+  assert.ok(midFullView.log.some((e) => e.message.includes('Seed: 4242') && e.message.includes('Undo: fair')));
+  assert.ok(midFullView.log.some((e) => e.message.includes('Drew starting hand:')));
+
+  // Finish setup melds
+  for (const p of state.players) {
+    state = applyAction(state, {
+      type: 'setup_meld',
+      playerId: p.id,
+      cardInstanceId: p.hand[0].instanceId,
+    });
+  }
+
+  // Test opponent draw hiding vs Full Chronicle, and 3-player transfer visibility (Oars demand)
+  state.phase = 'playing';
+  state.pendingPrompts = [];
+  state.currentPlayerIndex = 0;
+  state.actionsRemaining = 2;
+  for (const p of state.players) {
+    for (const col of ['red', 'yellow', 'green', 'blue', 'purple'] as const) {
+      p.board[col] = { color: col, cards: [], splay: 'none' };
+    }
+  }
+  const oars = instantiateCard(getCardDefById('B003'), 'p1_oars');
+  meldCardInstance(state, 'p1', oars);
+
+  const coinCardDef = BASE_CARD_DATABASE.find(
+    (c) => c.age === 1 && Object.values(c.icons).includes('coin')
+  )!;
+  const bobCoin = instantiateCard(coinCardDef, 'p2_coin');
+  state.players[1].hand = [bobCoin];
+  state.players[2].hand = [];
+  const drawnAge1Def = BASE_CARD_DATABASE.find((c) => c.age === 1 && c.id !== coinCardDef.id)!;
+  const secondAge1Def = BASE_CARD_DATABASE.find(
+    (c) => c.age === 1 && c.id !== coinCardDef.id && c.id !== drawnAge1Def.id
+  )!;
+  state.decks[1] = [
+    instantiateCard(drawnAge1Def, 'test_d1_a'),
+    instantiateCard(secondAge1Def, 'test_d1_b'),
+  ];
+
+  // p1 activates Oars -> demands p2 (transfers bobCoin to p1 score + draws 1) and p3 (draws nothing)
+  const beforeOarsId = state.log[state.log.length - 1]?.id;
+  state = applyAction(state, { type: 'dogma', playerId: 'p1', color: 'red' });
+  const afterOarsEntries = beforeOarsId
+    ? state.log.slice(state.log.findIndex((e) => e.id === beforeOarsId) + 1)
+    : state.log;
+  const transferRawId = afterOarsEntries.find((e) => e.message.includes('Transferred'))!.id;
+
+  // Mid-game viewer p1 (participant in transfer) sees transferred card name, NOT what p2 drew
+  const p1Public = projectPlayerView(state, 'p1', { showFullChronicle: false });
+  const oarsStepP1 = p1Public.log.find((e) => e.id === transferRawId);
+  assert.ok(oarsStepP1, 'P1 should see Oars transfer entry');
+  assert.ok(oarsStepP1.message.includes(coinCardDef.name));
+  assert.ok(!oarsStepP1.message.includes(drawnAge1Def.name));
+
+  // Third party p3 sees NEITHER the transferred card name NOR the drawn card name
+  const p3Public = projectPlayerView(state, 'p3', { showFullChronicle: false });
+  const oarsStepP3 = p3Public.log.find((e) => e.id === transferRawId);
+  assert.ok(oarsStepP3, 'P3 should see Oars transfer entry');
+  assert.ok(!oarsStepP3.message.includes(coinCardDef.name));
+  assert.ok(!oarsStepP3.message.includes(drawnAge1Def.name));
+
+  // Full Chronicle & End-of-game Export show BOTH transferred card name AND drawn card name
+  const fullView = projectPlayerView(state, 'p3', { showFullChronicle: true });
+  const oarsStepFull = fullView.log.find((e) => e.id === transferRawId);
+  assert.ok(oarsStepFull);
+  assert.ok(oarsStepFull.message.includes(coinCardDef.name));
+  assert.ok(oarsStepFull.message.includes(drawnAge1Def.name));
+
+  // Also check regular opponent draw: Bob draws a card -> public hides card name, full reveals it
+  state.actionsRemaining = 2;
+  state.currentPlayerIndex = 1;
+  const preDrawLen = state.log.length;
+  const expectedBobDraw = state.decks[1][0];
+  state = applyAction(state, { type: 'draw', playerId: 'p2' });
+  const rawDrawEntry = state.log[preDrawLen];
+  const carolPublicAfterDraw = projectPlayerView(state, 'p3', { showFullChronicle: false });
+  const drawPublicEntry = carolPublicAfterDraw.log.find((e) => e.id === rawDrawEntry.id);
+  assert.ok(drawPublicEntry);
+  assert.ok(!drawPublicEntry.message.includes(expectedBobDraw.name));
+
+  const ended = debugTriggerEndGame(state, 'p1', 'win');
+  const exported = formatMatchChronicleText({
+    summary: ended.victory!.summary,
+    reason: ended.victory!.reason,
+    totalTurns: ended.turnNumber,
+    variant: ended.variant,
+    seed: ended.seed,
+    players: ended.players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      teamId: p.teamId,
+      score: p.scorePile.reduce((s, c) => s + c.age, 0),
+      achievements: p.achievements.length,
+      highestTopAge: 1,
+      isWinner: p.id === 'p1',
+    })),
+    chronology: ended.chronologyEvents ?? [],
+    log: ended.log,
+  });
+  assert.ok(exported.includes('Seed: 4242'));
+  assert.ok(exported.includes('Drew starting hand:'));
+  assert.ok(exported.includes(coinCardDef.name));
+  assert.ok(exported.includes(drawnAge1Def.name));
+  assert.ok(exported.includes(expectedBobDraw.name));
+});
+
+test('flushPendingDogmaNotice skips fullOnly entries and respects viewerId for viewerMessages', () => {
+  const s = createGame({
+    variant: '1v1',
+    playerNames: ['Human', 'AI'],
+    playerIsAI: [false, true],
+    seed: 101,
+  });
+  s.activeDogma = null;
+  s.pendingPrompts = [];
+  const parentId = 'log_parent';
+  s.log.push(
+    {
+      id: 'sub_full_only',
+      parentLogId: parentId,
+      turn: 1,
+      actorId: 'p2',
+      actorName: 'AI',
+      message: 'Internal setup note',
+      fullOnly: true,
+    },
+    {
+      id: 'sub_transfer',
+      parentLogId: parentId,
+      turn: 1,
+      actorId: 'p2',
+      actorName: 'AI',
+      message: 'AI: Transferred [2] to Human.',
+      fullMessage: 'AI: Transferred MAPMAKING [2] to Human.',
+      viewerMessages: {
+        p1: 'AI: Transferred MAPMAKING [2] to Human.',
+      },
+    }
+  );
+
+  const sampleCard = instantiateCard(getCardDefById('B001'), 'c_sample');
+  const tracker1: PendingDogmaNoticeTracker = {
+    parentLogId: parentId,
+    actorId: 'p2',
+    actorName: 'AI',
+    title: 'Dogma',
+    card: sampleCard,
+    featuredIcon: 'tower',
+    dogmaParticipants: [],
+    shownLogIds: new Set<string>(),
+  };
+  const resForHuman = flushPendingDogmaNotice(tracker1, s, { viewerId: 'p1' });
+  assert.deepEqual(resForHuman.details, ['AI: Transferred MAPMAKING [2] to Human.']);
+
+  const tracker2: PendingDogmaNoticeTracker = {
+    parentLogId: parentId,
+    actorId: 'p2',
+    actorName: 'AI',
+    title: 'Dogma',
+    card: sampleCard,
+    featuredIcon: 'tower',
+    dogmaParticipants: [],
+    shownLogIds: new Set<string>(),
+  };
+  const resForThirdParty = flushPendingDogmaNotice(tracker2, s, { viewerId: 'p3' });
+  assert.deepEqual(resForThirdParty.details, ['AI: Transferred [2] to Human.']);
+});
+
+test('saveUndoHistory / loadUndoHistory / clearUndoHistory validate seed and undoMode', () => {
+  const s = createGame({
+    variant: '1v1',
+    playerNames: ['Human', 'AI'],
+    playerIsAI: [false, true],
+    undoMode: 'full',
+    seed: 9191,
+  });
+
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const store = new Map<string, string>();
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    },
+  };
+  try {
+    saveUndoHistory({ seed: s.seed, undoMode: 'full', undoStack: [s], redoStack: [] });
+    const loaded = loadUndoHistory(9191, 'full');
+    assert.ok(loaded);
+    assert.equal(loaded.undoStack.length, 1);
+    assert.equal(loaded.undoStack[0].seed, 9191);
+
+    assert.equal(loadUndoHistory(9999, 'full'), null);
+    assert.equal(loadUndoHistory(9191, 'fair'), null);
+
+    clearUndoHistory();
+    assert.equal(loadUndoHistory(9191, 'full'), null);
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
 });

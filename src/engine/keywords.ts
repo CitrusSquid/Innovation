@@ -237,12 +237,19 @@ const FAST_EMPTY_LOG_ENTRY: ActionLogEntry = {
   message: '',
 };
 
+export interface AppendLogExtra {
+  fullMessage?: string;
+  fullOnly?: boolean;
+  viewerMessages?: Record<string, string>;
+}
+
 export function appendLog(
   state: GameState,
   actorId: string,
   message: string,
   actionTag?: string,
-  parentLogId?: string
+  parentLogId?: string,
+  extra?: AppendLogExtra
 ): ActionLogEntry {
   if (state.fastSimulation) {
     return FAST_EMPTY_LOG_ENTRY;
@@ -263,10 +270,18 @@ export function appendLog(
     actorName: actor ? actor.name : 'System',
     actionTag: actionTag ?? computedActionNum,
     message,
+    ...(extra?.fullMessage !== undefined ? { fullMessage: extra.fullMessage } : {}),
+    ...(extra?.fullOnly ? { fullOnly: true } : {}),
+    ...(extra?.viewerMessages ? { viewerMessages: extra.viewerMessages } : {}),
     ...(parentLogId ? { parentLogId } : {}),
   };
   state.log.push(entry);
   return entry;
+}
+
+export function markCardRevealed(state: GameState, instanceId: string): void {
+  state.revealedCardIds.push(instanceId);
+  state.revealSeq = (state.revealSeq ?? 0) + 1;
 }
 
 export function getPlayer(state: GameState, playerId: string): PlayerState {
@@ -530,6 +545,7 @@ export function drawCardFromAge(
 
   const targetAge = findNextAvailableDeckAge(state, requestedAge);
   if (targetAge === null) {
+    state.drawSeq = (state.drawSeq ?? 0) + 1;
     appendLog(
       state,
       playerId,
@@ -540,10 +556,11 @@ export function drawCardFromAge(
   }
 
   const card = state.decks[targetAge].shift()!;
+  state.drawSeq = (state.drawSeq ?? 0) + 1;
   const player = getPlayer(state, playerId);
 
   if (destination === 'reveal_hand') {
-    state.revealedCardIds.push(card.instanceId);
+    markCardRevealed(state, card.instanceId);
     player.hand.push(card);
   } else if (destination === 'hand') {
     player.hand.push(card);
@@ -1120,7 +1137,11 @@ export function triggerChainRuleIfNested(
     state,
     playerId,
     `Chain Rule triggered: achieved Age ${drawRes.card.age} as a Chain Achievement.`,
-    'Chain'
+    'Chain',
+    undefined,
+    {
+      fullMessage: `Chain Rule triggered: achieved ${drawRes.card.name} [${drawRes.card.age}] as a Chain Achievement.`,
+    }
   );
   return false;
 }

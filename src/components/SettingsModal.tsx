@@ -64,7 +64,7 @@ const ToggleRow: React.FC<{
     role="switch"
     aria-checked={checked}
     onClick={() => onChange(!checked)}
-    className="w-full flex items-center justify-between gap-3 rounded-lg border border-t-border/18 bg-t-table px-3 py-1.5 text-left hover:border-t-highlight/60 cursor-pointer transition-colors"
+    className="w-full min-h-[72px] flex items-center justify-between gap-3 rounded-lg border border-t-border/18 bg-t-table px-3 py-2.5 text-left hover:border-t-highlight/60 cursor-pointer transition-colors"
   >
     <div className="min-w-0">
       <div className="text-[13px] sm:text-sm font-semibold text-t-text leading-snug">{label}</div>
@@ -99,7 +99,7 @@ const SegmentedRow = <T extends string>({
   options: Array<{ value: T; label: string }>;
   onChange: (next: T) => void;
 }) => (
-  <div className="rounded-lg border border-t-border/18 bg-t-table px-3 py-1.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-4">
+  <div className="min-h-[112px] sm:min-h-[72px] rounded-lg border border-t-border/18 bg-t-table px-3 py-3 sm:py-2.5 flex flex-col justify-center sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4">
     <div className="min-w-0">
       <div className="text-[13px] sm:text-sm font-semibold text-t-text leading-snug">{label}</div>
       {description && (
@@ -115,7 +115,7 @@ const SegmentedRow = <T extends string>({
           key={opt.value}
           type="button"
           onClick={() => onChange(opt.value)}
-          className={`min-h-[32px] px-2.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+          className={`min-h-[38px] sm:min-h-[36px] px-2.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
             value === opt.value
               ? 'bg-t-accent text-t-on-accent border-t-accent'
               : 'bg-t-panel text-t-text-muted border-t-border/20 hover:text-t-text'
@@ -336,7 +336,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => setShowColorSchemeMenu(true)}
-                className="w-full flex items-center justify-between gap-3 rounded-lg border border-t-border/18 bg-t-table px-3 py-2 text-left hover:border-t-highlight/60 cursor-pointer transition-colors"
+                className="w-full min-h-[72px] flex items-center justify-between gap-3 rounded-lg border border-t-border/18 bg-t-table px-3 py-2.5 text-left hover:border-t-highlight/60 cursor-pointer transition-colors"
               >
                 <span className="text-[13px] sm:text-sm font-semibold text-t-text leading-snug">
                   Colour Scheme
@@ -465,6 +465,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
 
                 <ToggleRow
+                  label="Show full Chronicle"
+                  description="Show full chronicle including hidden information"
+                  checked={settings.debugShowFullChronicle}
+                  onChange={(next) => onUpdateSettings({ debugShowFullChronicle: next })}
+                />
+
+                <ToggleRow
                   label="Show AI Decision Making"
                   description="Show AI tab on chronicle showing heuristic candidate move scores"
                   checked={settings.debugShowAiDecisions}
@@ -472,7 +479,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
 
                 {inActiveMatch && onDebugEndGame && onDebugTakeCard && (
-                  <div className="rounded-lg border border-t-border/18 bg-t-table px-3 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4">
+                  <div className="min-h-[112px] sm:min-h-[72px] rounded-lg border border-t-border/18 bg-t-table px-3 py-3 sm:py-2.5 flex flex-col justify-center sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4">
                     <div className="text-[13px] sm:text-sm font-semibold text-t-text">
                       Match Overrides
                     </div>
@@ -483,7 +490,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           onDebugEndGame('win');
                           onClose();
                         }}
-                        className="min-h-[36px] px-3 rounded-md bg-[#235B34] hover:bg-[#2c6f41] text-[#F5EFE2] text-xs font-semibold inline-flex items-center justify-center cursor-pointer whitespace-nowrap"
+                        className="min-h-[38px] sm:min-h-[36px] px-3 rounded-md bg-[#235B34] hover:bg-[#2c6f41] text-[#F5EFE2] text-xs font-semibold inline-flex items-center justify-center cursor-pointer whitespace-nowrap"
                       >
                         <span>Debug Win</span>
                       </button>
@@ -493,14 +500,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           onDebugEndGame('lose');
                           onClose();
                         }}
-                        className="min-h-[36px] px-3 rounded-md bg-[#8E2920] hover:bg-[#a63329] text-[#F5EFE2] text-xs font-semibold inline-flex items-center justify-center cursor-pointer whitespace-nowrap"
+                        className="min-h-[38px] sm:min-h-[36px] px-3 rounded-md bg-[#8E2920] hover:bg-[#a63329] text-[#F5EFE2] text-xs font-semibold inline-flex items-center justify-center cursor-pointer whitespace-nowrap"
                       >
                         <span>Debug Lose</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => setShowTakeCardPicker(true)}
-                        className="min-h-[36px] px-3 rounded-md border border-t-border/20 bg-t-panel hover:bg-t-elevated text-t-text text-xs font-semibold inline-flex items-center justify-center cursor-pointer whitespace-nowrap transition-colors"
+                        className="min-h-[38px] sm:min-h-[36px] px-3 rounded-md border border-t-border/20 bg-t-panel hover:bg-t-elevated text-t-text text-xs font-semibold inline-flex items-center justify-center cursor-pointer whitespace-nowrap transition-colors"
                       >
                         <span>Take Any Card</span>
                       </button>
