@@ -101,20 +101,26 @@ const DogmaParticipantsList: React.FC<{
   featuredIcon: FunctionalIcon;
   desktopLayout?: 'column' | 'grid';
   stopClickPropagation?: boolean;
+  dimmed?: boolean;
 }> = ({
   participants,
   featuredIcon,
   desktopLayout = 'column',
   stopClickPropagation = false,
+  dimmed = false,
 }) => {
   const stopProps = stopClickPropagation
     ? { onClick: (e: React.MouseEvent) => e.stopPropagation() }
     : {};
+  const dimClasses = dimmed ? 'opacity-35 grayscale brightness-75' : '';
 
   return (
     <>
       {/* Mobile: compact 2-column strip below the card */}
-      <div className="sm:hidden grid grid-cols-2 gap-1 w-full" {...stopProps}>
+      <div
+        className={`sm:hidden grid grid-cols-2 gap-1 w-full transition-[opacity,filter] duration-150 ${dimClasses}`}
+        {...stopProps}
+      >
         {participants.map((p) => {
           const tone = DOGMA_PARTICIPANT_TONE_CLASSES[p.highlight];
           return (
@@ -139,13 +145,13 @@ const DogmaParticipantsList: React.FC<{
 
       {/* Desktop: column beside single card, or grid below multi-card splayed stack */}
       <div
-        className={
+        className={`${
           desktopLayout === 'column'
             ? 'hidden sm:flex sm:flex-col sm:w-[220px] shrink-0 gap-1.5'
             : `hidden sm:grid ${
                 participants.length === 3 ? 'sm:grid-cols-3 max-w-2xl' : 'sm:grid-cols-2 max-w-lg'
               } w-full mx-auto gap-1.5`
-        }
+        } transition-[opacity,filter] duration-150 ${dimClasses}`}
         {...stopProps}
       >
         {participants.map((p) => {
@@ -899,7 +905,10 @@ const SplayedPileVisual: React.FC<{
   const theme = COLOR_THEMES[stack.color];
 
   // Bound Column 1 width strictly so splayed cards never overlap Column 2 on desktop
-  const modalInnerW = isMobile ? Math.max(276, viewportW - 44) : Math.min(540, Math.max(400, viewportW - 340));
+  const desktopAvailableW = Math.min(896, viewportW - 32) - 292;
+  const modalInnerW = isMobile
+    ? Math.max(276, viewportW - 44)
+    : Math.min(540, Math.max(286, desktopAvailableW));
   const hasHorizSpread = n > 1 && stack.splay !== 'up';
   const cardW = isMobile
     ? Math.max(204, Math.min(240, modalInnerW - (hasHorizSpread ? Math.min(80, (n - 1) * 20) : 0)))
@@ -950,10 +959,14 @@ const SplayedPileVisual: React.FC<{
   return (
     <div className="space-y-3">
       <div className="flex flex-col sm:flex-row sm:items-start gap-4">
-        {/* Column 1: Bounded overlapping pile visual */}
-        <div className="flex-1 min-w-0 overflow-hidden flex flex-col items-center">
+        {/* Column 1: Bounded overlapping pile visual (centered across modal when space allows) */}
+        <div className="flex-1 min-w-0 overflow-hidden p-1 flex items-center">
+          <div className="flex-1 min-w-0" aria-hidden="true" />
+          {!isMobile && (
+            <div className="w-[226px] shrink min-w-0" aria-hidden="true" />
+          )}
           <div
-            className="relative mx-auto max-w-full cursor-default"
+            className="relative shrink-0 max-w-full cursor-default"
             style={{ width: `${stageW}px`, height: `${stageH}px` }}
             role="group"
             aria-label={`Overlapping ${stack.color} pile (${stack.splay})`}
@@ -1067,6 +1080,7 @@ const SplayedPileVisual: React.FC<{
               );
             })}
           </div>
+          <div className="flex-1 min-w-0" aria-hidden="true" />
         </div>
 
         {/* Column 2 (Desktop): Fixed-width vertical list of truncated card buttons */}
@@ -1197,12 +1211,14 @@ export const CardInspectorModal: React.FC<{
       : null);
 
   const isMultiStack = Boolean(stack && stack.cards.length >= 2);
-  const showDogmaParticipants = Boolean(
+  const hasDogmaParticipants = Boolean(
     stack &&
       topStackCard &&
       dogmaParticipants &&
-      dogmaParticipants.length > 0 &&
-      (!activeCardId || activeCardId === topStackCard.instanceId)
+      dogmaParticipants.length > 0
+  );
+  const isViewingCoveredCard = Boolean(
+    activeCardId && topStackCard && activeCardId !== topStackCard.instanceId
   );
   const nonZeroStackIcons = stackIcons
     ? (Object.keys(stackIcons) as FunctionalIcon[]).filter((ic) => stackIcons[ic] > 0)
@@ -1223,7 +1239,7 @@ export const CardInspectorModal: React.FC<{
         className={`w-full ${
           isMultiStack
             ? 'sm:max-w-4xl'
-            : showDogmaParticipants
+            : hasDogmaParticipants
             ? 'sm:max-w-2xl'
             : 'sm:max-w-md'
         } max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl bg-t-panel border border-t-accent p-4 sm:p-5 text-t-text shadow-2xl space-y-3`}
@@ -1264,19 +1280,20 @@ export const CardInspectorModal: React.FC<{
               onClearFocus={() => setFocusedCardId(null)}
               onHoverCard={setHoveredCardId}
             />
-            {showDogmaParticipants && topStackCard && dogmaParticipants && (
+            {hasDogmaParticipants && topStackCard && dogmaParticipants && (
               <DogmaParticipantsList
                 participants={dogmaParticipants}
                 featuredIcon={topStackCard.featuredIcon}
                 desktopLayout="grid"
                 stopClickPropagation
+                dimmed={isViewingCoveredCard}
               />
             )}
           </>
         )}
 
         {stack && stack.cards.length === 1 && (
-          showDogmaParticipants && topStackCard && dogmaParticipants ? (
+          hasDogmaParticipants && topStackCard && dogmaParticipants ? (
             <div className="flex flex-col sm:flex-row sm:items-start sm:justify-center gap-2.5 sm:gap-4">
               <div className="w-full sm:flex-1 sm:min-w-0 flex justify-center">
                 <div
