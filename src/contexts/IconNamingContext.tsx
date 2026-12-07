@@ -58,26 +58,97 @@ export const FormattedIconText: React.FC<{
   if (segments.length === 1 && segments[0].kind === 'text') {
     return <>{segments[0].text}</>;
   }
+
+  // Group contiguous non-whitespace runs so punctuation attached to an icon
+  // (e.g. "{{crown}}," or "({{tower}})") never wraps onto a new line without the icon.
+  type InlinePart =
+    | { kind: 'text'; text: string }
+    | { kind: 'icon'; icon: FunctionalIcon };
+  const runs: Array<
+    | { kind: 'plain'; text: string }
+    | { kind: 'group'; parts: InlinePart[] }
+  > = [];
+
+  let currentRun: InlinePart[] = [];
+  let currentHasIcon = false;
+
+  const flushRun = () => {
+    if (currentRun.length === 0) return;
+    if (currentHasIcon) {
+      runs.push({ kind: 'group', parts: currentRun });
+    } else {
+      const joined = currentRun.map((p) => (p.kind === 'text' ? p.text : '')).join('');
+      const prev = runs[runs.length - 1];
+      if (prev && prev.kind === 'plain') {
+        prev.text += joined;
+      } else {
+        runs.push({ kind: 'plain', text: joined });
+      }
+    }
+    currentRun = [];
+    currentHasIcon = false;
+  };
+
+  for (const seg of segments) {
+    if (seg.kind === 'icon') {
+      currentRun.push(seg);
+      currentHasIcon = true;
+    } else {
+      const pieces = seg.text.split(/(\s+)/);
+      for (const piece of pieces) {
+        if (!piece) continue;
+        if (/^\s+$/.test(piece)) {
+          flushRun();
+          const prev = runs[runs.length - 1];
+          if (prev && prev.kind === 'plain') {
+            prev.text += piece;
+          } else {
+            runs.push({ kind: 'plain', text: piece });
+          }
+        } else {
+          currentRun.push({ kind: 'text', text: piece });
+        }
+      }
+    }
+  }
+  flushRun();
+
+  const renderIcon = (icon: FunctionalIcon, key: React.Key) => (
+    <span
+      key={key}
+      title={
+        ICON_LABELS[icon] === OFFICIAL_ICON_LABELS[icon]
+          ? ICON_LABELS[icon]
+          : `${ICON_LABELS[icon]} (${OFFICIAL_ICON_LABELS[icon]})`
+      }
+      aria-label={ICON_LABELS[icon]}
+      className="inline-block w-[0.8em] h-[0.8em] align-[-0.08em] leading-none overflow-hidden select-none"
+    >
+      <IconGlyph slot={icon} size="100%" tight className="block w-full h-full" />
+    </span>
+  );
+
   return (
     <>
-      {segments.map((seg, idx) =>
-        seg.kind === 'text' ? (
-          <React.Fragment key={idx}>{seg.text}</React.Fragment>
-        ) : (
-          <span
-            key={idx}
-            title={
-              ICON_LABELS[seg.icon] === OFFICIAL_ICON_LABELS[seg.icon]
-                ? ICON_LABELS[seg.icon]
-                : `${ICON_LABELS[seg.icon]} (${OFFICIAL_ICON_LABELS[seg.icon]})`
-            }
-            aria-label={ICON_LABELS[seg.icon]}
-            className="inline-block w-[0.8em] h-[0.8em] align-[-0.08em] leading-none overflow-hidden select-none"
-          >
-            <IconGlyph slot={seg.icon} size="100%" tight className="block w-full h-full" />
+      {runs.map((run, idx) => {
+        if (run.kind === 'plain') {
+          return <React.Fragment key={idx}>{run.text}</React.Fragment>;
+        }
+        if (run.parts.length === 1 && run.parts[0].kind === 'icon') {
+          return renderIcon(run.parts[0].icon, idx);
+        }
+        return (
+          <span key={idx} className="inline whitespace-nowrap">
+            {run.parts.map((part, pIdx) =>
+              part.kind === 'text' ? (
+                <React.Fragment key={pIdx}>{part.text}</React.Fragment>
+              ) : (
+                renderIcon(part.icon, pIdx)
+              )
+            )}
           </span>
-        )
-      )}
+        );
+      })}
     </>
   );
 };

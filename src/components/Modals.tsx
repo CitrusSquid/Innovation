@@ -889,34 +889,54 @@ const SplayedPileVisual: React.FC<{
   onClearFocus: () => void;
   onHoverCard: (cardId: string | null) => void;
 }> = ({ stack, focusedCardId, hoveredCardId, onSelectCard, onClearFocus, onHoverCard }) => {
-  const [viewportW, setViewportW] = useState(
-    typeof window !== 'undefined' ? window.innerWidth : 1024
+  const [viewport, setViewport] = useState(() =>
+    typeof window !== 'undefined'
+      ? { w: window.innerWidth, h: window.innerHeight }
+      : { w: 1024, h: 768 }
   );
 
   useEffect(() => {
-    const onResize = () => setViewportW(window.innerWidth);
+    const onResize = () => setViewport({ w: window.innerWidth, h: window.innerHeight });
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  const isMobile = viewportW < 640;
+  const viewportW = viewport.w;
+  const viewportH = viewport.h;
+  const hasSidebar = viewportW >= 768;
+  const isLandscapePhone = viewportW >= 540 && viewportW > viewportH;
+  const useHorizontalCard = viewportW >= 640 || isLandscapePhone;
   const cards = stack.cards; // index 0 = bottom, index n-1 = top
   const n = cards.length;
   const theme = COLOR_THEMES[stack.color];
 
-  // Bound Column 1 width strictly so splayed cards never overlap Column 2 on desktop
+  // Bound Column 1 width strictly so splayed cards never overlap Column 2 on desktop (>= 768px)
   const desktopAvailableW = Math.min(896, viewportW - 32) - 292;
-  const modalInnerW = isMobile
-    ? Math.max(276, viewportW - 44)
-    : Math.min(540, Math.max(286, desktopAvailableW));
+  const modalInnerW = hasSidebar
+    ? Math.min(600, Math.max(300, desktopAvailableW))
+    : Math.max(276, viewportW - 44);
   const hasHorizSpread = n > 1 && stack.splay !== 'up';
-  const cardW = isMobile
-    ? Math.max(204, Math.min(240, modalInnerW - (hasHorizSpread ? Math.min(80, (n - 1) * 20) : 0)))
-    : 286;
-  const cardH = isMobile ? 330 : 365;
+  const cardW = useHorizontalCard
+    ? Math.min(
+        356,
+        Math.max(
+          hasSidebar ? 280 : 260,
+          modalInnerW - (hasHorizSpread ? Math.min(hasSidebar ? 180 : 160, (n - 1) * 28) : 0)
+        )
+      )
+    : Math.max(204, Math.min(240, modalInnerW - (hasHorizSpread ? Math.min(80, (n - 1) * 20) : 0)));
+  const cardH = useHorizontalCard
+    ? viewportH < 460
+      ? cardW < 320
+        ? 248
+        : 236
+      : 254
+    : viewportH < 640
+    ? 296
+    : 330;
 
-  const maxOffsetX = isMobile ? Math.max(0, modalInnerW - cardW) : Math.max(0, modalInnerW - cardW - 12);
-  const maxOffsetY = isMobile ? 132 : 160;
+  const maxOffsetX = hasSidebar ? Math.max(0, modalInnerW - cardW - 12) : Math.max(0, modalInnerW - cardW);
+  const maxOffsetY = viewportH < 460 ? 96 : hasSidebar ? 140 : 124;
 
   const stepX =
     n > 1
@@ -958,11 +978,11 @@ const SplayedPileVisual: React.FC<{
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-col sm:flex-row sm:items-start gap-4">
+      <div className="flex flex-col md:flex-row md:items-start gap-4">
         {/* Column 1: Bounded overlapping pile visual (centered across modal when space allows) */}
         <div className="flex-1 min-w-0 overflow-hidden p-1 flex items-center">
           <div className="flex-1 min-w-0" aria-hidden="true" />
-          {!isMobile && (
+          {hasSidebar && (
             <div className="w-[226px] shrink min-w-0" aria-hidden="true" />
           )}
           <div
@@ -1083,8 +1103,8 @@ const SplayedPileVisual: React.FC<{
           <div className="flex-1 min-w-0" aria-hidden="true" />
         </div>
 
-        {/* Column 2 (Desktop): Fixed-width vertical list of truncated card buttons */}
-        {!isMobile && (
+        {/* Column 2 (Desktop >= 768px): Fixed-width vertical list of truncated card buttons */}
+        {hasSidebar && (
           <div
             onClick={(e) => e.stopPropagation()}
             className="w-[210px] shrink-0 flex flex-col gap-1.5 max-h-[420px] overflow-y-auto pr-0.5 cursor-default"
@@ -1124,8 +1144,8 @@ const SplayedPileVisual: React.FC<{
         )}
       </div>
 
-      {/* Mobile: Bottom equal-width compact index buttons (Top, #2, #3...) */}
-      {isMobile && (
+      {/* Compact (< 768px): Bottom equal-width index buttons (Top, #2, #3...) */}
+      {!hasSidebar && (
         <div
           onClick={(e) => e.stopPropagation()}
           className="flex flex-wrap items-center justify-center gap-1.5 cursor-default"

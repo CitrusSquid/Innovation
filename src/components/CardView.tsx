@@ -699,7 +699,7 @@ export const CardTile: React.FC<{
         <div className="w-11 sm:w-12 shrink-0 flex flex-col items-center pt-3 px-1">
           <IconGlyph slot={card.icons.tl} size={31} />
         </div>
-        <div className="flex-1 min-w-0 bg-[#F5EFE2] rounded-bl-lg border-l border-b border-[#1F1A17]/15 p-3 min-h-[220px] flex flex-col justify-start gap-2">
+        <div className="flex-1 min-w-0 bg-[#F5EFE2] rounded-bl-lg border-l border-b border-[#1F1A17]/15 p-3 min-h-[172px] sm:min-h-[180px] flex flex-col justify-start gap-2">
           <AbilityRows
             abilities={card.abilities}
             defId={card.defId}
