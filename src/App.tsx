@@ -17,13 +17,15 @@ import { clearAutoMatch, clearUndoHistory, loadAutoMatch, loadUndoHistory, saveA
 import { chooseActionForBackend } from './engine/tdWeights';
 import { shouldInvalidateFairUndo } from './engine/undo';
 import {
-  collectCompletedDogmaFailures,
+  claimCompletedDogmaNoticeGroups,
   collectSequentialPopupEvents,
   computeDogmaParticipantStatuses,
   computePrivacyCurtainContext,
   createSequentialPopupBaseline,
   flushPendingDogmaNotice,
   formatMatchChronicleText,
+  projectDogmaNoticeGroupForViewer,
+  type CompletedDogmaNoticeGroup,
   type DogmaFailureNoticeSummary,
   type PendingDogmaNoticeTracker,
   type SequentialPopupEvent,
@@ -63,17 +65,20 @@ import { UIGuideModal } from './components/UIGuideModal';
 
 type AppPopupItem =
   | { id: string; kind: 'opponent_move'; notice: OpponentMoveNotice }
-  | { id: string; kind: 'self_execute'; event: SelfExecuteEvent; isRecap?: boolean }
-  | { id: string; kind: 'repeat_draw'; event: RepeatDrawStepEvent; isRecap?: boolean }
-  | { id: string; kind: 'action_notice'; notice: DogmaFailureNoticeSummary }
-  | { id: string; kind: 'achievement'; notice: AchievementPopupNotice };
+  | { id: string; kind: 'self_execute'; seq?: number; event: SelfExecuteEvent; isRecap?: boolean }
+  | { id: string; kind: 'repeat_draw'; seq?: number; event: RepeatDrawStepEvent }
+  | { id: string; kind: 'action_notice'; seq?: number; notice: DogmaFailureNoticeSummary }
+  | { id: string; kind: 'achievement'; seq?: number; notice: AchievementPopupNotice };
 
 function markPopupAsRecap(item: AppPopupItem): AppPopupItem {
   if (item.kind === 'opponent_move') {
     return { ...item, notice: { ...item.notice, isRecap: true } };
   }
-  if (item.kind === 'self_execute' || item.kind === 'repeat_draw') {
+  if (item.kind === 'self_execute') {
     return { ...item, isRecap: true };
+  }
+  if (item.kind === 'repeat_draw') {
+    return item;
   }
   if (item.kind === 'action_notice') {
     return { ...item, notice: { ...item.notice, isRecap: true } };
@@ -84,42 +89,67 @@ function markPopupAsRecap(item: AppPopupItem): AppPopupItem {
 function toAppPopupItems(events: SequentialPopupEvent[]): AppPopupItem[] {
   return events.map((item) => {
     if (item.kind === 'self_execute') {
-      return { id: `se_${item.event.id}`, kind: 'self_execute', event: item.event };
+      return { id: `se_${item.event.id}`, kind: 'self_execute', seq: item.seq, event: item.event };
     }
     if (item.kind === 'repeat_draw') {
-      return { id: `rd_${item.event.id}`, kind: 'repeat_draw', event: item.event };
+      return { id: `rd_${item.event.id}`, kind: 'repeat_draw', seq: item.seq, event: item.event };
     }
-    return { id: `ach_${item.notice.id}`, kind: 'achievement', notice: item.notice };
+    return { id: `ach_${item.notice.id}`, kind: 'achievement', seq: item.seq, notice: item.notice };
   });
 }
 
 function collectPopupItemsFromBaseline(
   baseline: ReturnType<typeof createSequentialPopupBaseline>,
   nextState: GameState,
-  settings: Pick<AppSettings, 'showOpponentMoves' | 'achievementPopups'>,
-  suppressPopups: boolean
+  options: {
+    showOpponentMoves: AppSettings['showOpponentMoves'];
+    showHumanOpponentMoves?: AppSettings['showOpponentMoves'];
+    achievementPopups: boolean;
+    showPlayerTurnPopups: boolean;
+    viewerId?: string;
+    suppressPopups?: boolean;
+  }
 ): AppPopupItem[] {
   return toAppPopupItems(
     collectSequentialPopupEvents(baseline, nextState, {
-      showOpponentMoves: settings.showOpponentMoves,
-      achievementPopups: settings.achievementPopups,
-      suppressPopups,
+      showOpponentMoves: options.showOpponentMoves,
+      showHumanOpponentMoves: options.showHumanOpponentMoves,
+      achievementPopups: options.achievementPopups,
+      showPlayerTurnPopups: options.showPlayerTurnPopups,
+      viewerId: options.viewerId,
+      suppressPopups: options.suppressPopups,
     })
   );
 }
 
-function filterTurnRepeatDraws(
-  items: AppPopupItem[],
-  state: GameState,
+function sortSequentialAppPopups(items: AppPopupItem[]): AppPopupItem[] {
+  return [...items].sort((a, b) => {
+    const seqA = a.kind === 'opponent_move' ? Number.MAX_SAFE_INTEGER : (a.seq ?? Number.MAX_SAFE_INTEGER);
+    const seqB = b.kind === 'opponent_move' ? Number.MAX_SAFE_INTEGER : (b.seq ?? Number.MAX_SAFE_INTEGER);
+    return seqA - seqB;
+  });
+}
+
+function buildNoticesForViewer(
+  groups: CompletedDogmaNoticeGroup[],
+  nextState: GameState,
+  viewerId: string,
+  settings: Pick<AppSettings, 'showOpponentMoves' | 'showHumanOpponentMoves'>,
   showPlayerTurnPopups: boolean
 ): AppPopupItem[] {
-  if (showPlayerTurnPopups) return items;
-  return items.filter((item) => {
-    if (item.kind !== 'repeat_draw') return true;
-    const actor = state.players.find((p) => p.id === item.event.actorId);
-    // AI repeat draws remain governed by AI Opponent Move popups; only human-turn repeat draws obey Player turn popups.
-    return Boolean(actor?.isAI);
-  });
+  if (!showPlayerTurnPopups || groups.length === 0) return [];
+  const items: AppPopupItem[] = [];
+  for (const group of groups) {
+    const activator = nextState.players.find((p) => p.id === group.activatingPlayerId);
+    const oppMode = activator?.isAI ? settings.showOpponentMoves : settings.showHumanOpponentMoves;
+    const summary = projectDogmaNoticeGroupForViewer(group, viewerId, {
+      includeDirectOpponentSteps: oppMode === 'off',
+    });
+    if (summary) {
+      items.push({ id: summary.id, kind: 'action_notice', seq: summary.seq, notice: summary });
+    }
+  }
+  return items;
 }
 
 function isPopupForActor(item: AppPopupItem, actorId: string, actorName: string): boolean {
@@ -317,6 +347,7 @@ export function App() {
   const [redoStack, setRedoStack] = useState<GameState[]>([]);
   const [historyRevision, setHistoryRevision] = useState(0);
   const [revealedHumanId, setRevealedHumanId] = useState<string | null>(null);
+  const [livePreHandoffViewerId, setLivePreHandoffViewerId] = useState<string | null>(null);
   const [lastHumanViewerId, setLastHumanViewerId] = useState<string | null>(null);
   const [showRulesModal, setShowRulesModal] = useState(false);
   const [showUIGuideModal, setShowUIGuideModal] = useState(false);
@@ -418,11 +449,15 @@ export function App() {
   }, []);
 
   const dismissActivePopup = useCallback(() => {
+    if (popupQueue.length <= 1) {
+      setLivePreHandoffViewerId(null);
+    }
     setPopupQueue((prev) => prev.slice(1));
-  }, []);
+  }, [popupQueue.length]);
 
   const resetPopupTracking = useCallback((seedState?: GameState | null) => {
     setPopupQueue([]);
+    setLivePreHandoffViewerId(null);
     activeAIDogmaTrackerRef.current = null;
     multiHumanTrackersRef.current = {};
     pendingPopupsByHumanRef.current = {};
@@ -435,7 +470,7 @@ export function App() {
     if (items.length === 0) return;
     const prev = pendingPopupsByHumanRef.current[humanId] ?? [];
     const seen = new Set(prev.map((item) => item.id));
-    const fresh = items.filter((item) => !seen.has(item.id)).map(markPopupAsRecap);
+    const fresh = items.filter((item) => !seen.has(item.id));
     if (fresh.length > 0) {
       pendingPopupsByHumanRef.current[humanId] = [...prev, ...fresh];
     }
@@ -560,21 +595,23 @@ export function App() {
         settings.playerTurnPopups,
         isHorizontalView
       );
-      const completedFailures = collectCompletedDogmaFailures(
+      const completedNoticeGroups = claimCompletedDogmaNoticeGroups(
         nextState,
         emittedFailureIdsRef.current
       );
-      const humanFailures = showPlayerTurnPopups
-        ? completedFailures.filter(
-            (notice) => !nextState.players.find((p) => p.id === notice.activatingPlayerId)?.isAI
-          )
-        : [];
-      const makeFailureItems = (notices: DogmaFailureNoticeSummary[]): AppPopupItem[] =>
-        notices.map((notice) => ({ id: notice.id, kind: 'action_notice', notice }));
 
       if (!multiHuman) {
         const singleHumanViewerId = humans.length === 1 ? humans[0].id : null;
         const defaultBaseline = createSequentialPopupBaseline(prevState);
+        const humanNotices = singleHumanViewerId
+          ? buildNoticesForViewer(
+              completedNoticeGroups,
+              nextState,
+              singleHumanViewerId,
+              settings,
+              showPlayerTurnPopups
+            )
+          : [];
 
         if (actorBefore.isAI) {
           const tracker =
@@ -597,30 +634,32 @@ export function App() {
             if (flushed.details !== null) {
               const notice = trackerToNotice(tracker, flushed.details, nextState);
               batch.push({ id: `opp_${notice.id}`, kind: 'opponent_move', notice });
-              batch.push(
-                ...filterTurnRepeatDraws(
-                  collectPopupItemsFromBaseline(
-                    tracker.popupBaseline ?? defaultBaseline,
-                    nextState,
-                    settings,
-                    false
-                  ),
-                  nextState,
-                  showPlayerTurnPopups
-                )
+              const seqEvents = collectPopupItemsFromBaseline(
+                tracker.popupBaseline ?? defaultBaseline,
+                nextState,
+                {
+                  showOpponentMoves: settings.showOpponentMoves,
+                  achievementPopups: settings.achievementPopups,
+                  showPlayerTurnPopups,
+                  viewerId: singleHumanViewerId ?? undefined,
+                }
               );
+              batch.push(...sortSequentialAppPopups([...seqEvents, ...humanNotices]));
               tracker.popupBaseline = createSequentialPopupBaseline(nextState);
+            } else if (humanNotices.length > 0) {
+              batch.push(...humanNotices);
             }
             activeAIDogmaTrackerRef.current = flushed.done ? null : tracker;
           } else {
             if (action.type === 'dogma' || settings.showOpponentMoves === 'off') {
               activeAIDogmaTrackerRef.current = null;
             }
-            const seqItems = filterTurnRepeatDraws(
-              collectPopupItemsFromBaseline(defaultBaseline, nextState, settings, false),
-              nextState,
-              showPlayerTurnPopups
-            );
+            const seqItems = collectPopupItemsFromBaseline(defaultBaseline, nextState, {
+              showOpponentMoves: settings.showOpponentMoves,
+              achievementPopups: settings.achievementPopups,
+              showPlayerTurnPopups,
+              viewerId: singleHumanViewerId ?? undefined,
+            });
             const rawNotice = buildOpponentMoveNotice(
               prevState,
               nextState,
@@ -635,17 +674,17 @@ export function App() {
             if (notice) {
               batch.push({ id: `opp_${notice.id}`, kind: 'opponent_move', notice });
             }
-            batch.push(...seqItems);
+            batch.push(...sortSequentialAppPopups([...seqItems, ...humanNotices]));
           }
-          batch.push(...makeFailureItems(humanFailures));
           if (batch.length > 0) enqueuePopups(batch);
         } else {
-          const seqItems = filterTurnRepeatDraws(
-            collectPopupItemsFromBaseline(defaultBaseline, nextState, settings, false),
-            nextState,
-            showPlayerTurnPopups
-          );
-          const batch: AppPopupItem[] = [...seqItems, ...makeFailureItems(humanFailures)];
+          const seqItems = collectPopupItemsFromBaseline(defaultBaseline, nextState, {
+            showOpponentMoves: settings.showOpponentMoves,
+            achievementPopups: settings.achievementPopups,
+            showPlayerTurnPopups,
+            viewerId: singleHumanViewerId ?? undefined,
+          });
+          const batch: AppPopupItem[] = sortSequentialAppPopups([...seqItems, ...humanNotices]);
 
           if (action.type === 'answer_prompt' && activeAIDogmaTrackerRef.current) {
             const tracker = activeAIDogmaTrackerRef.current;
@@ -694,7 +733,7 @@ export function App() {
         !actorBefore.isAI &&
         (nextState.phase === 'gameover' || nextActorId === actorBefore.id);
 
-      // 1) Acting human's own turn notices (achievements, repeat draws, self-executes, or returning prompt results)
+      // 1) Acting human's own turn notices (achievements, repeat draws, self-executes, notices, or returning prompt results)
       if (!actorBefore.isAI) {
         const ownBatch: AppPopupItem[] = [];
         const ownTracker = multiHumanTrackersRef.current[actorBefore.id] ?? null;
@@ -735,40 +774,42 @@ export function App() {
           }
         }
 
-        const seqForActor = filterTurnRepeatDraws(
-          collectPopupItemsFromBaseline(defaultBaseline, nextState, settings, false),
+        const seqForActor = collectPopupItemsFromBaseline(defaultBaseline, nextState, {
+          showOpponentMoves: settings.showOpponentMoves,
+          showHumanOpponentMoves: settings.showHumanOpponentMoves,
+          achievementPopups: settings.achievementPopups,
+          showPlayerTurnPopups,
+          viewerId: actorBefore.id,
+        });
+        const ownNotices = buildNoticesForViewer(
+          completedNoticeGroups,
           nextState,
+          actorBefore.id,
+          settings,
           showPlayerTurnPopups
         );
-        ownBatch.push(...seqForActor);
-        ownBatch.push(
-          ...makeFailureItems(
-            humanFailures.filter((notice) => notice.activatingPlayerId === actorBefore.id)
-          )
-        );
+        ownBatch.push(...sortSequentialAppPopups([...seqForActor, ...ownNotices]));
 
         if (ownBatch.length > 0) {
-          if (actorRetainsControl || nextState.phase === 'gameover') {
-            enqueuePopups(ownBatch);
-          } else {
-            queueCatchUpForHuman(actorBefore.id, ownBatch);
+          enqueuePopups(ownBatch);
+          if (!actorRetainsControl && nextState.phase !== 'gameover') {
+            setLivePreHandoffViewerId(actorBefore.id);
           }
         }
       }
 
-      const deferredHumanFailures = humanFailures.filter(
-        (notice) => actorBefore.isAI || notice.activatingPlayerId !== actorBefore.id
-      );
-      for (const notice of deferredHumanFailures) {
-        const items = makeFailureItems([notice]);
-        if (nextState.phase === 'gameover') {
-          enqueuePopups(items);
-        } else {
-          queueCatchUpForHuman(notice.activatingPlayerId, items);
-        }
-      }
-
       if (nextState.phase === 'gameover') {
+        const remainingHumans = humans.filter((h) => h.id !== actorBefore.id);
+        for (const human of remainingHumans) {
+          const endNotices = buildNoticesForViewer(
+            completedNoticeGroups,
+            nextState,
+            human.id,
+            settings,
+            showPlayerTurnPopups
+          );
+          if (endNotices.length > 0) enqueuePopups(endNotices);
+        }
         multiHumanTrackersRef.current = {};
         return;
       }
@@ -803,17 +844,26 @@ export function App() {
             });
             if (flushed.details !== null) {
               const notice = trackerToNotice(tracker, flushed.details, nextState);
-              viewerItems.push({ id: `opp_${notice.id}_${human.id}`, kind: 'opponent_move', notice });
+              const isLivePromptIntro =
+                nextState.activeDogma !== null && nextActorId === human.id && !flushed.done;
+              const oppItem: AppPopupItem = {
+                id: `opp_${notice.id}_${human.id}`,
+                kind: 'opponent_move',
+                notice,
+              };
+              viewerItems.push(isLivePromptIntro ? oppItem : markPopupAsRecap(oppItem));
               const seqEvents = collectPopupItemsFromBaseline(
                 tracker.popupBaseline ?? defaultBaseline,
                 nextState,
                 {
-                  showOpponentMoves: actorOppMode,
+                  showOpponentMoves: settings.showOpponentMoves,
+                  showHumanOpponentMoves: settings.showHumanOpponentMoves,
                   achievementPopups: settings.achievementPopups,
-                },
-                false
-              ).filter((item) => item.kind !== 'repeat_draw');
-              viewerItems.push(...seqEvents);
+                  showPlayerTurnPopups: false,
+                  viewerId: human.id,
+                }
+              );
+              viewerItems.push(...seqEvents.map(markPopupAsRecap));
               tracker.popupBaseline = createSequentialPopupBaseline(nextState);
             }
             if (flushed.done) {
@@ -826,15 +876,13 @@ export function App() {
           if (nextState.activeDogma === null) {
             multiHumanTrackersRef.current[human.id] = null;
           }
-          const seqItems = collectPopupItemsFromBaseline(
-            defaultBaseline,
-            nextState,
-            {
-              showOpponentMoves: actorOppMode,
-              achievementPopups: settings.achievementPopups,
-            },
-            false
-          ).filter((item) => item.kind !== 'repeat_draw');
+          const seqItems = collectPopupItemsFromBaseline(defaultBaseline, nextState, {
+            showOpponentMoves: settings.showOpponentMoves,
+            showHumanOpponentMoves: settings.showHumanOpponentMoves,
+            achievementPopups: settings.achievementPopups,
+            showPlayerTurnPopups: false,
+            viewerId: human.id,
+          });
 
           const rawNotice =
             action.type === 'answer_prompt'
@@ -852,10 +900,21 @@ export function App() {
           const hasAch = seqItems.some((item) => item.kind === 'achievement');
           const notice = rawNotice && rawNotice.kind === 'achieve' && hasAch ? null : rawNotice;
           if (notice) {
-            viewerItems.push({ id: `opp_${notice.id}_${human.id}`, kind: 'opponent_move', notice });
+            viewerItems.push(
+              markPopupAsRecap({ id: `opp_${notice.id}_${human.id}`, kind: 'opponent_move', notice })
+            );
           }
-          viewerItems.push(...seqItems);
+          viewerItems.push(...seqItems.map(markPopupAsRecap));
         }
+
+        const otherNotices = buildNoticesForViewer(
+          completedNoticeGroups,
+          nextState,
+          human.id,
+          settings,
+          showPlayerTurnPopups
+        );
+        viewerItems.push(...otherNotices);
 
         if (viewerItems.length > 0) {
           queueCatchUpForHuman(human.id, viewerItems);
@@ -1181,6 +1240,7 @@ export function App() {
   // Determine which player's PlayerView to render
   const viewerId = useMemo(() => {
     if (!gameState) return null;
+    if (livePreHandoffViewerId && popupQueue.length > 0) return livePreHandoffViewerId;
     if (isAllAI) return gameState.players[0].id;
     if (isMultiHuman) {
       if (activeActor && !activeActor.isAI) return activeActor.id;
@@ -1190,15 +1250,27 @@ export function App() {
       return humanPlayers[0].id;
     }
     return humanPlayers[0]?.id ?? gameState.players[0].id;
-  }, [gameState, isAllAI, isMultiHuman, activeActor, lastHumanViewerId, humanPlayers]);
+  }, [gameState, livePreHandoffViewerId, popupQueue.length, isAllAI, isMultiHuman, activeActor, lastHumanViewerId, humanPlayers]);
 
-  const curtainContext = useMemo(
+  const rawCurtainContext = useMemo(
     () => computePrivacyCurtainContext(gameState, revealedHumanId),
     [gameState, revealedHumanId]
   );
+  const deferCurtainForLivePopups = livePreHandoffViewerId !== null && popupQueue.length > 0;
+  const curtainContext = useMemo(
+    () =>
+      deferCurtainForLivePopups
+        ? { ...rawCurtainContext, needsCurtain: false }
+        : rawCurtainContext,
+    [rawCurtainContext, deferCurtainForLivePopups]
+  );
 
   const maskViewerSecrets = Boolean(
-    isMultiHuman && gameState && gameState.phase !== 'gameover' && activeActor?.isAI
+    isMultiHuman &&
+      gameState &&
+      gameState.phase !== 'gameover' &&
+      activeActor?.isAI &&
+      !deferCurtainForLivePopups
   );
 
   const playerView = useMemo(() => {
@@ -1489,7 +1561,6 @@ export function App() {
 
       <RepeatDrawModal
         event={visiblePopup?.kind === 'repeat_draw' ? visiblePopup.event : null}
-        isRecap={visiblePopup?.kind === 'repeat_draw' ? Boolean(visiblePopup.isRecap) : false}
         remainingCount={
           visiblePopup?.kind === 'repeat_draw'
             ? popupQueue.slice(1).filter((item) => item.kind === 'repeat_draw').length

@@ -275,6 +275,8 @@ export interface DogmaExecutionContext {
   parentLogId?: string;
   /** Transient cursor into state.log used to capture per-self-execute step details */
   stepLogCursor?: number;
+  /** Transient player ID while resolving an interactive prompt in resolveDogmaPromptAnswer */
+  promptRespondentId?: string;
 }
 
 export interface ActionLogEntry {
@@ -346,9 +348,16 @@ export interface RepeatDrawStepEvent {
   outcomeText: string;
 }
 
+export interface NoticeCardEntry {
+  card: CardInstance;
+  /** When set, only these player IDs may render the CardTile; otherwise the card is public */
+  visibleToPlayerIds?: string[];
+}
+
 export interface DogmaFailureRecord {
   id: string;
   seq: number;
+  kind?: 'failure' | 'info';
   actionLabel?: string;
   parentLogId: string;
   activatingPlayerId: string;
@@ -358,6 +367,10 @@ export interface DogmaFailureRecord {
   cardName: string;
   isDemand: boolean;
   reason: string;
+  viewerMessages?: Record<string, string>;
+  cards?: NoticeCardEntry[];
+  afterPrompt?: boolean;
+  isFreeDraw?: boolean;
 }
 
 export interface SelfExecuteEvent {

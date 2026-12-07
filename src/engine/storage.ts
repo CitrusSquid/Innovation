@@ -145,6 +145,11 @@ function migrateLegacyCoinIcons(state: GameState): void {
   for (const ev of state.repeatDrawEvents ?? []) {
     normalizeLegacyCardInstance(ev.card);
   }
+  for (const ev of state.dogmaFailureEvents ?? []) {
+    for (const entry of ev.cards ?? []) {
+      normalizeLegacyCardInstance(entry.card);
+    }
+  }
 }
 
 export function deserializeGameState(raw: string): GameState {

@@ -129,7 +129,22 @@ export function cloneGameState(state: GameState): GameState {
           }
         : {}),
       ...(state.dogmaFailureEvents
-        ? { dogmaFailureEvents: state.dogmaFailureEvents.map((ev) => ({ ...ev })) }
+        ? {
+            dogmaFailureEvents: state.dogmaFailureEvents.map((ev) => ({
+              ...ev,
+              ...(ev.viewerMessages ? { viewerMessages: { ...ev.viewerMessages } } : {}),
+              ...(ev.cards
+                ? {
+                    cards: ev.cards.map((entry) => ({
+                      card: { ...entry.card },
+                      ...(entry.visibleToPlayerIds
+                        ? { visibleToPlayerIds: [...entry.visibleToPlayerIds] }
+                        : {}),
+                    })),
+                  }
+                : {}),
+            })),
+          }
         : {}),
       ...(state.achievementPopupSeqs
         ? { achievementPopupSeqs: { ...state.achievementPopupSeqs } }
@@ -195,7 +210,22 @@ export function cloneGameState(state: GameState): GameState {
         }
       : {}),
     ...(state.dogmaFailureEvents
-      ? { dogmaFailureEvents: state.dogmaFailureEvents.map((ev) => ({ ...ev })) }
+      ? {
+          dogmaFailureEvents: state.dogmaFailureEvents.map((ev) => ({
+            ...ev,
+            ...(ev.viewerMessages ? { viewerMessages: { ...ev.viewerMessages } } : {}),
+            ...(ev.cards
+              ? {
+                  cards: ev.cards.map((entry) => ({
+                    card: { ...entry.card },
+                    ...(entry.visibleToPlayerIds
+                      ? { visibleToPlayerIds: [...entry.visibleToPlayerIds] }
+                      : {}),
+                  })),
+                }
+              : {}),
+          })),
+        }
       : {}),
     ...(state.achievementPopupSeqs
       ? { achievementPopupSeqs: { ...state.achievementPopupSeqs } }

@@ -1,7 +1,12 @@
 import { BASE_CARD_DATABASE, instantiateCard } from '../data/cards/catalog';
 import { ALL_AGES, ALL_COLORS } from './constants';
 import { resolveDogmaPromptAnswer, startDogmaStep } from './dogmaEffects';
-import { flushStepLogsToSelfExecute, recordActionFailure } from './dogmaHelpers';
+import {
+  flushStepLogsToSelfExecute,
+  privateNoticeCard,
+  recordActionFailure,
+  recordActionInfo,
+} from './dogmaHelpers';
 import {
   appendLog,
   checkAchievementVictoryAtActionEnd,
@@ -486,6 +491,7 @@ function advanceActiveDogma(state: GameState, initiatingPlayerId?: string): void
           return;
         }
         if (drawRes.card) {
+          const viewerFreeDrawMsg = `${actor.name}: Free Draw from Age ${drawRes.drawnFromAge} (sharing bonus): Drew ${drawRes.card.name} [${drawRes.card.age}].`;
           appendLog(
             state,
             ctx.activatingPlayerId,
@@ -494,6 +500,23 @@ function advanceActiveDogma(state: GameState, initiatingPlayerId?: string): void
             ctx.parentLogId,
             {
               fullMessage: `${actor.name}: Free Draw ${drawRes.card.name} [${drawRes.card.age}] from Age ${drawRes.drawnFromAge} (sharing bonus).`,
+              viewerMessages: {
+                [ctx.activatingPlayerId]: viewerFreeDrawMsg,
+              },
+            }
+          );
+          recordActionInfo(
+            state,
+            ctx,
+            ctx.activatingPlayerId,
+            false,
+            `Free Draw from Age ${drawRes.drawnFromAge} (sharing bonus).`,
+            {
+              isFreeDraw: true,
+              viewerMessages: {
+                [ctx.activatingPlayerId]: `Free Draw from Age ${drawRes.drawnFromAge} (sharing bonus): Drew ${drawRes.card.name} [${drawRes.card.age}].`,
+              },
+              cards: [privateNoticeCard(drawRes.card, [ctx.activatingPlayerId])],
             }
           );
         }
@@ -549,7 +572,11 @@ export function applyAction(
       const step = state.activeDogma.steps[state.activeDogma.currentStepIndex];
       state.activeDogma.selfExecuteDepth = step?.selfExecuteDepth ?? 0;
       state.activeDogma.stepLogCursor = state.log.length;
+      state.activeDogma.promptRespondentId = top.playerId;
       const outcome = resolveDogmaPromptAnswer(state, state.activeDogma, top, action);
+      if (state.activeDogma) {
+        delete state.activeDogma.promptRespondentId;
+      }
       flushStepLogsToSelfExecute(state, state.activeDogma, step);
       if (outcome === 'gameover') {
         state.activeDogma = null;

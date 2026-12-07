@@ -2651,15 +2651,12 @@ export const SelfExecuteModal: React.FC<{
 
 export const RepeatDrawModal: React.FC<{
   event: RepeatDrawStepEvent | null;
-  isRecap?: boolean;
   remainingCount: number;
   onDismiss: () => void;
-}> = ({ event, isRecap = false, remainingCount, onDismiss }) => {
+}> = ({ event, remainingCount, onDismiss }) => {
   if (!event) return null;
 
-  const displayTitle = isRecap
-    ? `Draw Recap: ${event.card.name} [${event.card.age}]`
-    : `Drew ${event.card.name} [${event.card.age}]`;
+  const displayTitle = `Drew ${event.card.name} [${event.card.age}]`;
 
   return (
     <div
@@ -2715,6 +2712,10 @@ export const CardActionNoticeModal: React.FC<{
 }> = ({ notice, onDismiss }) => {
   if (!notice) return null;
 
+  const cardCount = notice.cards?.length ?? 0;
+  const widthClass =
+    cardCount >= 3 ? 'sm:max-w-xl' : cardCount === 2 ? 'sm:max-w-lg' : 'sm:max-w-md';
+
   return (
     <div
       className="fixed inset-0 z-[54] flex items-end sm:items-center justify-center bg-black/65 p-0 sm:p-4 cursor-pointer"
@@ -2723,7 +2724,9 @@ export const CardActionNoticeModal: React.FC<{
       aria-label={`${notice.cardName} action ${notice.isRecap ? 'recap' : 'notice'}`}
       onClick={onDismiss}
     >
-      <div className="relative w-full sm:max-w-md max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl bg-t-panel border border-t-accent p-4 sm:p-5 text-t-text shadow-2xl space-y-3">
+      <div
+        className={`relative w-full ${widthClass} max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl bg-t-panel border border-t-accent p-4 sm:p-5 text-t-text shadow-2xl space-y-3`}
+      >
         {notice.actionLabel && (
           <span className="pointer-events-none absolute top-3 right-4 text-[10.5px] font-mono-num text-t-text-faint">
             {notice.actionLabel}
@@ -2735,6 +2738,14 @@ export const CardActionNoticeModal: React.FC<{
           </div>
           <h2 className="font-display text-lg font-bold text-t-highlight">{notice.cardName}</h2>
         </div>
+
+        {notice.cards && notice.cards.length > 0 && (
+          <div className="flex flex-wrap justify-center gap-2">
+            {notice.cards.map((card) => (
+              <CardTile key={card.instanceId} card={card} />
+            ))}
+          </div>
+        )}
 
         <ul className="space-y-1.5">
           {notice.details.map((detail) => (

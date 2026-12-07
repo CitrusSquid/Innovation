@@ -43,7 +43,9 @@ import {
 import { COLOR_SCHEME_OPTIONS, getColorSchemeOption } from './themes';
 import type { ActionLogEntry, GameState, PendingPrompt, SpecialAchievementId } from './types';
 import {
+  claimCompletedDogmaNoticeGroups,
   collectAchievementNotices,
+  collectCompletedCardActionNotices,
   collectCompletedDogmaFailures,
   collectSequentialPopupEvents,
   computeDogmaParticipantStatuses,
@@ -56,6 +58,7 @@ import {
   getSwipeModeOtherPlayers,
   getZeroSelectionSkipLabels,
   groupLogEntries,
+  projectDogmaNoticeGroupForViewer,
   sortCardsByAge,
   type PendingDogmaNoticeTracker,
 } from './uiHelpers';
@@ -980,7 +983,8 @@ test('getSwipeModeOtherPlayers orders clockwise: Opponent 1, Ally (2v2), Opponen
 });
 
 test('v1.10 debugShowFullChronicle and v1.11 version bump setting persistence', () => {
-  assert.equal(LATEST_VERSION, '1.11');
+  assert.equal(LATEST_VERSION, '1.11.1');
+  assert.equal(CHANGELOG_ENTRIES[0].version, '1.11.1');
   assert.equal(DEFAULT_SETTINGS.debugShowFullChronicle, false);
 
   const prevWindow = (globalThis as { window?: unknown }).window;
@@ -1977,4 +1981,514 @@ test('Dogma order: dogma actions (including Masonry Monument) -> sharing free dr
   assert.equal(notices.find((n) => n.title.includes('Monument'))?.viaCardName, 'Masonry');
   assert.equal(notices.find((n) => n.title.includes('World'))?.viaCardName, undefined);
   assert.equal(notices.find((n) => n.title.includes('Wonder'))?.viaCardName, undefined);
+});
+
+test('Mysticism (B015) hit and miss both emit informational CardActionNotice with CardTile preview', () => {
+  const sHit = makePlayingState(42, false);
+  const myst = instantiateCard(getCardDefById('B015'), 'p1_myst_hit');
+  const purpleHit = instantiateCard(getCardDefById('B014'), 'deck_hit_purple');
+  const bonusCard = instantiateCard(getCardDefById('B009'), 'deck_hit_bonus');
+  sHit.players[0].board.purple = { color: 'purple', cards: [myst], splay: 'none' };
+  sHit.players[0].board.red = { color: 'red', cards: [], splay: 'none' };
+  sHit.players[0].board.yellow = { color: 'yellow', cards: [], splay: 'none' };
+  sHit.players[0].board.green = { color: 'green', cards: [], splay: 'none' };
+  sHit.players[0].board.blue = { color: 'blue', cards: [], splay: 'none' };
+  sHit.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sHit.decks[1] = [purpleHit, bonusCard, ...sHit.decks[1]];
+
+  const afterHit = applyAction(sHit, { type: 'dogma', playerId: 'p1', color: 'purple' });
+  assert.equal(collectCompletedDogmaFailures(afterHit, new Set()).length, 0);
+  const hitNotices = collectCompletedCardActionNotices(afterHit, new Set(), 'p1');
+  assert.equal(hitNotices.length, 1);
+  assert.equal(hitNotices[0].kind, 'info');
+  assert.ok(hitNotices[0].details.some((d) => d.line.includes('CODE OF LAWS') && d.line.includes('matched')));
+  assert.ok(hitNotices[0].cards?.some((c) => c.defId === 'B014'));
+  assert.ok(hitNotices[0].cards?.some((c) => c.defId === 'B009'));
+
+  const sMiss = makePlayingState(42, false);
+  sMiss.players[0].board.purple = { color: 'purple', cards: [instantiateCard(getCardDefById('B015'), 'p1_myst_miss')], splay: 'none' };
+  sMiss.players[0].board.red = { color: 'red', cards: [], splay: 'none' };
+  sMiss.players[0].board.yellow = { color: 'yellow', cards: [], splay: 'none' };
+  sMiss.players[0].board.green = { color: 'green', cards: [], splay: 'none' };
+  sMiss.players[0].board.blue = { color: 'blue', cards: [], splay: 'none' };
+  sMiss.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  const redMiss = instantiateCard(getCardDefById('B001'), 'deck_miss_red');
+  sMiss.decks[1] = [redMiss, ...sMiss.decks[1]];
+
+  const afterMiss = applyAction(sMiss, { type: 'dogma', playerId: 'p1', color: 'purple' });
+  assert.equal(collectCompletedDogmaFailures(afterMiss, new Set()).length, 0);
+  const missNotices = collectCompletedCardActionNotices(afterMiss, new Set(), 'p1');
+  assert.equal(missNotices.length, 1);
+  assert.equal(missNotices[0].kind, 'info');
+  assert.ok(missNotices[0].details.some((d) => d.line.includes('ARCHERY') && d.line.includes('not on board')));
+  assert.ok(missNotices[0].cards?.some((c) => c.defId === 'B001'));
+});
+
+test('Oars (B003) loop-end stays clean after 1+ transfer while initial 0-crown emits failure', () => {
+  const sLoop = makePlayingState(42, false);
+  sLoop.players[0].board.red = { color: 'red', cards: [instantiateCard(getCardDefById('B003'), 'p1_oars')], splay: 'none' };
+  sLoop.players[0].board.yellow = { color: 'yellow', cards: [], splay: 'none' };
+  sLoop.players[0].board.green = { color: 'green', cards: [], splay: 'none' };
+  sLoop.players[0].board.blue = { color: 'blue', cards: [], splay: 'none' };
+  sLoop.players[0].board.purple = { color: 'purple', cards: [], splay: 'none' };
+  sLoop.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sLoop.players[1].hand = [instantiateCard(getCardDefById('B005'), 'p2_crown_hand')];
+  sLoop.decks[1] = [instantiateCard(getCardDefById('B004'), 'deck_no_crown'), ...sLoop.decks[1]];
+
+  const afterLoop = applyAction(sLoop, { type: 'dogma', playerId: 'p1', color: 'red' });
+  assert.equal(collectCompletedDogmaFailures(afterLoop, new Set()).length, 0);
+  const loopNotices = collectCompletedCardActionNotices(afterLoop, new Set(), 'p1');
+  assert.equal(loopNotices.length, 1);
+  assert.equal(loopNotices[0].kind, 'info');
+  assert.ok(loopNotices[0].cards?.some((c) => c.defId === 'B005'));
+
+  const sZero = makePlayingState(42, false);
+  sZero.players[0].board.red = { color: 'red', cards: [instantiateCard(getCardDefById('B003'), 'p1_oars_zero')], splay: 'none' };
+  sZero.players[0].board.yellow = { color: 'yellow', cards: [], splay: 'none' };
+  sZero.players[0].board.green = { color: 'green', cards: [], splay: 'none' };
+  sZero.players[0].board.blue = { color: 'blue', cards: [], splay: 'none' };
+  sZero.players[0].board.purple = { color: 'purple', cards: [], splay: 'none' };
+  sZero.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sZero.players[1].hand = [instantiateCard(getCardDefById('B004'), 'p2_nocrown_hand')];
+  sZero.decks[1] = [instantiateCard(getCardDefById('B009'), 'deck_oars_ab2'), ...sZero.decks[1]];
+
+  const afterZero = applyAction(sZero, { type: 'dogma', playerId: 'p1', color: 'red' });
+  const failuresZero = collectCompletedDogmaFailures(afterZero, new Set());
+  assert.equal(failuresZero.length, 1);
+  assert.equal(failuresZero[0].hasDemandFailure, true);
+  assert.ok(failuresZero[0].details.some((d) => d.line.includes('crown')));
+  const noticesZero = collectCompletedCardActionNotices(afterZero, new Set(), 'p1');
+  assert.equal(noticesZero.length, 1);
+  assert.equal(noticesZero[0].kind, 'mixed');
+  assert.ok(noticesZero[0].cards?.some((c) => c.defId === 'B009'));
+});
+
+test('Translation (B033) keeps unmet World silent and emits failure when met and World is unavailable', () => {
+  const sUnmet = makePlayingState(42, false);
+  sUnmet.players[0].board.blue = { color: 'blue', cards: [instantiateCard(getCardDefById('B033'), 'p1_trans')], splay: 'none' };
+  sUnmet.players[0].board.yellow = { color: 'yellow', cards: [instantiateCard(getCardDefById('B004'), 'p1_agri_nocrown')], splay: 'none' };
+  sUnmet.players[0].board.red = { color: 'red', cards: [], splay: 'none' };
+  sUnmet.players[0].board.green = { color: 'green', cards: [], splay: 'none' };
+  sUnmet.players[0].board.purple = { color: 'purple', cards: [], splay: 'none' };
+  sUnmet.players[0].scorePile = [instantiateCard(getCardDefById('B004'), 'p1_trans_sc1')];
+  sUnmet.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  let afterUnmet = applyAction(sUnmet, { type: 'dogma', playerId: 'p1', color: 'blue' });
+  afterUnmet = applyAction(afterUnmet, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: afterUnmet.pendingPrompts[0].id,
+    confirmed: false,
+  });
+  assert.equal(collectCompletedDogmaFailures(afterUnmet, new Set()).length, 0);
+
+  const sAvail = makePlayingState(42, false);
+  sAvail.players[0].board.blue = { color: 'blue', cards: [instantiateCard(getCardDefById('B033'), 'p1_trans2')], splay: 'none' };
+  sAvail.players[0].board.red = { color: 'red', cards: [], splay: 'none' };
+  sAvail.players[0].board.yellow = { color: 'yellow', cards: [], splay: 'none' };
+  sAvail.players[0].board.green = { color: 'green', cards: [], splay: 'none' };
+  sAvail.players[0].board.purple = { color: 'purple', cards: [], splay: 'none' };
+  sAvail.players[0].scorePile = [instantiateCard(getCardDefById('B005'), 'p1_trans_sc2')];
+  sAvail.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  claimSpecialAchievement(sAvail, 'p2', 'world');
+  let afterUnavail = applyAction(sAvail, { type: 'dogma', playerId: 'p1', color: 'blue' });
+  afterUnavail = applyAction(afterUnavail, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: afterUnavail.pendingPrompts[0].id,
+    confirmed: false,
+  });
+  const failuresUnavail = collectCompletedDogmaFailures(afterUnavail, new Set());
+  assert.equal(failuresUnavail.length, 1);
+  assert.ok(failuresUnavail[0].details.some((d) => d.line.includes('World unavailable: Already claimed')));
+});
+
+test('Previously silent failure paths and Classification 0-steal emit expected notices', () => {
+  // B068 Refrigeration Ab2 empty hand
+  const sRefrig = makePlayingState(42, false);
+  sRefrig.players[0].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [instantiateCard(getCardDefById('B068'), 'p1_refrig')], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sRefrig.players[0].hand = [];
+  sRefrig.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sRefrig.players[1].hand = [instantiateCard(getCardDefById('B001'), 'p2_refrig_h1')];
+  const afterRefrig = applyAction(sRefrig, { type: 'dogma', playerId: 'p1', color: 'yellow' });
+  assert.ok(collectCompletedDogmaFailures(afterRefrig, new Set()).some((f) => f.details.some((d) => d.line.includes('Hand empty (no card to score)'))));
+
+  // B069 Sanitation empty hands & empty [7]/[8] decks
+  const sSanit = makePlayingState(42, false);
+  sSanit.players[0].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [instantiateCard(getCardDefById('B069'), 'p1_sanit')], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sSanit.players[0].hand = [];
+  sSanit.players[1].hand = [];
+  sSanit.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sSanit.decks[7] = [];
+  sSanit.decks[8] = [];
+  const afterSanit = applyAction(sSanit, { type: 'dogma', playerId: 'p1', color: 'yellow' });
+  const sanitFailures = collectCompletedDogmaFailures(afterSanit, new Set());
+  assert.equal(sanitFailures.length, 1);
+  assert.ok(sanitFailures[0].details.some((d) => d.line.includes('Both hands empty')));
+  assert.ok(sanitFailures[0].details.some((d) => d.line.includes('Both [7] and [8] decks already empty')));
+
+  // B018 Canal Building junk3 empty deck
+  const sCanal = makePlayingState(42, false);
+  sCanal.players[0].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [instantiateCard(getCardDefById('B018'), 'p1_canal')], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sCanal.players[0].hand = [];
+  sCanal.players[0].scorePile = [];
+  sCanal.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sCanal.decks[3] = [];
+  let afterCanal = applyAction(sCanal, { type: 'dogma', playerId: 'p1', color: 'yellow' });
+  assert.equal(afterCanal.pendingPrompts.length, 1);
+  afterCanal = applyAction(afterCanal, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: afterCanal.pendingPrompts[0].id,
+    selectedOptionId: 'junk3',
+  });
+  const canalFailures = collectCompletedDogmaFailures(afterCanal, new Set());
+  assert.ok(canalFailures.some((f) => f.details.some((d) => d.line.includes('[3] deck already empty'))));
+
+  // B016 Construction 0-hand failure
+  const sConst = makePlayingState(42, false);
+  sConst.players[0].board.red = { color: 'red', cards: [instantiateCard(getCardDefById('B016'), 'p1_const')], splay: 'none' };
+  sConst.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sConst.players[1].hand = [];
+  const afterConst = applyAction(sConst, { type: 'dogma', playerId: 'p1', color: 'red' });
+  const constFailures = collectCompletedDogmaFailures(afterConst, new Set());
+  assert.ok(constFailures.some((f) => f.hasDemandFailure && f.details.some((d) => d.line.includes('Hand empty'))));
+
+  // B045 Reformation Ab2 maxTuck === 0 when no splayed colors exist
+  const sRef = makePlayingState(42, false);
+  sRef.players[0].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [instantiateCard(getCardDefById('B045'), 'p1_ref')], splay: 'none' },
+  };
+  sRef.players[0].hand = [instantiateCard(getCardDefById('B001'), 'p1_ref_h1')];
+  sRef.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  const afterRef = applyAction(sRef, { type: 'dogma', playerId: 'p1', color: 'purple' });
+  assert.ok(collectCompletedDogmaFailures(afterRef, new Set()).some((f) => f.details.some((d) => d.line.includes('No splayed colors on board.'))));
+
+  // B060 Classification 0-steal informational notice with revealed card preview
+  const sClass = makePlayingState(42, false);
+  sClass.players[0].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [instantiateCard(getCardDefById('B060'), 'p1_class')], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sClass.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  const greenHand = instantiateCard(getCardDefById('B008'), 'p1_green_rev');
+  sClass.players[0].hand = [greenHand];
+  sClass.players[1].hand = [instantiateCard(getCardDefById('B001'), 'p2_red_only')];
+  const afterClass = applyAction(sClass, { type: 'dogma', playerId: 'p1', color: 'green' });
+  assert.equal(collectCompletedDogmaFailures(afterClass, new Set()).length, 0);
+  const classNotices = collectCompletedCardActionNotices(afterClass, new Set(), 'p1');
+  assert.equal(classNotices.length, 1);
+  assert.equal(classNotices[0].kind, 'info');
+  assert.ok(classNotices[0].details.some((d) => d.line.includes('transferred 0 green card(s)')));
+  assert.ok(classNotices[0].cards?.some((c) => c.defId === 'B008'));
+});
+
+test('Option 1B & Choice 3A: collectSequentialPopupEvents enforces RepeatDraw player-turn exclusivity and Recap self_execute off', () => {
+  const base = createGame({
+    variant: '1v1',
+    controlMode: 'pass_and_play',
+    playerNames: ['Alice', 'Bob'],
+    seed: 99,
+  });
+  const baseline = createSequentialPopupBaseline(base);
+  const metalCard = instantiateCard(getCardDefById('B002'), 'rd_card');
+  const nextState: GameState = {
+    ...cloneGameState(base),
+    repeatDrawEvents: [
+      {
+        id: 'rd_human',
+        seq: 10,
+        turn: 1,
+        actorId: 'p1',
+        actorName: 'Alice',
+        sourceCardDefId: 'B002',
+        sourceCardName: 'METALWORKING',
+        stepNumber: 1,
+        card: metalCard,
+        repeats: false,
+        badge: 'Stop',
+        outcomeText: 'Kept in hand.',
+      },
+      {
+        id: 'rd_ai',
+        seq: 11,
+        turn: 1,
+        actorId: 'p2',
+        actorName: 'Bob',
+        sourceCardDefId: 'B002',
+        sourceCardName: 'METALWORKING',
+        stepNumber: 1,
+        card: instantiateCard(getCardDefById('B001'), 'rd_ai_card'),
+        repeats: false,
+        badge: 'Stop',
+        outcomeText: 'AI repeat.',
+      },
+    ],
+    selfExecuteEvents: [
+      {
+        id: 'se_human',
+        seq: 12,
+        turn: 1,
+        actorId: 'p1',
+        actorName: 'Alice',
+        isSharing: false,
+        sourceCardDefId: 'B114',
+        sourceCardName: 'ESCAPISM',
+        card: metalCard,
+        depth: 1,
+        chainTriggered: false,
+        hasNonDemandAbilities: true,
+        details: ['Self-executed.'],
+      },
+    ],
+  };
+  nextState.players[1].isAI = true;
+
+  // Player Turn for p1 with playerTurnPopups ON: shows p1's repeat_draw + self_execute, NEVER AI repeat_draw
+  const p1Turn = collectSequentialPopupEvents(baseline, nextState, {
+    viewerId: 'p1',
+    showOpponentMoves: 'full',
+    showHumanOpponentMoves: 'full',
+    showPlayerTurnPopups: true,
+  });
+  assert.deepEqual(
+    p1Turn.map((e) => (e.kind === 'repeat_draw' ? e.event.id : e.kind)),
+    ['rd_human', 'self_execute']
+  );
+
+  // Player Turn for p1 with playerTurnPopups OFF: suppresses repeat_draw (Choice 3A), keeps mandatory/trigger self_execute
+  const p1NoTurnPopups = collectSequentialPopupEvents(baseline, nextState, {
+    viewerId: 'p1',
+    showOpponentMoves: 'full',
+    showHumanOpponentMoves: 'full',
+    showPlayerTurnPopups: false,
+  });
+  assert.deepEqual(p1NoTurnPopups.map((e) => e.kind), ['self_execute']);
+
+  // Recap for p2 (Option 1B): suppresses p1's repeat_draw even when showPlayerTurnPopups is true, and respects showHumanOpponentMoves === 'off'
+  const p2RecapDetailed = collectSequentialPopupEvents(baseline, nextState, {
+    viewerId: 'p2',
+    showOpponentMoves: 'full',
+    showHumanOpponentMoves: 'full',
+    showPlayerTurnPopups: true,
+  });
+  assert.deepEqual(p2RecapDetailed.map((e) => e.kind), ['self_execute']);
+
+  const p2RecapOff = collectSequentialPopupEvents(baseline, nextState, {
+    viewerId: 'p2',
+    showOpponentMoves: 'full',
+    showHumanOpponentMoves: 'off',
+    showPlayerTurnPopups: true,
+  });
+  assert.equal(p2RecapOff.length, 0);
+});
+
+test('Writing pure hand draw, Sharing Free Draw aggregation, secrecy projection, and post-prompt afterPrompt attribution', () => {
+  // 1. Pure hand draw (Writing) + Sharing Free Draw + secrecy projection
+  const sWrite = createGame({
+    variant: '1v1',
+    controlMode: 'pass_and_play',
+    playerNames: ['Alice', 'Bob'],
+    seed: 55,
+  });
+  let st = applyAction(sWrite, { type: 'setup_meld', playerId: 'p1', cardInstanceId: sWrite.players[0].hand[0].instanceId });
+  st = applyAction(st, { type: 'setup_meld', playerId: 'p2', cardInstanceId: sWrite.players[1].hand[0].instanceId });
+  st.currentPlayerIndex = 0;
+  st.actionsRemaining = 2;
+  st.players[0].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [instantiateCard(getCardDefById('B012'), 'p1_writing')], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  st.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [instantiateCard(getCardDefById('B012'), 'p2_writing')], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  const bobShareDraw = instantiateCard(getCardDefById('B018'), 'bob_share_2');
+  const aliceDogmaDraw = instantiateCard(getCardDefById('B019'), 'alice_dogma_2');
+  const aliceFreeBonus = instantiateCard(getCardDefById('B001'), 'alice_free_1');
+  st.decks[2] = [bobShareDraw, aliceDogmaDraw, ...st.decks[2]];
+  st.decks[1] = [aliceFreeBonus, ...st.decks[1]];
+
+  const afterWrite = applyAction(st, { type: 'dogma', playerId: 'p1', color: 'blue' });
+  const groups = claimCompletedDogmaNoticeGroups(afterWrite, new Set());
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].records.filter((r) => r.isFreeDraw).length, 1);
+
+  const p1Summary = projectDogmaNoticeGroupForViewer(groups[0], 'p1');
+  assert.ok(p1Summary);
+  assert.equal(p1Summary.kind, 'info');
+  assert.ok(p1Summary.details.some((d) => d.line.includes('Bob (Share): Drew [2].') && !d.line.includes('CANAL BUILDING')));
+  assert.ok(p1Summary.details.some((d) => d.line.includes('FERMENTING')));
+  assert.ok(p1Summary.details.some((d) => d.line.includes('sharing bonus): Drew ARCHERY [1]')));
+  assert.ok(p1Summary.cards?.some((c) => c.defId === 'B019'));
+  assert.ok(p1Summary.cards?.some((c) => c.defId === 'B001'));
+  assert.ok(!p1Summary.cards?.some((c) => c.defId === 'B018'));
+
+  const p2RecapSummary = projectDogmaNoticeGroupForViewer(groups[0], 'p2', { includeDirectOpponentSteps: true });
+  assert.ok(p2RecapSummary);
+  assert.equal(p2RecapSummary.details.length, 1);
+  assert.ok(p2RecapSummary.details[0].line.includes('CANAL BUILDING'));
+  assert.deepEqual(p2RecapSummary.cards?.map((c) => c.defId), ['B018']);
+
+  // 2. Post-prompt attribution (afterPrompt: true) when Bob answers Agriculture prompt during Pass & Play
+  const sAgri = createGame({
+    variant: '1v1',
+    controlMode: 'pass_and_play',
+    playerNames: ['Alice', 'Bob'],
+    seed: 77,
+  });
+  let sa = applyAction(sAgri, { type: 'setup_meld', playerId: 'p1', cardInstanceId: sAgri.players[0].hand[0].instanceId });
+  sa = applyAction(sa, { type: 'setup_meld', playerId: 'p2', cardInstanceId: sa.players[1].hand[0].instanceId });
+  sa.currentPlayerIndex = 0;
+  sa.actionsRemaining = 2;
+  sa.players[0].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [instantiateCard(getCardDefById('B004'), 'p1_agri')], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sa.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [instantiateCard(getCardDefById('B004'), 'p2_agri')], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  const bobRet = instantiateCard(getCardDefById('B001'), 'bob_ret_1');
+  const bobScored2 = instantiateCard(getCardDefById('B020'), 'bob_sc_2');
+  const aliceHandCard = instantiateCard(getCardDefById('B002'), 'alice_h_1');
+  sa.players[1].hand = [bobRet];
+  sa.players[0].hand = [aliceHandCard];
+  sa.decks[2] = [bobScored2, ...sa.decks[2]];
+
+  let afterAgri = applyAction(sa, { type: 'dogma', playerId: 'p1', color: 'yellow' });
+  assert.equal(afterAgri.pendingPrompts[0]?.playerId, 'p2');
+  afterAgri = applyAction(afterAgri, {
+    type: 'answer_prompt',
+    playerId: 'p2',
+    promptId: afterAgri.pendingPrompts[0].id,
+    selectedCardIds: [bobRet.instanceId],
+  });
+  // Alice still has her prompt pending, while Bob's post-prompt notice record is already marked afterPrompt: true
+  const bobRecords = (afterAgri.dogmaFailureEvents ?? []).filter((r) => r.stepActorId === 'p2');
+  assert.equal(bobRecords.length, 1);
+  assert.equal(bobRecords[0].afterPrompt, true);
+  assert.equal(bobRecords[0].kind, 'info');
+  assert.ok(bobRecords[0].cards?.some((e) => e.card.defId === 'B020' && e.visibleToPlayerIds?.includes('p2')));
+
+  // Complete Alice's prompt too, then project for Bob with includeDirectOpponentSteps: false -> still shows Bob's afterPrompt step
+  afterAgri = applyAction(afterAgri, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: afterAgri.pendingPrompts[0].id,
+    selectedCardIds: [],
+  });
+  const agriGroups = claimCompletedDogmaNoticeGroups(afterAgri, new Set());
+  assert.equal(agriGroups.length, 1);
+  const bobPostPrompt = projectDogmaNoticeGroupForViewer(agriGroups[0], 'p2', { includeDirectOpponentSteps: false });
+  assert.ok(bobPostPrompt);
+  assert.ok(bobPostPrompt.details.some((d) => d.line.includes('CURRENCY')));
 });

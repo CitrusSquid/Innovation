@@ -12,9 +12,12 @@ import {
   getSingleExtremePlayer,
   getTagPrefix,
   logStep,
+  logStepWithNotice,
   makePromptId,
   pickTopKWithTieSplit,
+  privateNoticeCard,
   promptSplayColor,
+  publicNoticeCard,
   recordActionFailure,
   recordChange,
   recordDemandReturn,
@@ -60,6 +63,7 @@ import type {
   CardInstance,
   DogmaExecutionContext,
   GameState,
+  NoticeCardEntry,
   PlayerState,
   SpecialAchievementId,
   TurnAction,
@@ -95,7 +99,8 @@ function executeClassificationColor(
   const revealedLabel = revealedCard ? `${revealedCard.name} (${chosenColor})` : chosenColor;
   const fullStolen = stolenCards.length > 0 ? ` (${formatCardListFull(stolenCards)})` : '';
   const privateMsg = `Revealed ${revealedLabel}; transferred ${stolenCards.length} ${chosenColor} card(s)${fullStolen} from opponents' hands.`;
-  logStep(
+  const participants = Array.from(stolenParticipants);
+  logStepWithNotice(
     state,
     ctx,
     execPlayer.id,
@@ -104,8 +109,12 @@ function executeClassificationColor(
     {
       fullMessage: privateMsg,
       viewerMessages: stolenCards.length > 0
-        ? buildViewerMessagesForParticipants([...stolenParticipants], privateMsg)
+        ? buildViewerMessagesForParticipants(participants, privateMsg)
         : undefined,
+      cards: [
+        ...(revealedCard ? [publicNoticeCard(revealedCard)] : []),
+        ...stolenCards.map((c) => privateNoticeCard(c, participants)),
+      ],
     }
   );
   return applyMultiZoneWithOrderCheck(state, ctx, execPlayer, isDemand, toMeld, 'meld', 'CLASSIFICATION');
@@ -120,6 +129,10 @@ function finishSanitationExchange(
 ): DogmaStepOutcome {
   const actPlayer = getPlayer(state, ctx.activatingPlayerId);
   const aIds = attackerCardId ? [attackerCardId] : [];
+  if (victimCardIds.length === 0 && aIds.length === 0) {
+    recordActionFailure(state, ctx, victim.id, true, 'Both hands empty (0 cards exchanged).');
+    return 'completed';
+  }
   const victimCards = victimCardIds
     .map((id) => victim.hand.find((c) => c.instanceId === id))
     .filter((c): c is CardInstance => Boolean(c));
@@ -134,7 +147,7 @@ function finishSanitationExchange(
     aIds
   );
   const fullMsg = `Exchanged highest hand (${victimCards.length > 0 ? formatCardListFull(victimCards) : 'none'}) with ${actPlayer.name}'s lowest hand (${attackerCards.length > 0 ? formatCardListFull(attackerCards) : 'none'}).`;
-  logStep(
+  logStepWithNotice(
     state,
     ctx,
     victim.id,
@@ -143,6 +156,10 @@ function finishSanitationExchange(
     {
       fullMessage: fullMsg,
       viewerMessages: buildViewerMessagesForParticipants([victim.id, actPlayer.id], fullMsg),
+      cards: [
+        ...victimCards.map((c) => privateNoticeCard(c, [victim.id, actPlayer.id])),
+        ...attackerCards.map((c) => privateNoticeCard(c, [victim.id, actPlayer.id])),
+      ],
     }
   );
   return 'completed';
@@ -197,13 +214,16 @@ function executeSkyscrapersOnTarget(
     target.instanceId
   );
   let scoredName = 'none';
+  let scoredCard: CardInstance | null = null;
   if (victim.board[target.color].cards.length > 0) {
     const sc = removeTopCardFromBoard(victim, target.color);
     scoreCardInstance(state, victim.id, sc);
     scoredName = `${sc.name} [${sc.age}]`;
+    scoredCard = sc;
   }
   const returnedCount = clearBoardColor(state, victim, target.color);
   let tookSkyscrapers = false;
+  let skyCard: CardInstance | null = null;
   for (const p of state.players) {
     if (p.eliminated) continue;
     const topYellow = getTopCard(p.board.yellow);
@@ -215,17 +235,25 @@ function executeSkyscrapersOnTarget(
         topYellow.instanceId
       );
       tookSkyscrapers = true;
+      skyCard = topYellow;
       break;
     }
   }
-  logStep(
+  logStepWithNotice(
     state,
     ctx,
     victim.id,
     true,
     `Transferred ${target.name} to ${actPlayer.name}'s board; scored ${scoredName}; returned ${returnedCount} ${target.color} card(s)${
       tookSkyscrapers ? `; transferred Skyscrapers to ${actPlayer.name}'s hand` : ''
-    }.`
+    }.`,
+    {
+      cards: [
+        publicNoticeCard(target),
+        ...(scoredCard ? [publicNoticeCard(scoredCard)] : []),
+        ...(skyCard ? [publicNoticeCard(skyCard)] : []),
+      ],
+    }
   );
   return 'completed';
 }
@@ -236,7 +264,8 @@ function advanceRocketryStep(
   execPlayer: PlayerState,
   isDemand: boolean,
   remainingCount: number,
-  ability: CardAbility
+  ability: CardAbility,
+  hadReturned = false
 ): DogmaStepOutcome {
   while (remainingCount > 0) {
     const opps = getOpponents(state, execPlayer.id);
@@ -258,7 +287,9 @@ function advanceRocketryStep(
       }
     }
     if (pairOptions.length === 0) {
-      recordActionFailure(state, ctx, execPlayer.id, isDemand, 'All opponents score piles empty.');
+      if (!hadReturned) {
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'All opponents score piles empty.');
+      }
       return 'completed';
     }
     if (pairOptions.length === 1) {
@@ -269,11 +300,13 @@ function advanceRocketryStep(
       returnCardInstance(state, removed);
       recordChange(ctx, execPlayer.id, isDemand, true);
       const fullMsg = `Returned ${removed.name} [${removed.age}] from ${opp.name}'s score pile.`;
-      logStep(state, ctx, execPlayer.id, isDemand, `Returned a [${only.age}] from ${opp.name}'s score pile.`, {
+      logStepWithNotice(state, ctx, execPlayer.id, isDemand, `Returned a [${only.age}] from ${opp.name}'s score pile.`, {
         fullMessage: fullMsg,
         viewerMessages: buildViewerMessagesForParticipants([opp.id], fullMsg),
+        cards: [privateNoticeCard(removed, [opp.id])],
       });
       remainingCount -= 1;
+      hadReturned = true;
       continue;
     }
     ctx.subState = { phase: 'rocketry_pick', remainingCount };
@@ -287,6 +320,250 @@ function advanceRocketryStep(
     });
     return 'awaiting_prompt';
   }
+  return 'completed';
+}
+
+function drawAndMeldAgeWithNotice(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  execPlayer: PlayerState,
+  isDemand: boolean,
+  age: Age
+): DogmaStepOutcome {
+  const drawRes = drawCardFromAge(state, execPlayer.id, age, 'meld');
+  if (drawRes.gameEnded) return 'gameover';
+  if (drawRes.card) {
+    recordChange(ctx, execPlayer.id, isDemand, true);
+    logStepWithNotice(state, ctx, execPlayer.id, isDemand, `Drew & melded ${drawRes.card.name} [${drawRes.card.age}].`, {
+      cards: [publicNoticeCard(drawRes.card)],
+    });
+  } else {
+    recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No cards left to draw and meld.');
+  }
+  return 'completed';
+}
+
+function finishVaccinationReturn(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  victim: PlayerState,
+  val: Age,
+  abilityIndex: number
+): DogmaStepOutcome {
+  const removed = removeScoreCardsByAge(victim, val);
+  for (const c of removed) returnCardInstance(state, c);
+  recordDemandReturn(ctx, abilityIndex);
+  const drawRes = drawCardFromAge(state, victim.id, 6, 'meld');
+  if (drawRes.gameEnded) return 'gameover';
+  logStepWithNotice(
+    state,
+    ctx,
+    victim.id,
+    true,
+    `Returned ${removed.length} score card(s) of value [${val}] and drew & melded ${
+      drawRes.card ? `${drawRes.card.name} [${drawRes.card.age}]` : '[6]'
+    }.`,
+    {
+      cards: [
+        ...removed.map((c) => privateNoticeCard(c, [victim.id])),
+        ...(drawRes.card ? [publicNoticeCard(drawRes.card)] : []),
+      ],
+    }
+  );
+  return 'completed';
+}
+
+function finishEmancipationTransfer(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  victim: PlayerState,
+  cardId: string
+): DogmaStepOutcome {
+  const moved = transferCard(
+    state,
+    { zone: 'hand', playerId: victim.id },
+    { zone: 'score', playerId: ctx.activatingPlayerId },
+    cardId
+  );
+  const drawRes = drawCardFromAge(state, victim.id, 6, 'hand');
+  if (drawRes.gameEnded) return 'gameover';
+  const actName = getPlayer(state, ctx.activatingPlayerId).name;
+  const victimMsg = `Transferred ${moved.name} [${moved.age}] to ${actName}'s score pile and drew ${formatDrawnLabel(drawRes)}.`;
+  const attackerMsg = `Transferred ${moved.name} [${moved.age}] to ${actName}'s score pile and drew [${drawRes.drawnFromAge}].`;
+  logStepWithNotice(
+    state,
+    ctx,
+    victim.id,
+    true,
+    `Transferred [${moved.age}] to ${actName}'s score pile and drew [${drawRes.drawnFromAge}].`,
+    {
+      fullMessage: victimMsg,
+      viewerMessages: {
+        [victim.id]: victimMsg,
+        ...(ctx.activatingPlayerId !== victim.id ? { [ctx.activatingPlayerId]: attackerMsg } : {}),
+      },
+      cards: [
+        privateNoticeCard(moved, [victim.id, ctx.activatingPlayerId]),
+        ...(drawRes.card ? [privateNoticeCard(drawRes.card, [victim.id])] : []),
+      ],
+    }
+  );
+  return 'completed';
+}
+
+function finishCombustionTransfer(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  victim: PlayerState,
+  cardIds: string[]
+): DogmaStepOutcome {
+  const actPlayer = getPlayer(state, ctx.activatingPlayerId);
+  const ages: string[] = [];
+  const movedCards: CardInstance[] = [];
+  for (const cid of cardIds) {
+    const moved = transferCard(
+      state,
+      { zone: 'score', playerId: victim.id },
+      { zone: 'score', playerId: actPlayer.id },
+      cid
+    );
+    ages.push(`[${moved.age}]`);
+    movedCards.push(moved);
+  }
+  const fullMsg = `Transferred ${formatCardListFull(movedCards)} to ${actPlayer.name}'s score pile.`;
+  logStepWithNotice(
+    state,
+    ctx,
+    victim.id,
+    true,
+    `Transferred ${ages.join(', ')} to ${actPlayer.name}'s score pile.`,
+    {
+      fullMessage: fullMsg,
+      viewerMessages: buildViewerMessagesForParticipants([victim.id, actPlayer.id], fullMsg),
+      cards: movedCards.map((c) => privateNoticeCard(c, [victim.id, actPlayer.id])),
+    }
+  );
+  return 'completed';
+}
+
+function finishExplosivesTransfer(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  victim: PlayerState,
+  cardIds: string[]
+): DogmaStepOutcome {
+  const movedCards: CardInstance[] = [];
+  for (const cid of cardIds) {
+    movedCards.push(
+      transferCard(
+        state,
+        { zone: 'hand', playerId: victim.id },
+        { zone: 'hand', playerId: ctx.activatingPlayerId },
+        cid
+      )
+    );
+  }
+  let drewMsg = '';
+  let fullDrewMsg = '';
+  let drawnCard: CardInstance | null = null;
+  if (cardIds.length > 0 && victim.hand.length === 0) {
+    const drawRes = drawCardFromAge(state, victim.id, 7, 'hand');
+    if (drawRes.gameEnded) return 'gameover';
+    drawnCard = drawRes.card;
+    drewMsg = ` and drew [${drawRes.drawnFromAge}]`;
+    fullDrewMsg = ` and drew ${formatDrawnLabel(drawRes)}`;
+  }
+  const actName = getPlayer(state, ctx.activatingPlayerId).name;
+  const movedFull = movedCards.length > 0 ? ` (${formatCardListFull(movedCards)})` : '';
+  const victimMsg = `Transferred ${cardIds.length} highest hand card(s)${movedFull} to ${actName}${fullDrewMsg}.`;
+  const attackerMsg = `Transferred ${cardIds.length} highest hand card(s)${movedFull} to ${actName}${drewMsg}.`;
+  logStepWithNotice(
+    state,
+    ctx,
+    victim.id,
+    true,
+    `Transferred ${cardIds.length} highest hand card(s) to ${actName}${drewMsg}.`,
+    {
+      fullMessage: victimMsg,
+      viewerMessages: {
+        [victim.id]: victimMsg,
+        ...(ctx.activatingPlayerId !== victim.id ? { [ctx.activatingPlayerId]: attackerMsg } : {}),
+      },
+      cards: [
+        ...movedCards.map((c) => privateNoticeCard(c, [victim.id, ctx.activatingPlayerId])),
+        ...(drawnCard ? [privateNoticeCard(drawnCard, [victim.id])] : []),
+      ],
+    }
+  );
+  return 'completed';
+}
+
+function finishMobilityTransfer(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  victim: PlayerState,
+  targets: CardInstance[]
+): DogmaStepOutcome {
+  for (const c of targets) {
+    transferCard(
+      state,
+      { zone: 'board', playerId: victim.id, color: c.color },
+      { zone: 'score', playerId: ctx.activatingPlayerId },
+      c.instanceId
+    );
+  }
+  const drawRes = drawCardFromAge(state, victim.id, 8, 'hand');
+  if (drawRes.gameEnded) return 'gameover';
+  const actName = getPlayer(state, ctx.activatingPlayerId).name;
+  const targetNames = targets.map((c) => c.name).join(', ');
+  const fullMsg = `Transferred ${targetNames} to ${actName}'s score pile and drew ${formatDrawnLabel(drawRes)}.`;
+  logStepWithNotice(
+    state,
+    ctx,
+    victim.id,
+    true,
+    `Transferred ${targetNames} to ${actName}'s score pile and drew [${drawRes.drawnFromAge}].`,
+    {
+      fullMessage: fullMsg,
+      viewerMessages: buildViewerMessagesForParticipants([victim.id], fullMsg),
+      cards: [
+        ...targets.map(publicNoticeCard),
+        ...(drawRes.card ? [privateNoticeCard(drawRes.card, [victim.id])] : []),
+      ],
+    }
+  );
+  return 'completed';
+}
+
+function finishCorporationsTransfer(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  victim: PlayerState,
+  target: CardInstance
+): DogmaStepOutcome {
+  const moved = transferCard(
+    state,
+    { zone: 'board', playerId: victim.id, color: target.color },
+    { zone: 'score', playerId: ctx.activatingPlayerId },
+    target.instanceId
+  );
+  const drawRes = drawCardFromAge(state, victim.id, 8, 'meld');
+  if (drawRes.gameEnded) return 'gameover';
+  logStepWithNotice(
+    state,
+    ctx,
+    victim.id,
+    true,
+    `Transferred ${moved.name} to ${getPlayer(state, ctx.activatingPlayerId).name}'s score pile and melded ${
+      drawRes.card ? `${drawRes.card.name} [${drawRes.card.age}]` : '[8]'
+    }.`,
+    {
+      cards: [
+        publicNoticeCard(moved),
+        ...(drawRes.card ? [publicNoticeCard(drawRes.card)] : []),
+      ],
+    }
+  );
   return 'completed';
 }
 
@@ -314,20 +591,32 @@ export function startDogmaStepAges6to8(
           'max'
         );
         let returnedRed: string | null = null;
+        let returnedRedCard: CardInstance | null = null;
         if (mostClock?.id === execPlayer.id && execPlayer.board.red.cards.length > 0) {
           const r = removeTopCardFromBoard(execPlayer, 'red');
           returnCardInstance(state, r);
           returnedRed = `${r.name} [${r.age}]`;
+          returnedRedCard = r;
         }
-        logStep(
-          state,
-          ctx,
-          execPlayer.id,
-          isDemand,
-          `Tucked ${res.drawn.map((c) => `${c.name} [${c.age}]`).join(', ')}${
-            returnedRed ? ` and returned top Red (${returnedRed}; single most {{clock}})` : ''
-          }.`
-        );
+        if (res.drawn.length === 0 && !returnedRedCard) {
+          recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No cards left to draw and tuck.');
+        } else {
+          logStepWithNotice(
+            state,
+            ctx,
+            execPlayer.id,
+            isDemand,
+            `Tucked ${res.drawn.map((c) => `${c.name} [${c.age}]`).join(', ')}${
+              returnedRed ? ` and returned top Red (${returnedRed}; single most {{clock}})` : ''
+            }.`,
+            {
+              cards: [
+                ...res.drawn.map(publicNoticeCard),
+                ...(returnedRedCard ? [publicNoticeCard(returnedRedCard)] : []),
+              ],
+            }
+          );
+        }
         return 'completed';
       }
       return promptSplayColor(state, ctx, execPlayer, isDemand, ability, 'right', cardName, ['red', 'purple']);
@@ -340,9 +629,14 @@ export function startDogmaStepAges6to8(
       if (drawRes.gameEnded) return 'gameover';
       if (drawRes.card) {
         recordChange(ctx, execPlayer.id, isDemand, true);
-        logStep(state, ctx, execPlayer.id, isDemand, `Drew & scored [${drawRes.drawnFromAge}].`, {
-          fullMessage: `Drew & scored ${formatDrawnLabel(drawRes)}.`,
+        const fullMsg = `Drew & scored ${formatDrawnLabel(drawRes)}.`;
+        logStepWithNotice(state, ctx, execPlayer.id, isDemand, `Drew & scored [${drawRes.drawnFromAge}].`, {
+          fullMessage: fullMsg,
+          viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], fullMsg),
+          cards: [privateNoticeCard(drawRes.card, [execPlayer.id])],
         });
+      } else {
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No cards left to draw and score.');
       }
       return 'completed';
     }
@@ -375,21 +669,7 @@ export function startDogmaStepAges6to8(
         const ages = new Set(execPlayer.scorePile.map((c) => c.age));
         if (ages.size === 1) {
           const val = Array.from(ages)[0];
-          const removed = removeScoreCardsByAge(execPlayer, val);
-          for (const c of removed) returnCardInstance(state, c);
-          recordDemandReturn(ctx, 1);
-          const drawRes = drawCardFromAge(state, execPlayer.id, 6, 'meld');
-          if (drawRes.gameEnded) return 'gameover';
-          logStep(
-            state,
-            ctx,
-            execPlayer.id,
-            true,
-            `Returned ${removed.length} score card(s) of value [${val}] and drew & melded ${
-              drawRes.card ? `${drawRes.card.name} [${drawRes.card.age}]` : '[6]'
-            }.`
-          );
-          return 'completed';
+          return finishVaccinationReturn(state, ctx, execPlayer, val, 1);
         }
         ctx.subState = { phase: 'vaccination_pick' };
         state.pendingPrompts.push({
@@ -410,13 +690,7 @@ export function startDogmaStepAges6to8(
         logStep(state, ctx, execPlayer.id, isDemand, 'Skipped [7] draw & meld (nothing returned on demand).');
         return 'completed';
       }
-      const drawRes = drawCardFromAge(state, execPlayer.id, 7, 'meld');
-      if (drawRes.gameEnded) return 'gameover';
-      if (drawRes.card) {
-        recordChange(ctx, execPlayer.id, isDemand, true);
-        logStep(state, ctx, execPlayer.id, isDemand, `Drew & melded ${drawRes.card.name} [${drawRes.card.age}].`);
-      }
-      return 'completed';
+      return drawAndMeldAgeWithNotice(state, ctx, execPlayer, isDemand, 7);
     }
 
     // (6) CLASSIFICATION [Green] B060
@@ -462,13 +736,7 @@ export function startDogmaStepAges6to8(
       if (ability.index === 1) {
         return promptSplayColor(state, ctx, execPlayer, isDemand, ability, 'right', cardName, ['blue']);
       }
-      const drawRes = drawCardFromAge(state, execPlayer.id, 7, 'meld');
-      if (drawRes.gameEnded) return 'gameover';
-      if (drawRes.card) {
-        recordChange(ctx, execPlayer.id, isDemand, true);
-        logStep(state, ctx, execPlayer.id, isDemand, `Drew & melded ${drawRes.card.name} [${drawRes.card.age}].`);
-      }
-      return 'completed';
+      return drawAndMeldAgeWithNotice(state, ctx, execPlayer, isDemand, 7);
     }
 
     // (6) ENCYCLOPEDIA [Blue] B063
@@ -554,28 +822,7 @@ export function startDogmaStepAges6to8(
           return 'completed';
         }
         if (execPlayer.hand.length === 1) {
-          const moved = transferCard(
-            state,
-            { zone: 'hand', playerId: execPlayer.id },
-            { zone: 'score', playerId: ctx.activatingPlayerId },
-            execPlayer.hand[0].instanceId
-          );
-          const drawRes = drawCardFromAge(state, execPlayer.id, 6, 'hand');
-          if (drawRes.gameEnded) return 'gameover';
-          const actName = getPlayer(state, ctx.activatingPlayerId).name;
-          const privateMsg = `Transferred ${moved.name} [${moved.age}] to ${actName}'s score pile and drew [${drawRes.drawnFromAge}].`;
-          logStep(
-            state,
-            ctx,
-            execPlayer.id,
-            true,
-            `Transferred [${moved.age}] to ${actName}'s score pile and drew [${drawRes.drawnFromAge}].`,
-            {
-              fullMessage: `Transferred ${moved.name} [${moved.age}] to ${actName}'s score pile and drew ${formatDrawnLabel(drawRes)}.`,
-              viewerMessages: buildViewerMessagesForParticipants([execPlayer.id, ctx.activatingPlayerId], privateMsg),
-            }
-          );
-          return 'completed';
+          return finishEmancipationTransfer(state, ctx, execPlayer, execPlayer.hand[0].instanceId);
         }
         ctx.subState = { phase: 'emancipation_pick' };
         state.pendingPrompts.push({
@@ -606,31 +853,12 @@ export function startDogmaStepAges6to8(
           return 'completed';
         }
         if (execPlayer.scorePile.length <= count) {
-          const names: string[] = [];
-          const movedCards: CardInstance[] = [];
-          while (execPlayer.scorePile.length > 0) {
-            const c = transferCard(
-              state,
-              { zone: 'score', playerId: execPlayer.id },
-              { zone: 'score', playerId: actPlayer.id },
-              execPlayer.scorePile[0].instanceId
-            );
-            names.push(`[${c.age}]`);
-            movedCards.push(c);
-          }
-          const fullMsg = `Transferred ${formatCardListFull(movedCards)} to ${actPlayer.name}'s score pile.`;
-          logStep(
+          return finishCombustionTransfer(
             state,
             ctx,
-            execPlayer.id,
-            true,
-            `Transferred ${names.join(', ')} to ${actPlayer.name}'s score pile.`,
-            {
-              fullMessage: fullMsg,
-              viewerMessages: buildViewerMessagesForParticipants([execPlayer.id, actPlayer.id], fullMsg),
-            }
+            execPlayer,
+            execPlayer.scorePile.map((c) => c.instanceId)
           );
-          return 'completed';
         }
         ctx.subState = { phase: 'combustion_pick' };
         state.pendingPrompts.push({
@@ -654,7 +882,9 @@ export function startDogmaStepAges6to8(
       const bottom = removeBottomCardFromBoard(execPlayer, 'red');
       returnCardInstance(state, bottom);
       recordChange(ctx, execPlayer.id, isDemand, true);
-      logStep(state, ctx, execPlayer.id, isDemand, `Returned bottom Red card (${bottom.name} [${bottom.age}]).`);
+      logStepWithNotice(state, ctx, execPlayer.id, isDemand, `Returned bottom Red card (${bottom.name} [${bottom.age}]).`, {
+        cards: [publicNoticeCard(bottom)],
+      });
       return 'completed';
     }
 
@@ -666,39 +896,12 @@ export function startDogmaStepAges6to8(
       }
       const { auto, tied, needFromTied } = pickTopKWithTieSplit(execPlayer.hand, 3);
       if (needFromTied === 0) {
-        for (const c of auto) {
-          transferCard(
-            state,
-            { zone: 'hand', playerId: execPlayer.id },
-            { zone: 'hand', playerId: ctx.activatingPlayerId },
-            c.instanceId
-          );
-        }
-        let drewMsg = '';
-        let fullDrewMsg = '';
-        if (auto.length > 0 && execPlayer.hand.length === 0) {
-          const drawRes = drawCardFromAge(state, execPlayer.id, 7, 'hand');
-          if (drawRes.gameEnded) return 'gameover';
-          drewMsg = ` and drew [${drawRes.drawnFromAge}]`;
-          fullDrewMsg = ` and drew ${formatDrawnLabel(drawRes)}`;
-        }
-        const actName = getPlayer(state, ctx.activatingPlayerId).name;
-        const autoSummary = auto.length > 0 ? ` (${formatCardListFull(auto)})` : '';
-        logStep(
+        return finishExplosivesTransfer(
           state,
           ctx,
-          execPlayer.id,
-          true,
-          `Transferred ${auto.length} highest hand card(s) to ${actName}${drewMsg}.`,
-          {
-            fullMessage: `Transferred ${auto.length} highest hand card(s)${autoSummary} to ${actName}${fullDrewMsg}.`,
-            viewerMessages: buildViewerMessagesForParticipants(
-              [execPlayer.id, ctx.activatingPlayerId],
-              `Transferred ${auto.length} highest hand card(s)${autoSummary} to ${actName}${drewMsg}.`
-            ),
-          }
+          execPlayer,
+          auto.map((c) => c.instanceId)
         );
-        return 'completed';
       }
       ctx.subState = { phase: 'explosives_pick', tempCards: auto };
       state.pendingPrompts.push({
@@ -739,7 +942,7 @@ export function startDogmaStepAges6to8(
         return 'awaiting_prompt';
       }
       if (execPlayer.hand.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Hand empty (no card to score).');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Hand empty (no card to score).');
         return 'completed';
       }
       ctx.subState = { phase: 'refrigeration_score' };
@@ -787,6 +990,10 @@ export function startDogmaStepAges6to8(
         });
         return 'awaiting_prompt';
       }
+      if (state.decks[7].length === 0 && state.decks[8].length === 0) {
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Both [7] and [8] decks already empty (junked 0 card(s)).');
+        return 'completed';
+      }
       ctx.subState = { phase: 'sanitation_junk' };
       state.pendingPrompts.push({
         id: makePromptId(state, ctx, 'sanit_j', execPlayer.id),
@@ -826,24 +1033,32 @@ export function startDogmaStepAges6to8(
         return 'completed';
       }
       const names: string[] = [];
+      const returnedCards: CardInstance[] = [];
       for (const c of noFactoryTops) {
         const rem = removeTopCardFromBoard(execPlayer, c.color);
         returnCardInstance(state, rem);
         names.push(`${rem.name} [${rem.age}]`);
+        returnedCards.push(rem);
       }
       recordChange(ctx, execPlayer.id, isDemand, true);
       const res = drawMultiple(state, execPlayer.id, noFactoryTops.length, 8, 'hand');
       if (res.gameEnded) return 'gameover';
-      logStep(
+      const fullMsg = `Returned ${names.join(', ')} and drew ${
+        res.drawn.length > 0 ? `${res.drawn.length} (${formatCardListFull(res.drawn)})` : '0 [8]'
+      }.`;
+      logStepWithNotice(
         state,
         ctx,
         execPlayer.id,
         isDemand,
         `Returned ${names.join(', ')} and drew ${res.drawn.length} [8].`,
         {
-          fullMessage: `Returned ${names.join(', ')} and drew ${
-            res.drawn.length > 0 ? `${res.drawn.length} (${formatCardListFull(res.drawn)})` : '0 [8]'
-          }.`,
+          fullMessage: fullMsg,
+          viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], fullMsg),
+          cards: [
+            ...returnedCards.map(publicNoticeCard),
+            ...res.drawn.map((c) => privateNoticeCard(c, [execPlayer.id])),
+          ],
         }
       );
       return 'completed';
@@ -943,15 +1158,23 @@ export function startDogmaStepAges6to8(
         );
         return applyMultiReturnWithOrderCheck(state, ctx, execPlayer, isDemand, toReturn, 'RAILROAD', {
           publicHideNames: true,
+          notifyAutoReturn: true,
         });
       }
       if (ability.index === 2) {
         const res = drawMultiple(state, execPlayer.id, 3, 6, 'hand');
         if (res.gameEnded) return 'gameover';
         recordChange(ctx, execPlayer.id, isDemand, res.drawn.length > 0);
-        logStep(state, ctx, execPlayer.id, isDemand, `Drew ${res.drawn.map((c) => `[${c.age}]`).join(', ')}.`, {
-          fullMessage: `Drew ${res.drawn.length > 0 ? formatCardListFull(res.drawn) : '0 [6]'}.`,
-        });
+        if (res.drawn.length === 0) {
+          recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No cards left to draw.');
+        } else {
+          const fullMsg = `Drew ${formatCardListFull(res.drawn)}.`;
+          logStepWithNotice(state, ctx, execPlayer.id, isDemand, `Drew ${res.drawn.map((c) => `[${c.age}]`).join(', ')}.`, {
+            fullMessage: fullMsg,
+            viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], fullMsg),
+            cards: res.drawn.map((c) => privateNoticeCard(c, [execPlayer.id])),
+          });
+        }
         return 'completed';
       }
       return promptSplayColor(state, ctx, execPlayer, isDemand, ability, 'up', cardName, ALL_COLORS, 'right');
@@ -980,28 +1203,7 @@ export function startDogmaStepAges6to8(
       }
       const { auto, tied, needFromTied } = pickTopKWithTieSplit(eligible, 2);
       if (needFromTied === 0) {
-        for (const c of auto) {
-          transferCard(
-            state,
-            { zone: 'board', playerId: execPlayer.id, color: c.color },
-            { zone: 'score', playerId: ctx.activatingPlayerId },
-            c.instanceId
-          );
-        }
-        const drawRes = drawCardFromAge(state, execPlayer.id, 8, 'hand');
-        if (drawRes.gameEnded) return 'gameover';
-        const actName = getPlayer(state, ctx.activatingPlayerId).name;
-        logStep(
-          state,
-          ctx,
-          execPlayer.id,
-          true,
-          `Transferred ${auto.map((c) => c.name).join(', ')} to ${actName}'s score pile and drew [${drawRes.drawnFromAge}].`,
-          {
-            fullMessage: `Transferred ${auto.map((c) => c.name).join(', ')} to ${actName}'s score pile and drew ${formatDrawnLabel(drawRes)}.`,
-          }
-        );
-        return 'completed';
+        return finishMobilityTransfer(state, ctx, execPlayer, auto);
       }
       ctx.subState = { phase: 'mobility_pick', tempCards: auto };
       state.pendingPrompts.push({
@@ -1082,24 +1284,7 @@ export function startDogmaStepAges6to8(
           return 'completed';
         }
         if (eligible.length === 1) {
-          const moved = transferCard(
-            state,
-            { zone: 'board', playerId: execPlayer.id, color: eligible[0].color },
-            { zone: 'score', playerId: ctx.activatingPlayerId },
-            eligible[0].instanceId
-          );
-          const drawRes = drawCardFromAge(state, execPlayer.id, 8, 'meld');
-          if (drawRes.gameEnded) return 'gameover';
-          logStep(
-            state,
-            ctx,
-            execPlayer.id,
-            true,
-            `Transferred ${moved.name} to ${getPlayer(state, ctx.activatingPlayerId).name}'s score pile and melded ${
-              drawRes.card ? `${drawRes.card.name} [${drawRes.card.age}]` : '[8]'
-            }.`
-          );
-          return 'completed';
+          return finishCorporationsTransfer(state, ctx, execPlayer, eligible[0]);
         }
         ctx.subState = { phase: 'corporations_pick' };
         state.pendingPrompts.push({
@@ -1116,13 +1301,7 @@ export function startDogmaStepAges6to8(
         });
         return 'awaiting_prompt';
       }
-      const drawRes = drawCardFromAge(state, execPlayer.id, 8, 'meld');
-      if (drawRes.gameEnded) return 'gameover';
-      if (drawRes.card) {
-        recordChange(ctx, execPlayer.id, isDemand, true);
-        logStep(state, ctx, execPlayer.id, isDemand, `Drew & melded ${drawRes.card.name} [${drawRes.card.age}].`);
-      }
-      return 'completed';
+      return drawAndMeldAgeWithNotice(state, ctx, execPlayer, isDemand, 8);
     }
 
     // (8) MASS MEDIA [Green] B081
@@ -1286,44 +1465,38 @@ export function resolvePromptAges6to8(
       }
       const drawRes = drawCardFromAge(state, stepExecPlayer.id, 6, 'tuck');
       if (drawRes.gameEnded) return 'gameover';
-      if (!drawRes.card) return 'completed';
+      if (!drawRes.card) {
+        recordActionFailure(state, ctx, stepExecPlayer.id, isDemand, 'No cards left to draw and tuck.');
+        return 'completed';
+      }
       recordChange(ctx, stepExecPlayer.id, isDemand, true);
       const noFactory = getTopCards(stepExecPlayer.board).filter((c) => !cardHasIcon(c, 'factory'));
       const scoredNames: string[] = [];
+      const scoredCards: CardInstance[] = [];
       for (const c of noFactory) {
         const removed = removeTopCardFromBoard(stepExecPlayer, c.color);
         scoreCardInstance(state, stepExecPlayer.id, removed);
         scoredNames.push(`${removed.name} [${removed.age}]`);
+        scoredCards.push(removed);
       }
-      logStep(
+      logStepWithNotice(
         state,
         ctx,
         stepExecPlayer.id,
         isDemand,
         `Tucked ${drawRes.card.name} [${drawRes.card.age}] and scored top card(s) without {{factory}}: ${
           scoredNames.join(', ') || 'none'
-        }.`
+        }.`,
+        {
+          cards: [publicNoticeCard(drawRes.card), ...scoredCards.map(publicNoticeCard)],
+        }
       );
       return 'completed';
     }
 
     case 'vaccination_pick': {
       const picked = stepExecPlayer.scorePile.find((c) => c.instanceId === selectedIds[0])!;
-      const removed = removeScoreCardsByAge(stepExecPlayer, picked.age);
-      for (const c of removed) returnCardInstance(state, c);
-      recordDemandReturn(ctx, ability.index);
-      const drawRes = drawCardFromAge(state, stepExecPlayer.id, 6, 'meld');
-      if (drawRes.gameEnded) return 'gameover';
-      logStep(
-        state,
-        ctx,
-        stepExecPlayer.id,
-        true,
-        `Returned ${removed.length} score card(s) of value [${picked.age}] and drew & melded ${
-          drawRes.card ? `${drawRes.card.name} [${drawRes.card.age}]` : '[6]'
-        }.`
-      );
-      return 'completed';
+      return finishVaccinationReturn(state, ctx, stepExecPlayer, picked.age, ability.index);
     }
 
     case 'classification_pick': {
@@ -1373,124 +1546,46 @@ export function resolvePromptAges6to8(
       const maxOpp = opps.reduce((m, o) => Math.max(m, ctx.returnedByPlayer?.[o.id] ?? 0), 0);
       let scoredMsg = '';
       let scoredFullMsg = '';
+      let scoredCard: CardInstance | null = null;
       if (myCount > maxOpp) {
         const drawRes = drawCardFromAge(state, stepExecPlayer.id, 8, 'score');
         if (drawRes.gameEnded) return 'gameover';
-        recordChange(ctx, stepExecPlayer.id, isDemand, true);
-        scoredMsg = ` and drew & scored [${drawRes.drawnFromAge}] (${myCount} > ${maxOpp})`;
-        scoredFullMsg = ` and drew & scored ${formatDrawnLabel(drawRes)} (${myCount} > ${maxOpp})`;
+        if (drawRes.card) {
+          recordChange(ctx, stepExecPlayer.id, isDemand, true);
+          scoredCard = drawRes.card;
+          scoredMsg = ` and drew & scored [${drawRes.drawnFromAge}] (${myCount} > ${maxOpp})`;
+          scoredFullMsg = ` and drew & scored ${formatDrawnLabel(drawRes)} (${myCount} > ${maxOpp})`;
+        }
       }
       const retFullText = retCards.length > 0 ? formatCardListFull(retCards) : '0 card(s)';
-      logStep(
-        state,
-        ctx,
-        stepExecPlayer.id,
-        isDemand,
-        `Returned ${retCards.length} card(s)${retCards.length > 0 ? ` (${formatAgeListPublic(retCards)})` : ''}${scoredMsg}.`,
-        {
-          fullMessage: `Returned ${retFullText}${scoredFullMsg}.`,
-          viewerMessages: buildViewerMessagesForParticipants(
-            [stepExecPlayer.id],
-            `Returned ${retFullText}${scoredMsg}.`
-          ),
-        }
-      );
+      const publicMsg = `Returned ${retCards.length} card(s)${retCards.length > 0 ? ` (${formatAgeListPublic(retCards)})` : ''}${scoredMsg}.`;
+      const viewerMsg = `Returned ${retFullText}${scoredFullMsg}.`;
+      if (retCards.length > 0 || scoredCard) {
+        logStepWithNotice(state, ctx, stepExecPlayer.id, isDemand, publicMsg, {
+          fullMessage: viewerMsg,
+          viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], viewerMsg),
+          cards: [
+            ...retCards.map((c) => privateNoticeCard(c, [stepExecPlayer.id])),
+            ...(scoredCard ? [privateNoticeCard(scoredCard, [stepExecPlayer.id])] : []),
+          ],
+        });
+      } else {
+        logStep(state, ctx, stepExecPlayer.id, isDemand, publicMsg);
+      }
       return 'completed';
     }
 
     case 'emancipation_pick': {
-      const moved = transferCard(
-        state,
-        { zone: 'hand', playerId: stepExecPlayer.id },
-        { zone: 'score', playerId: ctx.activatingPlayerId },
-        selectedIds[0]
-      );
-      const drawRes = drawCardFromAge(state, stepExecPlayer.id, 6, 'hand');
-      if (drawRes.gameEnded) return 'gameover';
-      const actName = getPlayer(state, ctx.activatingPlayerId).name;
-      const privateMsg = `Transferred ${moved.name} [${moved.age}] to ${actName}'s score pile and drew [${drawRes.drawnFromAge}].`;
-      logStep(
-        state,
-        ctx,
-        stepExecPlayer.id,
-        true,
-        `Transferred [${moved.age}] to ${actName}'s score pile and drew [${drawRes.drawnFromAge}].`,
-        {
-          fullMessage: `Transferred ${moved.name} [${moved.age}] to ${actName}'s score pile and drew ${formatDrawnLabel(drawRes)}.`,
-          viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id, ctx.activatingPlayerId], privateMsg),
-        }
-      );
-      return 'completed';
+      return finishEmancipationTransfer(state, ctx, stepExecPlayer, selectedIds[0]);
     }
 
     case 'combustion_pick': {
-      const actPlayer = getPlayer(state, ctx.activatingPlayerId);
-      const ages: string[] = [];
-      const movedCards: CardInstance[] = [];
-      for (const cid of selectedIds) {
-        const moved = transferCard(
-          state,
-          { zone: 'score', playerId: stepExecPlayer.id },
-          { zone: 'score', playerId: actPlayer.id },
-          cid
-        );
-        ages.push(`[${moved.age}]`);
-        movedCards.push(moved);
-      }
-      const fullMsg = `Transferred ${formatCardListFull(movedCards)} to ${actPlayer.name}'s score pile.`;
-      logStep(
-        state,
-        ctx,
-        stepExecPlayer.id,
-        true,
-        `Transferred ${ages.join(', ')} to ${actPlayer.name}'s score pile.`,
-        {
-          fullMessage: fullMsg,
-          viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id, actPlayer.id], fullMsg),
-        }
-      );
-      return 'completed';
+      return finishCombustionTransfer(state, ctx, stepExecPlayer, selectedIds);
     }
 
     case 'explosives_pick': {
       const autoIds = (prevSubState?.tempCards ?? []).map((c) => c.instanceId);
-      const allIds = [...autoIds, ...selectedIds];
-      const movedCards: CardInstance[] = [];
-      for (const cid of allIds) {
-        movedCards.push(
-          transferCard(
-            state,
-            { zone: 'hand', playerId: stepExecPlayer.id },
-            { zone: 'hand', playerId: ctx.activatingPlayerId },
-            cid
-          )
-        );
-      }
-      let drewMsg = '';
-      let fullDrewMsg = '';
-      if (allIds.length > 0 && stepExecPlayer.hand.length === 0) {
-        const drawRes = drawCardFromAge(state, stepExecPlayer.id, 7, 'hand');
-        if (drawRes.gameEnded) return 'gameover';
-        drewMsg = ` and drew [${drawRes.drawnFromAge}]`;
-        fullDrewMsg = ` and drew ${formatDrawnLabel(drawRes)}`;
-      }
-      const actName = getPlayer(state, ctx.activatingPlayerId).name;
-      const movedFull = movedCards.length > 0 ? ` (${formatCardListFull(movedCards)})` : '';
-      logStep(
-        state,
-        ctx,
-        stepExecPlayer.id,
-        true,
-        `Transferred ${allIds.length} highest hand card(s) to ${actName}${drewMsg}.`,
-        {
-          fullMessage: `Transferred ${allIds.length} highest hand card(s)${movedFull} to ${actName}${fullDrewMsg}.`,
-          viewerMessages: buildViewerMessagesForParticipants(
-            [stepExecPlayer.id, ctx.activatingPlayerId],
-            `Transferred ${allIds.length} highest hand card(s)${movedFull} to ${actName}${drewMsg}.`
-          ),
-        }
-      );
-      return 'completed';
+      return finishExplosivesTransfer(state, ctx, stepExecPlayer, [...autoIds, ...selectedIds]);
     }
 
     case 'refrigeration_keep': {
@@ -1504,7 +1599,7 @@ export function resolvePromptAges6to8(
       const fullMsg = `Kept ${keptCard ? `${keptCard.name} [${keptCard.age}]` : '1 card'} in hand and returned ${
         toReturn.length > 0 ? formatCardListFull(toReturn) : '0 card(s)'
       }.`;
-      logStep(
+      logStepWithNotice(
         state,
         ctx,
         stepExecPlayer.id,
@@ -1515,6 +1610,10 @@ export function resolvePromptAges6to8(
         {
           fullMessage: fullMsg,
           viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], fullMsg),
+          cards: [
+            ...(keptCard ? [privateNoticeCard(keptCard, [stepExecPlayer.id])] : []),
+            ...toReturn.map((c) => privateNoticeCard(c, [stepExecPlayer.id])),
+          ],
         }
       );
       return 'completed';
@@ -1552,7 +1651,23 @@ export function resolvePromptAges6to8(
       }
       const cnt = junkDeck(state, action.selectedValue);
       recordChange(ctx, stepExecPlayer.id, isDemand, cnt > 0);
-      logStep(state, ctx, stepExecPlayer.id, isDemand, `Junked ${cnt} card(s) from [${action.selectedValue}] deck.`);
+      if (cnt === 0) {
+        recordActionFailure(
+          state,
+          ctx,
+          stepExecPlayer.id,
+          isDemand,
+          `[${action.selectedValue}] deck already empty (junked 0 card(s)).`
+        );
+      } else {
+        logStepWithNotice(
+          state,
+          ctx,
+          stepExecPlayer.id,
+          isDemand,
+          `Junked ${cnt} card(s) from [${action.selectedValue}] deck.`
+        );
+      }
       return 'completed';
     }
 
@@ -1565,6 +1680,10 @@ export function resolvePromptAges6to8(
       const scoreCards = [...stepExecPlayer.scorePile];
       const hIds = handCards.map((c) => c.instanceId);
       const sIds = scoreCards.map((c) => c.instanceId);
+      if (hIds.length + sIds.length === 0) {
+        recordActionFailure(state, ctx, stepExecPlayer.id, isDemand, 'Hand and score pile both empty.');
+        return 'completed';
+      }
       exchangeCards(
         state,
         { zone: 'hand', playerId: stepExecPlayer.id },
@@ -1572,9 +1691,9 @@ export function resolvePromptAges6to8(
         { zone: 'score', playerId: stepExecPlayer.id },
         sIds
       );
-      recordChange(ctx, stepExecPlayer.id, isDemand, hIds.length + sIds.length > 0);
+      recordChange(ctx, stepExecPlayer.id, isDemand, true);
       const fullMsg = `Exchanged hand (${handCards.length > 0 ? formatCardListFull(handCards) : 'empty'}) with score pile (${scoreCards.length > 0 ? formatCardListFull(scoreCards) : 'empty'}).`;
-      logStep(
+      logStepWithNotice(
         state,
         ctx,
         stepExecPlayer.id,
@@ -1583,6 +1702,10 @@ export function resolvePromptAges6to8(
         {
           fullMessage: fullMsg,
           viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], fullMsg),
+          cards: [
+            ...handCards.map((c) => privateNoticeCard(c, [stepExecPlayer.id])),
+            ...scoreCards.map((c) => privateNoticeCard(c, [stepExecPlayer.id])),
+          ],
         }
       );
       return 'completed';
@@ -1600,29 +1723,43 @@ export function resolvePromptAges6to8(
         const drawRes = drawCardFromAge(state, stepExecPlayer.id, Math.max(1, maxS + 1), 'hand');
         if (drawRes.gameEnded) return 'gameover';
         recordChange(ctx, stepExecPlayer.id, isDemand, Boolean(drawRes.card));
-        logStep(state, ctx, stepExecPlayer.id, isDemand, `Drew [${drawRes.drawnFromAge}].`, {
-          fullMessage: `Drew ${formatDrawnLabel(drawRes)}.`,
-        });
+        if (drawRes.card) {
+          const fullMsg = `Drew ${formatDrawnLabel(drawRes)}.`;
+          logStepWithNotice(state, ctx, stepExecPlayer.id, isDemand, `Drew [${drawRes.drawnFromAge}].`, {
+            fullMessage: fullMsg,
+            viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], fullMsg),
+            cards: [privateNoticeCard(drawRes.card, [stepExecPlayer.id])],
+          });
+        } else {
+          recordActionFailure(state, ctx, stepExecPlayer.id, isDemand, 'No cards left to draw.');
+        }
         return 'completed';
       }
       if (action.selectedOptionId === 'score_8_return') {
         const drawRes = drawCardFromAge(state, stepExecPlayer.id, 8, 'score');
         if (drawRes.gameEnded) return 'gameover';
         recordChange(ctx, stepExecPlayer.id, isDemand, Boolean(drawRes.card));
-        if (stepExecPlayer.scorePile.length === 0) return 'completed';
+        if (stepExecPlayer.scorePile.length === 0) {
+          recordActionFailure(state, ctx, stepExecPlayer.id, isDemand, 'No cards left to draw and score.');
+          return 'completed';
+        }
         if (stepExecPlayer.scorePile.length === 1) {
           const ret = removeCardFromScore(stepExecPlayer, stepExecPlayer.scorePile[0].instanceId);
           returnCardInstance(state, ret);
-          const privateMsg = `Drew & scored [${drawRes.drawnFromAge}] and returned ${ret.name} [${ret.age}].`;
-          logStep(
+          const fullMsg = `Drew & scored ${drawRes.card ? formatDrawnLabel(drawRes) : '0 [8]'} and returned ${ret.name} [${ret.age}].`;
+          logStepWithNotice(
             state,
             ctx,
             stepExecPlayer.id,
             isDemand,
             `Drew & scored [${drawRes.drawnFromAge}] and returned [${ret.age}].`,
             {
-              fullMessage: `Drew & scored ${formatDrawnLabel(drawRes)} and returned ${ret.name} [${ret.age}].`,
-              viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], privateMsg),
+              fullMessage: fullMsg,
+              viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], fullMsg),
+              cards: [
+                ...(drawRes.card ? [privateNoticeCard(drawRes.card, [stepExecPlayer.id])] : []),
+                privateNoticeCard(ret, [stepExecPlayer.id]),
+              ],
             }
           );
           return 'completed';
@@ -1631,6 +1768,7 @@ export function resolvePromptAges6to8(
           phase: 'evolution_return',
           chosenValue: drawRes.drawnFromAge ?? 8,
           drawnCardLabel: formatDrawnLabel(drawRes),
+          tempCards: drawRes.card ? [drawRes.card] : [],
         };
         state.pendingPrompts.push({
           id: makePromptId(state, ctx, 'evol_r', stepExecPlayer.id),
@@ -1655,16 +1793,21 @@ export function resolvePromptAges6to8(
       recordChange(ctx, stepExecPlayer.id, isDemand, true);
       const scoredAge = prevSubState?.chosenValue ?? 8;
       const scoredLabel = prevSubState?.drawnCardLabel ?? `[${scoredAge}]`;
-      const privateMsg = `Drew & scored [${scoredAge}] and returned ${card.name} [${card.age}].`;
-      logStep(
+      const scoredCard = prevSubState?.tempCards?.[0];
+      const fullMsg = `Drew & scored ${scoredLabel} and returned ${card.name} [${card.age}].`;
+      logStepWithNotice(
         state,
         ctx,
         stepExecPlayer.id,
         isDemand,
         `Drew & scored [${scoredAge}] and returned [${card.age}].`,
         {
-          fullMessage: `Drew & scored ${scoredLabel} and returned ${card.name} [${card.age}].`,
-          viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], privateMsg),
+          fullMessage: fullMsg,
+          viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], fullMsg),
+          cards: [
+            ...(scoredCard ? [privateNoticeCard(scoredCard, [stepExecPlayer.id])] : []),
+            privateNoticeCard(card, [stepExecPlayer.id]),
+          ],
         }
       );
       return 'completed';
@@ -1713,16 +1856,22 @@ export function resolvePromptAges6to8(
       recordChange(ctx, stepExecPlayer.id, isDemand, true);
       const res = drawMultiple(state, stepExecPlayer.id, ages.size, 7, 'score');
       if (res.gameEnded) return 'gameover';
-      logStep(
+      const fullMsg = `Tucked ${formatCardListFull(tucked)} (${ages.size} distinct value(s)) and scored ${
+        res.drawn.length > 0 ? formatCardListFull(res.drawn) : '0 [7]'
+      }.`;
+      logStepWithNotice(
         state,
         ctx,
         stepExecPlayer.id,
         isDemand,
         `Tucked ${selectedIds.length} card(s) (${ages.size} distinct value(s)) and scored ${res.drawn.length} [7].`,
         {
-          fullMessage: `Tucked ${formatCardListFull(tucked)} (${ages.size} distinct value(s)) and scored ${
-            res.drawn.length > 0 ? formatCardListFull(res.drawn) : '0 [7]'
-          }.`,
+          fullMessage: fullMsg,
+          viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], fullMsg),
+          cards: [
+            ...tucked.map(publicNoticeCard),
+            ...res.drawn.map((c) => privateNoticeCard(c, [stepExecPlayer.id])),
+          ],
         }
       );
       return 'completed';
@@ -1733,29 +1882,7 @@ export function resolvePromptAges6to8(
       const extra = (prompt.kind === 'choose_cards'
         ? selectedIds.map((id) => prompt.candidates.find((c) => c.instanceId === id)!)
         : []);
-      const allTargets = [...auto, ...extra];
-      for (const c of allTargets) {
-        transferCard(
-          state,
-          { zone: 'board', playerId: stepExecPlayer.id, color: c.color },
-          { zone: 'score', playerId: ctx.activatingPlayerId },
-          c.instanceId
-        );
-      }
-      const drawRes = drawCardFromAge(state, stepExecPlayer.id, 8, 'hand');
-      if (drawRes.gameEnded) return 'gameover';
-      const actName = getPlayer(state, ctx.activatingPlayerId).name;
-      logStep(
-        state,
-        ctx,
-        stepExecPlayer.id,
-        true,
-        `Transferred ${allTargets.map((c) => c.name).join(', ')} to ${actName}'s score pile and drew [${drawRes.drawnFromAge}].`,
-        {
-          fullMessage: `Transferred ${allTargets.map((c) => c.name).join(', ')} to ${actName}'s score pile and drew ${formatDrawnLabel(drawRes)}.`,
-        }
-      );
-      return 'completed';
+      return finishMobilityTransfer(state, ctx, stepExecPlayer, [...auto, ...extra]);
     }
 
     case 'antibiotics_return': {
@@ -1775,20 +1902,22 @@ export function resolvePromptAges6to8(
       const res = drawMultiple(state, stepExecPlayer.id, ages.size * 2, 8, 'hand');
       if (res.gameEnded) return 'gameover';
       const retFull = formatCardListFull(retCards);
-      logStep(
+      const fullMsg = `Returned ${retFull} (${ages.size} distinct value(s)) and drew ${
+        res.drawn.length > 0 ? formatCardListFull(res.drawn) : '0 [8]'
+      }.`;
+      logStepWithNotice(
         state,
         ctx,
         stepExecPlayer.id,
         isDemand,
         `Returned ${retCards.length} card(s) (${formatAgeListPublic(retCards)}; ${ages.size} distinct value(s)) and drew ${res.drawn.length} [8].`,
         {
-          fullMessage: `Returned ${retFull} (${ages.size} distinct value(s)) and drew ${
-            res.drawn.length > 0 ? formatCardListFull(res.drawn) : '0 [8]'
-          }.`,
-          viewerMessages: buildViewerMessagesForParticipants(
-            [stepExecPlayer.id],
-            `Returned ${retFull} (${ages.size} distinct value(s)) and drew ${res.drawn.length} [8].`
-          ),
+          fullMessage: fullMsg,
+          viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], fullMsg),
+          cards: [
+            ...retCards.map((c) => privateNoticeCard(c, [stepExecPlayer.id])),
+            ...res.drawn.map((c) => privateNoticeCard(c, [stepExecPlayer.id])),
+          ],
         }
       );
       return 'completed';
@@ -1805,24 +1934,7 @@ export function resolvePromptAges6to8(
       const target = (prompt.kind === 'choose_cards'
         ? prompt.candidates.find((c) => c.instanceId === selectedIds[0])
         : undefined)!;
-      const moved = transferCard(
-        state,
-        { zone: 'board', playerId: stepExecPlayer.id, color: target.color },
-        { zone: 'score', playerId: ctx.activatingPlayerId },
-        target.instanceId
-      );
-      const drawRes = drawCardFromAge(state, stepExecPlayer.id, 8, 'meld');
-      if (drawRes.gameEnded) return 'gameover';
-      logStep(
-        state,
-        ctx,
-        stepExecPlayer.id,
-        true,
-        `Transferred ${moved.name} to ${getPlayer(state, ctx.activatingPlayerId).name}'s score pile and melded ${
-          drawRes.card ? `${drawRes.card.name} [${drawRes.card.age}]` : '[8]'
-        }.`
-      );
-      return 'completed';
+      return finishCorporationsTransfer(state, ctx, stepExecPlayer, target);
     }
 
     case 'mass_media_return': {
@@ -1851,12 +1963,14 @@ export function resolvePromptAges6to8(
       }
       const val = action.selectedValue;
       const removedCards: CardInstance[] = [];
+      const removedEntries: NoticeCardEntry[] = [];
       for (const p of state.players) {
         if (p.eliminated) continue;
         const removed = removeScoreCardsByAge(p, val);
         for (const c of removed) {
           returnCardInstance(state, c);
           removedCards.push(c);
+          removedEntries.push(privateNoticeCard(c, [p.id]));
         }
       }
       recordChange(ctx, stepExecPlayer.id, isDemand, removedCards.length > 0);
@@ -1865,7 +1979,7 @@ export function resolvePromptAges6to8(
       const fullMsg = `${retHandCard ? `Returned ${retHandCard.name} [${retHandCard.age}], c` : 'C'}hose [${val}] and returned ${removedCards.length} card(s)${
         removedCards.length > 0 ? ` (${formatCardListFull(removedCards)})` : ''
       } from all score piles.`;
-      logStep(state, ctx, stepExecPlayer.id, isDemand, publicMsg, {
+      logStepWithNotice(state, ctx, stepExecPlayer.id, isDemand, publicMsg, {
         fullMessage: fullMsg,
         viewerMessages: retHandCard
           ? buildViewerMessagesForParticipants(
@@ -1873,6 +1987,10 @@ export function resolvePromptAges6to8(
               `Returned ${retHandCard.name} [${retHandCard.age}], chose [${val}] and returned ${removedCards.length} card(s) of that value from all score piles.`
             )
           : undefined,
+        cards: [
+          ...(retHandCard ? [privateNoticeCard(retHandCard, [stepExecPlayer.id])] : []),
+          ...removedEntries,
+        ],
       });
       return 'completed';
     }
@@ -1894,18 +2012,21 @@ export function resolvePromptAges6to8(
         if (d1.gameEnded) return 'gameover';
         const d2 = drawCardFromAge(state, stepExecPlayer.id, 10, 'score');
         if (d2.gameEnded) return 'gameover';
-        logStep(
+        const fullMsg = `Returned 2 cards (${formatCardListFull(retCards)}); drew ${formatDrawnLabel(d1)} and drew & scored ${formatDrawnLabel(d2)}.`;
+        logStepWithNotice(
           state,
           ctx,
           stepExecPlayer.id,
           isDemand,
           `Returned 2 cards (${formatAgeListPublic(retCards)}); drew [${d1.drawnFromAge}] and drew & scored [${d2.drawnFromAge}].`,
           {
-            fullMessage: `Returned 2 cards (${formatCardListFull(retCards)}); drew ${formatDrawnLabel(d1)} and drew & scored ${formatDrawnLabel(d2)}.`,
-            viewerMessages: buildViewerMessagesForParticipants(
-              [stepExecPlayer.id],
-              `Returned 2 cards (${formatCardListFull(retCards)}); drew [${d1.drawnFromAge}] and drew & scored [${d2.drawnFromAge}].`
-            ),
+            fullMessage: fullMsg,
+            viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], fullMsg),
+            cards: [
+              ...retCards.map((c) => privateNoticeCard(c, [stepExecPlayer.id])),
+              ...(d1.card ? [privateNoticeCard(d1.card, [stepExecPlayer.id])] : []),
+              ...(d2.card ? [privateNoticeCard(d2.card, [stepExecPlayer.id])] : []),
+            ],
           }
         );
       } else {
@@ -1929,12 +2050,13 @@ export function resolvePromptAges6to8(
       returnCardInstance(state, removed);
       recordChange(ctx, stepExecPlayer.id, isDemand, true);
       const fullMsg = `Returned ${removed.name} [${age}] from ${opp.name}'s score pile.`;
-      logStep(state, ctx, stepExecPlayer.id, isDemand, `Returned a [${age}] from ${opp.name}'s score pile.`, {
+      logStepWithNotice(state, ctx, stepExecPlayer.id, isDemand, `Returned a [${age}] from ${opp.name}'s score pile.`, {
         fullMessage: fullMsg,
         viewerMessages: buildViewerMessagesForParticipants([opp.id], fullMsg),
+        cards: [privateNoticeCard(removed, [opp.id])],
       });
       const rem = Math.max(0, (prevSubState?.remainingCount ?? 1) - 1);
-      return advanceRocketryStep(state, ctx, stepExecPlayer, isDemand, rem, ability);
+      return advanceRocketryStep(state, ctx, stepExecPlayer, isDemand, rem, ability, true);
     }
 
     case 'empiricism_c1': {
@@ -1958,7 +2080,10 @@ export function resolvePromptAges6to8(
       const chosenColors = [...(prevSubState?.chosenColors ?? []), action.selectedColor];
       const drawRes = drawCardFromAge(state, stepExecPlayer.id, 9, 'reveal_hand');
       if (drawRes.gameEnded) return 'gameover';
-      if (!drawRes.card) return 'completed';
+      if (!drawRes.card) {
+        recordActionFailure(state, ctx, stepExecPlayer.id, isDemand, 'No cards left to draw and reveal.');
+        return 'completed';
+      }
       recordChange(ctx, stepExecPlayer.id, isDemand, true);
       const c = drawRes.card;
       if (chosenColors.includes(c.color)) {
@@ -1972,21 +2097,23 @@ export function resolvePromptAges6to8(
           isSharing ? 'Share' : 'Dogma',
           ctx.parentLogId
         );
-        logStep(
+        logStepWithNotice(
           state,
           ctx,
           stepExecPlayer.id,
           isDemand,
-          `Chose ${chosenColors.join(' & ')}; drew & revealed ${c.name} (${c.color}) — matched! Melded & splayed ${c.color} up.`
+          `Chose ${chosenColors.join(' & ')}; drew & revealed ${c.name} (${c.color}) — matched! Melded & splayed ${c.color} up.`,
+          { cards: [publicNoticeCard(c)] }
         );
       } else {
         unsplayPlayerColor(state, stepExecPlayer.id, c.color);
-        logStep(
+        logStepWithNotice(
           state,
           ctx,
           stepExecPlayer.id,
           isDemand,
-          `Chose ${chosenColors.join(' & ')}; drew & revealed ${c.name} (${c.color}) — missed! Unsplayed ${c.color}.`
+          `Chose ${chosenColors.join(' & ')}; drew & revealed ${c.name} (${c.color}) — missed! Unsplayed ${c.color}.`,
+          { cards: [publicNoticeCard(c)] }
         );
       }
       return 'completed';

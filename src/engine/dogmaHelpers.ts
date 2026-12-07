@@ -33,12 +33,31 @@ import type {
   DogmaSubState,
   FunctionalIcon,
   GameState,
+  NoticeCardEntry,
   PlayerBoard,
   PlayerState,
   SplayDirection,
   SpecialAchievementId,
   TurnAction,
 } from './types';
+
+export function publicNoticeCard(card: CardInstance): NoticeCardEntry {
+  return { card: { ...card } };
+}
+
+export function privateNoticeCard(
+  card: CardInstance,
+  visibleToPlayerIds: readonly string[]
+): NoticeCardEntry {
+  return { card: { ...card }, visibleToPlayerIds: [...visibleToPlayerIds] };
+}
+
+export interface RecordActionNoticeOptions {
+  viewerMessages?: Record<string, string>;
+  cards?: NoticeCardEntry[];
+  afterPrompt?: boolean;
+  isFreeDraw?: boolean;
+}
 
 export type DogmaStepOutcome = 'completed' | 'awaiting_prompt' | 'gameover' | 'dogma_complete';
 
@@ -100,30 +119,33 @@ export function logStep(
   });
 }
 
-/**
- * Logs a failed / no-op Dogma step and records a structured player-turn notice
- * whenever the step affects the activating player (`isDemand` or `execPlayerId === activatingPlayerId`).
- */
-export function recordActionFailure(
+function pushDogmaNoticeRecord(
   state: GameState,
   ctx: DogmaExecutionContext,
   execPlayerId: string,
   isDemand: boolean,
-  reason: string,
-  extra?: AppendLogExtra
+  kind: 'failure' | 'info',
+  message: string,
+  options?: RecordActionNoticeOptions
 ): void {
-  logStep(state, ctx, execPlayerId, isDemand, reason, extra);
   if (state.fastSimulation) return;
-  if (!isDemand && execPlayerId !== ctx.activatingPlayerId) return;
   if (!state.dogmaFailureEvents) {
     state.dogmaFailureEvents = [];
   }
   const execPlayer = getPlayer(state, execPlayerId);
-  const id = `dfail_${state.turnNumber}_${state.dogmaFailureEvents.length}_${execPlayerId}`;
+  const id = `${kind === 'info' ? 'dinfo' : 'dfail'}_${state.turnNumber}_${state.dogmaFailureEvents.length}_${execPlayerId}`;
   const actionLabel = getCurrentActionLabel(state);
+  const afterPrompt =
+    options?.afterPrompt ??
+    Boolean(
+      ctx.promptRespondentId &&
+        ctx.promptRespondentId === execPlayerId &&
+        execPlayerId !== ctx.activatingPlayerId
+    );
   state.dogmaFailureEvents.push({
     id,
     seq: allocatePopupSeq(state),
+    kind,
     ...(actionLabel ? { actionLabel } : {}),
     parentLogId: ctx.parentLogId ?? '',
     activatingPlayerId: ctx.activatingPlayerId,
@@ -132,7 +154,78 @@ export function recordActionFailure(
     cardDefId: ctx.sourceCardDefId,
     cardName: ctx.sourceCardName,
     isDemand,
-    reason,
+    reason: message,
+    ...(options?.viewerMessages ? { viewerMessages: { ...options.viewerMessages } } : {}),
+    ...(options?.cards && options.cards.length > 0 ? { cards: options.cards } : {}),
+    ...(afterPrompt ? { afterPrompt: true } : {}),
+    ...(options?.isFreeDraw ? { isFreeDraw: true } : {}),
+  });
+}
+
+/**
+ * Records an informational Player-Turn / post-prompt Card Action Notice without duplicating log output.
+ */
+export function recordActionInfo(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  execPlayerId: string,
+  isDemand: boolean,
+  message: string,
+  options?: RecordActionNoticeOptions
+): void {
+  pushDogmaNoticeRecord(state, ctx, execPlayerId, isDemand, 'info', message, options);
+}
+
+/**
+ * Logs a Dogma step AND records an informational Card Action Notice for the same outcome.
+ */
+export function logStepWithNotice(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  execPlayerId: string,
+  isDemand: boolean,
+  message: string,
+  options?: AppendLogExtra & {
+    cards?: NoticeCardEntry[];
+    noticeMessage?: string;
+    noticeViewerMessages?: Record<string, string>;
+  }
+): void {
+  logStep(state, ctx, execPlayerId, isDemand, message, options);
+  recordActionInfo(state, ctx, execPlayerId, isDemand, options?.noticeMessage ?? message, {
+    viewerMessages: options?.noticeViewerMessages ?? options?.viewerMessages,
+    cards: options?.cards,
+  });
+}
+
+/**
+ * Logs a failed / no-op Dogma step and records a structured notice whenever
+ * the step affects the activating player (`isDemand` or `execPlayerId === activatingPlayerId`)
+ * or resolves an interactive prompt answered by `execPlayerId`.
+ */
+export function recordActionFailure(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  execPlayerId: string,
+  isDemand: boolean,
+  reason: string,
+  extra?: AppendLogExtra,
+  noticeOptions?: RecordActionNoticeOptions
+): void {
+  logStep(state, ctx, execPlayerId, isDemand, reason, extra);
+  if (state.fastSimulation) return;
+  const afterPrompt =
+    noticeOptions?.afterPrompt ??
+    Boolean(
+      ctx.promptRespondentId &&
+        ctx.promptRespondentId === execPlayerId &&
+        execPlayerId !== ctx.activatingPlayerId
+    );
+  if (!isDemand && execPlayerId !== ctx.activatingPlayerId && !afterPrompt) return;
+  pushDogmaNoticeRecord(state, ctx, execPlayerId, isDemand, 'failure', reason, {
+    viewerMessages: noticeOptions?.viewerMessages ?? extra?.viewerMessages,
+    cards: noticeOptions?.cards,
+    afterPrompt,
   });
 }
 
@@ -643,6 +736,7 @@ export function applyMultiReturnWithOrderCheck(
     postReturnAction?: DogmaSubState['postReturnAction'];
     ability?: CardAbility;
     publicHideNames?: boolean;
+    notifyAutoReturn?: boolean;
   }
 ): DogmaStepOutcome {
   if (cardsToReturn.length === 0) {
@@ -713,8 +807,24 @@ export function applyMultiReturnWithOrderCheck(
       `${pubPrefix ? `${pubPrefix} ` : ''}Returned ${publicList}.`,
       {
         fullMessage: `${fullPrefix ? `${fullPrefix} ` : ''}Returned ${fullList}.`,
+        ...(options?.publicHideNames
+          ? {
+              viewerMessages: buildViewerMessagesForParticipants(
+                [execPlayer.id],
+                `Returned ${fullList}.`
+              ),
+            }
+          : {}),
       }
     );
+    if (options?.notifyAutoReturn && firstMultiAge === null) {
+      recordActionInfo(state, ctx, execPlayer.id, isDemand, `Returned ${publicList} from hand.`, {
+        viewerMessages: buildViewerMessagesForParticipants(
+          [execPlayer.id],
+          `Returned ${fullList} from hand.`
+        ),
+      });
+    }
   }
 
   if (firstMultiAge !== null) {
@@ -872,11 +982,8 @@ export function tryClaimSpecialAchievementFromDogma(
   unmetMessage: string
 ): boolean {
   if (!conditionMet) {
-    if (specialId === 'world') {
-      recordActionFailure(state, ctx, execPlayer.id, isDemand, unmetMessage);
-    } else {
-      logStep(state, ctx, execPlayer.id, isDemand, unmetMessage);
-    }
+    // Decision 4: Unmet Special Achievement board conditions stay silent across all 5 cards (Monument, Empire, World, Wonder, Universe).
+    logStep(state, ctx, execPlayer.id, isDemand, unmetMessage);
     return false;
   }
 

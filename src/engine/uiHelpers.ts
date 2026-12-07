@@ -445,13 +445,19 @@ export function collectSequentialPopupEvents(
   nextState: GameState,
   options: {
     showOpponentMoves?: ShowOpponentMovesMode;
+    showHumanOpponentMoves?: ShowOpponentMovesMode;
     achievementPopups?: boolean;
+    showPlayerTurnPopups?: boolean;
+    viewerId?: string;
     suppressPopups?: boolean;
   } = {}
 ): SequentialPopupEvent[] {
   const {
     showOpponentMoves = 'dogma',
+    showHumanOpponentMoves,
     achievementPopups = true,
+    showPlayerTurnPopups = true,
+    viewerId,
     suppressPopups = false,
   } = options;
   if (suppressPopups) return [];
@@ -461,12 +467,22 @@ export function collectSequentialPopupEvents(
   const newSelfExecutes = (nextState.selfExecuteEvents ?? []).slice(baseline.selfExecuteCount);
   for (const ev of newSelfExecutes) {
     const actorIsAI = nextState.players.find((p) => p.id === ev.actorId)?.isAI ?? false;
-    if (actorIsAI && showOpponentMoves === 'off') continue;
+    if (actorIsAI) {
+      if (showOpponentMoves === 'off') continue;
+    } else if (viewerId && ev.actorId !== viewerId) {
+      const humanMode = showHumanOpponentMoves ?? showOpponentMoves;
+      if (humanMode === 'off') continue;
+    }
     events.push({ kind: 'self_execute', seq: ev.seq, event: ev });
   }
 
   const newRepeatDraws = (nextState.repeatDrawEvents ?? []).slice(baseline.repeatDrawCount);
   for (const ev of newRepeatDraws) {
+    const actorIsAI = nextState.players.find((p) => p.id === ev.actorId)?.isAI ?? false;
+    // Decision 1 (Option 1B): RepeatDrawModal appears exclusively on active human's own Player Turn.
+    if (actorIsAI) continue;
+    if (viewerId && ev.actorId !== viewerId) continue;
+    if (!showPlayerTurnPopups) continue;
     events.push({
       kind: 'repeat_draw',
       seq: ev.seq ?? Number.MAX_SAFE_INTEGER,
@@ -503,6 +519,7 @@ export interface DogmaFailureNoticeDetail {
 export interface DogmaFailureNoticeSummary {
   id: string;
   seq: number;
+  kind?: 'failure' | 'info' | 'mixed';
   actionLabel?: string;
   isRecap?: boolean;
   parentLogId: string;
@@ -511,7 +528,146 @@ export interface DogmaFailureNoticeSummary {
   cardDefId: string;
   cardName: string;
   hasDemandFailure: boolean;
+  cards?: CardInstance[];
   details: DogmaFailureNoticeDetail[];
+}
+
+export interface CompletedDogmaNoticeGroup {
+  key: string;
+  parentLogId: string;
+  activatingPlayerId: string;
+  activatingPlayerName: string;
+  cardDefId: string;
+  cardName: string;
+  actionLabel?: string;
+  records: DogmaFailureRecord[];
+}
+
+/**
+ * Claims newly completed notice groups once their activating Dogma has finished.
+ */
+export function claimCompletedDogmaNoticeGroups(
+  state: GameState,
+  emittedRecordIds: Set<string>
+): CompletedDogmaNoticeGroup[] {
+  const events = state.dogmaFailureEvents ?? [];
+  if (events.length === 0) return [];
+
+  const activeParentId = state.phase !== 'gameover' ? state.activeDogma?.parentLogId : undefined;
+  const grouped = new Map<string, DogmaFailureRecord[]>();
+
+  for (const ev of events) {
+    if (emittedRecordIds.has(ev.id)) continue;
+    if (activeParentId && ev.parentLogId === activeParentId) continue;
+    const key = `${ev.activatingPlayerId}::${ev.parentLogId}`;
+    const list = grouped.get(key) ?? [];
+    list.push(ev);
+    grouped.set(key, list);
+  }
+
+  const groups: CompletedDogmaNoticeGroup[] = [];
+  for (const [key, records] of grouped.entries()) {
+    for (const r of records) {
+      emittedRecordIds.add(r.id);
+    }
+    const first = records[0];
+    const activatingPlayer = state.players.find((p) => p.id === first.activatingPlayerId);
+    groups.push({
+      key,
+      parentLogId: first.parentLogId,
+      activatingPlayerId: first.activatingPlayerId,
+      activatingPlayerName: activatingPlayer?.name ?? 'Player',
+      cardDefId: first.cardDefId,
+      cardName: first.cardName,
+      ...(first.actionLabel ? { actionLabel: first.actionLabel } : {}),
+      records,
+    });
+  }
+
+  return groups;
+}
+
+/**
+ * Projects a completed Dogma notice group down to a specific human viewer, respecting
+ * hidden-information rules, post-prompt clarity, and opponent popup suppression.
+ */
+export function projectDogmaNoticeGroupForViewer(
+  group: CompletedDogmaNoticeGroup,
+  viewerId: string | null | undefined,
+  options?: {
+    includeDirectOpponentSteps?: boolean;
+    onlyFailures?: boolean;
+  }
+): DogmaFailureNoticeSummary | null {
+  const onlyFailures = Boolean(options?.onlyFailures);
+  const includeDirectOpponentSteps = Boolean(options?.includeDirectOpponentSteps);
+
+  const matched = group.records.filter((r) => {
+    const rKind = r.kind ?? 'failure';
+    if (onlyFailures && rKind === 'info') return false;
+    if (!viewerId || viewerId === group.activatingPlayerId) {
+      return rKind === 'info' || r.isDemand || r.stepActorId === group.activatingPlayerId;
+    }
+    return (
+      r.stepActorId === viewerId &&
+      (Boolean(r.afterPrompt) || includeDirectOpponentSteps)
+    );
+  });
+
+  if (matched.length === 0) return null;
+
+  const isActivator = !viewerId || viewerId === group.activatingPlayerId;
+  const visibleCards: CardInstance[] = [];
+  const seenCardIds = new Set<string>();
+  const details: DogmaFailureNoticeDetail[] = [];
+
+  for (const r of matched) {
+    const baseText = (viewerId ? r.viewerMessages?.[viewerId] : undefined) ?? r.reason;
+    const prefix =
+      isActivator && r.stepActorId !== r.activatingPlayerId
+        ? `${r.stepActorName}${r.isDemand ? '' : ' (Share)'}: `
+        : '';
+    details.push({
+      id: r.id,
+      actorId: r.stepActorId,
+      actorName: r.stepActorName,
+      isDemand: r.isDemand,
+      reason: r.reason,
+      line: `${prefix}${baseText}`,
+    });
+
+    for (const entry of r.cards ?? []) {
+      if (seenCardIds.has(entry.card.instanceId)) continue;
+      if (
+        !entry.visibleToPlayerIds ||
+        (viewerId && entry.visibleToPlayerIds.includes(viewerId))
+      ) {
+        seenCardIds.add(entry.card.instanceId);
+        visibleCards.push(entry.card);
+      }
+    }
+  }
+
+  const seq = matched.reduce((min, r) => Math.min(min, r.seq), matched[0].seq);
+  const hasFailure = matched.some((r) => (r.kind ?? 'failure') === 'failure');
+  const hasInfo = matched.some((r) => (r.kind ?? 'failure') === 'info');
+  const kind: DogmaFailureNoticeSummary['kind'] =
+    hasFailure && hasInfo ? 'mixed' : hasInfo ? 'info' : 'failure';
+
+  return {
+    id: `notice_${group.key}_${viewerId ?? 'pub'}`,
+    seq,
+    kind,
+    ...(group.actionLabel ? { actionLabel: group.actionLabel } : {}),
+    parentLogId: group.parentLogId,
+    activatingPlayerId: group.activatingPlayerId,
+    activatingPlayerName: group.activatingPlayerName,
+    cardDefId: group.cardDefId,
+    cardName: group.cardName,
+    hasDemandFailure: matched.some((r) => (r.kind ?? 'failure') === 'failure' && r.isDemand),
+    ...(visibleCards.length > 0 ? { cards: visibleCards } : {}),
+    details,
+  };
 }
 
 /**
@@ -526,9 +682,9 @@ export function collectCompletedDogmaFailures(
   if (events.length === 0) return [];
 
   const activeParentId = state.phase !== 'gameover' ? state.activeDogma?.parentLogId : undefined;
-
   const grouped = new Map<string, DogmaFailureRecord[]>();
   for (const ev of events) {
+    if ((ev.kind ?? 'failure') === 'info') continue;
     if (emittedFailureIds.has(ev.id)) continue;
     if (activeParentId && ev.parentLogId === activeParentId) continue;
     const key = `${ev.activatingPlayerId}::${ev.parentLogId}`;
@@ -548,6 +704,7 @@ export function collectCompletedDogmaFailures(
     summaries.push({
       id: `fail_${key}`,
       seq,
+      kind: 'failure',
       ...(first.actionLabel ? { actionLabel: first.actionLabel } : {}),
       parentLogId: first.parentLogId,
       activatingPlayerId: first.activatingPlayerId,
@@ -566,6 +723,28 @@ export function collectCompletedDogmaFailures(
     });
   }
 
+  summaries.sort((a, b) => a.seq - b.seq);
+  return summaries;
+}
+
+/**
+ * Collects completed informational + failure Card Action Notices for `viewerId`,
+ * aggregating entries per Dogma activation cleanly in causal `seq` order.
+ */
+export function collectCompletedCardActionNotices(
+  state: GameState,
+  emittedRecordIds: Set<string>,
+  viewerId: string | null | undefined,
+  options?: {
+    includeDirectOpponentSteps?: boolean;
+  }
+): DogmaFailureNoticeSummary[] {
+  const groups = claimCompletedDogmaNoticeGroups(state, emittedRecordIds);
+  const summaries: DogmaFailureNoticeSummary[] = [];
+  for (const group of groups) {
+    const projected = projectDogmaNoticeGroupForViewer(group, viewerId, options);
+    if (projected) summaries.push(projected);
+  }
   summaries.sort((a, b) => a.seq - b.seq);
   return summaries;
 }
