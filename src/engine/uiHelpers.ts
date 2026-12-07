@@ -1,10 +1,11 @@
 import { AGE_NAMES, ALL_COLORS, formatIconText, SPECIAL_ACHIEVEMENTS } from './constants';
-import type { ShowOpponentMovesMode } from './settings';
+import type { ChronicleDirection, IconNamesMode, ShowOpponentMovesMode } from './settings';
 import type {
   ActionLogEntry,
   Age,
   CardColor,
   CardInstance,
+  DogmaFailureRecord,
   FunctionalIcon,
   GameState,
   GameVariant,
@@ -51,6 +52,7 @@ export interface SpecialAchievementDisplayRow {
   available: boolean;
   status: SpecialAchievementStatus;
   ownerName: string | null;
+  viaCardName: string | null;
 }
 
 /**
@@ -63,11 +65,18 @@ export function getSortedSpecialAchievements(
   statusMap?: SpecialAchievementStatusMap
 ): SpecialAchievementDisplayRow[] {
   const availableSet = new Set(availableIds);
-  const ownerBySpecial = new Map<SpecialAchievementId, { playerId: string; playerName: string }>();
+  const ownerBySpecial = new Map<
+    SpecialAchievementId,
+    { playerId: string; playerName: string; viaCardName: string | null }
+  >();
   for (const p of players) {
     for (const a of p.achievementBacks) {
       if (a.kind === 'special' && a.specialId) {
-        ownerBySpecial.set(a.specialId, { playerId: p.id ?? '', playerName: p.name });
+        ownerBySpecial.set(a.specialId, {
+          playerId: p.id ?? '',
+          playerName: p.name,
+          viaCardName: a.viaCardName ? formatSpecialAwardCardName(a.viaCardName, a.specialId) : null,
+        });
       }
     }
   }
@@ -87,6 +96,7 @@ export function getSortedSpecialAchievements(
       available: status.status === 'available',
       status,
       ownerName: status.status === 'claimed' ? status.playerName : null,
+      viaCardName: status.status === 'claimed' ? owner?.viaCardName ?? null : null,
     };
   });
 
@@ -146,11 +156,35 @@ export interface TurnLogGroup {
   players: PlayerLogGroup[];
 }
 
+export function formatSpecialAwardCardName(
+  rawCardName: string,
+  specialId?: SpecialAchievementId
+): string {
+  const trimmed = rawCardName.trim();
+  if (!trimmed) return '';
+  if (specialId) {
+    const meta = SPECIAL_ACHIEVEMENTS[specialId];
+    if (meta.altCardName.toUpperCase() === trimmed.toUpperCase()) {
+      return meta.altCardName;
+    }
+  }
+  return trimmed.replace(/\b[A-Za-z]+\b/g, (word) => word[0].toUpperCase() + word.slice(1).toLowerCase());
+}
+
 export function groupLogEntries(
   log: ReadonlyArray<ActionLogEntry>,
-  newestFirst = true,
+  directionOrNewestFirst: boolean | ChronicleDirection = 'reverse',
   options?: { useFullChronicle?: boolean; viewerId?: string }
 ): TurnLogGroup[] {
+  const direction: ChronicleDirection =
+    typeof directionOrNewestFirst === 'boolean'
+      ? directionOrNewestFirst
+        ? 'reverse'
+        : 'chronological'
+      : directionOrNewestFirst;
+  const turnsNewestTop = direction !== 'chronological';
+  const actionsNewestTop = direction === 'reverse';
+
   const useFull = options?.useFullChronicle ?? false;
   const filtered = useFull ? log : log.filter((entry) => !entry.fullOnly);
   const byParent = new Map<string, ActionLogEntry[]>();
@@ -178,16 +212,16 @@ export function groupLogEntries(
     byTurn.set(entry.turn, list);
   }
 
-  const turns = Array.from(byTurn.keys()).sort((a, b) => (newestFirst ? b - a : a - b));
+  const turns = Array.from(byTurn.keys()).sort((a, b) => (turnsNewestTop ? b - a : a - b));
   return turns.map((turn) => {
     const turnEntries = byTurn.get(turn) ?? [];
-    const orderedEntries = newestFirst ? [...turnEntries].reverse() : turnEntries;
+    const orderedEntries = actionsNewestTop ? [...turnEntries].reverse() : turnEntries;
     const playerGroups: PlayerLogGroup[] = [];
     for (const entry of orderedEntries) {
       const rawSubs = byParent.get(entry.id) ?? [];
       const groupedItem: GroupedLogItem = {
         entry,
-        subEntries: newestFirst ? [...rawSubs].reverse() : [...rawSubs],
+        subEntries: actionsNewestTop ? [...rawSubs].reverse() : [...rawSubs],
       };
       const last = playerGroups[playerGroups.length - 1];
       if (last && last.actorId === entry.actorId) {
@@ -223,6 +257,7 @@ export function formatMatchChronicleText(params: {
   players: ReadonlyArray<MatchChroniclePlayerSummary>;
   chronology: ReadonlyArray<MatchChronologyEvent>;
   log: ReadonlyArray<ActionLogEntry>;
+  iconNamesMode?: IconNamesMode;
   useOfficialIconNames?: boolean;
   useFullChronicle?: boolean;
 }): string {
@@ -235,14 +270,18 @@ export function formatMatchChronicleText(params: {
     players,
     chronology,
     log,
+    iconNamesMode,
     useOfficialIconNames = false,
     useFullChronicle = true,
   } = params;
+  const resolvedIconMode: IconNamesMode =
+    iconNamesMode ?? (useOfficialIconNames ? 'official' : 'descriptors');
+  const textIconMode: IconNamesMode = resolvedIconMode === 'official' ? 'official' : 'descriptors';
   const variantLabel = variant === '1v1v1' ? '3p FFA' : variant;
   const lines: string[] = [
     'Innovation 4th Edition - Match Chronicle',
     `Variant: ${variantLabel} | Turns: ${totalTurns}${seed !== undefined ? ` | Seed: ${seed}` : ''}`,
-    `Result: ${formatIconText(summary, useOfficialIconNames)} (${reason.replace(/_/g, ' ')})`,
+    `Result: ${formatIconText(summary, textIconMode)} (${reason.replace(/_/g, ' ')})`,
     '',
     'Final Standings:',
   ];
@@ -258,7 +297,7 @@ export function formatMatchChronicleText(params: {
   if (chronology.length > 0) {
     lines.push('', 'Key Milestones:');
     for (const ev of chronology) {
-      const label = formatIconText(ev.label, useOfficialIconNames);
+      const label = formatIconText(ev.label, textIconMode);
       const text = label.startsWith(ev.playerName)
         ? label
         : `${ev.playerName} · ${label}`;
@@ -277,11 +316,11 @@ export function formatMatchChronicleText(params: {
       }
       for (const { entry, subEntries } of pg.entries) {
         const tag = entry.actionTag ? `[${entry.actionTag}] ` : '';
-        const msg = formatIconText(entry.message.replace(/\n+/g, ' '), useOfficialIconNames);
+        const msg = formatIconText(entry.message.replace(/\n+/g, ' '), textIconMode);
         lines.push(`  ${tag}${msg}`);
         for (const sub of subEntries) {
           const subTag = sub.actionTag ? `[${sub.actionTag}] ` : '';
-          const subMsg = formatIconText(sub.message.replace(/\n+/g, ' '), useOfficialIconNames);
+          const subMsg = formatIconText(sub.message.replace(/\n+/g, ' '), textIconMode);
           lines.push(`    - ${subTag}${subMsg}`);
         }
       }
@@ -297,6 +336,9 @@ export interface AchievementNoticeSummary {
   kind: 'standard' | 'special' | 'chain';
   title: string;
   subtitle?: string;
+  viaCardName?: string;
+  actionLabel?: string;
+  isRecap?: boolean;
 }
 
 export function collectAchievementIdSet(state: GameState): Set<string> {
@@ -317,14 +359,20 @@ function collectAchievementNoticesFromSeenIds(
   for (const p of nextState.players) {
     for (const a of p.achievements) {
       if (seenIds.has(a.id)) continue;
+      const actionLabel = nextState.achievementActionLabels?.[a.id];
       if (a.kind === 'special' && a.specialId) {
         const meta = SPECIAL_ACHIEVEMENTS[a.specialId];
+        const viaCardName = a.viaCardName
+          ? formatSpecialAwardCardName(a.viaCardName, a.specialId)
+          : undefined;
         notices.push({
           id: a.id,
           playerName: p.name,
           kind: 'special',
           title: `Special Achievement: ${meta.name}`,
           subtitle: meta.description,
+          ...(viaCardName ? { viaCardName } : {}),
+          ...(actionLabel ? { actionLabel } : {}),
         });
       } else if (nextState.phase !== 'gameover') {
         if (a.kind === 'chain' && a.age !== undefined) {
@@ -334,6 +382,7 @@ function collectAchievementNoticesFromSeenIds(
             kind: 'chain',
             title: `Chain Achievement · Age ${a.age}`,
             subtitle: AGE_NAMES[a.age],
+            ...(actionLabel ? { actionLabel } : {}),
           });
         } else if (a.age !== undefined) {
           notices.push({
@@ -342,6 +391,7 @@ function collectAchievementNoticesFromSeenIds(
             kind: 'standard',
             title: `Standard Achievement · Age ${a.age}`,
             subtitle: AGE_NAMES[a.age],
+            ...(actionLabel ? { actionLabel } : {}),
           });
         }
       }
@@ -439,6 +489,85 @@ export function collectSequentialPopupEvents(
 
   events.sort((a, b) => a.seq - b.seq);
   return events;
+}
+
+export interface DogmaFailureNoticeDetail {
+  id: string;
+  actorId: string;
+  actorName: string;
+  isDemand: boolean;
+  reason: string;
+  line: string;
+}
+
+export interface DogmaFailureNoticeSummary {
+  id: string;
+  seq: number;
+  actionLabel?: string;
+  isRecap?: boolean;
+  parentLogId: string;
+  activatingPlayerId: string;
+  activatingPlayerName: string;
+  cardDefId: string;
+  cardName: string;
+  hasDemandFailure: boolean;
+  details: DogmaFailureNoticeDetail[];
+}
+
+/**
+ * Collects un-emitted Dogma failure/no-op records once their activating Dogma
+ * has finished, aggregating multiple records from one activation into a single summary.
+ */
+export function collectCompletedDogmaFailures(
+  state: GameState,
+  emittedFailureIds: Set<string>
+): DogmaFailureNoticeSummary[] {
+  const events = state.dogmaFailureEvents ?? [];
+  if (events.length === 0) return [];
+
+  const activeParentId = state.phase !== 'gameover' ? state.activeDogma?.parentLogId : undefined;
+
+  const grouped = new Map<string, DogmaFailureRecord[]>();
+  for (const ev of events) {
+    if (emittedFailureIds.has(ev.id)) continue;
+    if (activeParentId && ev.parentLogId === activeParentId) continue;
+    const key = `${ev.activatingPlayerId}::${ev.parentLogId}`;
+    const list = grouped.get(key) ?? [];
+    list.push(ev);
+    grouped.set(key, list);
+  }
+
+  const summaries: DogmaFailureNoticeSummary[] = [];
+  for (const [key, records] of grouped.entries()) {
+    for (const r of records) {
+      emittedFailureIds.add(r.id);
+    }
+    const first = records[0];
+    const activatingPlayer = state.players.find((p) => p.id === first.activatingPlayerId);
+    const seq = records.reduce((max, r) => Math.max(max, r.seq), first.seq);
+    summaries.push({
+      id: `fail_${key}`,
+      seq,
+      ...(first.actionLabel ? { actionLabel: first.actionLabel } : {}),
+      parentLogId: first.parentLogId,
+      activatingPlayerId: first.activatingPlayerId,
+      activatingPlayerName: activatingPlayer?.name ?? 'Player',
+      cardDefId: first.cardDefId,
+      cardName: first.cardName,
+      hasDemandFailure: records.some((r) => r.isDemand),
+      details: records.map((r) => ({
+        id: r.id,
+        actorId: r.stepActorId,
+        actorName: r.stepActorName,
+        isDemand: r.isDemand,
+        reason: r.reason,
+        line: r.stepActorId !== first.activatingPlayerId ? `${r.stepActorName}: ${r.reason}` : r.reason,
+      })),
+    });
+  }
+
+  summaries.sort((a, b) => a.seq - b.seq);
+  return summaries;
 }
 
 export interface DogmaParticipantStatus {
@@ -564,6 +693,7 @@ export function computeDogmaParticipantStatuses(
 
 export interface PendingDogmaNoticeTracker {
   parentLogId: string;
+  actionLabel?: string;
   actorId: string;
   actorName: string;
   title: string;
@@ -630,6 +760,73 @@ export function flushPendingDogmaNotice(
         )
       : null,
     done: nextState.activeDogma === null,
+  };
+}
+
+export interface PrivacyCurtainContext {
+  needsCurtain: boolean;
+  actorId: string | null;
+  actorName: string;
+  phaseLabel: string;
+  teamLabel?: string;
+  detailLabel?: string;
+}
+
+/**
+ * Computes pass-and-play Privacy Curtain visibility and secret-free swap context
+ * for games with 2+ human players.
+ */
+export function computePrivacyCurtainContext(
+  state: GameState | null,
+  revealedHumanId: string | null
+): PrivacyCurtainContext {
+  if (!state || state.phase === 'gameover') {
+    return { needsCurtain: false, actorId: null, actorName: '', phaseLabel: '' };
+  }
+  const humanPlayers = state.players.filter((p) => !p.isAI);
+  if (humanPlayers.length <= 1) {
+    return { needsCurtain: false, actorId: null, actorName: '', phaseLabel: '' };
+  }
+
+  const activePrompt = state.pendingPrompts[0] ?? null;
+  const actorId = activePrompt?.playerId ?? state.players[state.currentPlayerIndex]?.id ?? null;
+  const actor = state.players.find((p) => p.id === actorId) ?? null;
+  if (!actor || actor.isAI) {
+    return { needsCurtain: false, actorId, actorName: actor?.name ?? '', phaseLabel: '' };
+  }
+
+  const teamLabel = state.variant === '2v2' ? `Team ${actor.teamId}` : undefined;
+
+  let phaseLabel = `Turn ${state.turnNumber} · Your Turn`;
+  let detailLabel: string | undefined;
+
+  if (state.phase === 'setup') {
+    phaseLabel = 'Starting Card Selection';
+  } else if (activePrompt && state.activeDogma) {
+    const activeDogma = state.activeDogma;
+    const step = activeDogma.steps[activeDogma.currentStepIndex];
+    if (actor.id === activeDogma.activatingPlayerId) {
+      phaseLabel = `Turn ${state.turnNumber} · ${activeDogma.sourceCardName}`;
+      detailLabel = 'Dogma decision required on your turn.';
+    } else if (step?.isDemand) {
+      phaseLabel = `Turn ${state.turnNumber} · Demand Decision (${activeDogma.sourceCardName})`;
+      detailLabel = 'An opponent is demanding an action from you.';
+    } else {
+      phaseLabel = `Turn ${state.turnNumber} · Dogma Share (${activeDogma.sourceCardName})`;
+      detailLabel = 'You qualify to share this Dogma effect.';
+    }
+  } else if (state.actionsRemaining === 0 && state.manualEndTurn) {
+    phaseLabel = `Turn ${state.turnNumber} · Turn Complete`;
+    detailLabel = 'Review outcomes and click End Turn when ready.';
+  }
+
+  return {
+    needsCurtain: revealedHumanId !== actor.id,
+    actorId: actor.id,
+    actorName: actor.name,
+    phaseLabel,
+    teamLabel,
+    detailLabel,
   };
 }
 

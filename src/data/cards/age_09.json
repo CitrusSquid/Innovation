@@ -85,7 +85,7 @@
       "color": "yellow",
       "icons": {
         "tl": "hexagon",
-        "bl": "coin",
+        "bl": "crown",
         "bc": "leaf",
         "br": "leaf"
       },
@@ -112,20 +112,20 @@
       "color": "green",
       "icons": {
         "tl": "hexagon",
-        "bl": "coin",
+        "bl": "crown",
         "bc": "clock",
-        "br": "coin"
+        "br": "crown"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": true,
           "text": "I DEMAND you draw two [9] and reveal them! Transfer the card of my choice to my board, and meld the other!"
         },
         {
           "index": 2,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
           "text": "If you have at least ten green cards on your board, you win."
         }
@@ -229,7 +229,7 @@
           "index": 1,
           "icon": "leaf",
           "isDemand": true,
-          "text": "I DEMAND you transfer all the cards of the value of my choice from your score pile to my hand! If you do, transfer a top card without leaf from my board to your hand!"
+          "text": "I DEMAND you transfer all the cards of the value of my choice from your score pile to my hand! If you do, transfer a top card without {{leaf}} from my board to your hand!"
         }
       ]
     },

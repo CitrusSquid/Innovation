@@ -18,7 +18,7 @@ import type {
   SplayDirection,
 } from '../engine/types';
 import { COLOR_THEMES, ColorShapeMark, IconGlyph } from './IconGlyph';
-import { useIconNaming } from '../contexts/IconNamingContext';
+import { FormattedIconText } from '../contexts/IconNamingContext';
 
 const SPLAY_LABELS: Record<SplayDirection, string> = {
   none: 'Unsplayed',
@@ -279,7 +279,6 @@ export const AbilityRows: React.FC<{
   ultraCompact = false,
   isMobileLayout = false,
 }) => {
-  const { formatText } = useIconNaming();
   const effectiveTextSize = textSize ?? cardSize;
 
   if (abilities.length === 0) {
@@ -379,8 +378,7 @@ export const AbilityRows: React.FC<{
   return (
     <div className={`w-full ${isDense ? 'space-y-0.5' : 'space-y-2'}`}>
       {abilities.map((ab) => {
-        const displayText = formatText(ab.text);
-        const demandBody = displayText.replace(/^I DEMAND\s*/i, '');
+        const demandBody = ab.text.replace(/^I DEMAND\s*/i, '');
         return (
           <div
             key={ab.index}
@@ -409,10 +407,14 @@ export const AbilityRows: React.FC<{
                       I DEMAND
                     </strong>
                     {' '}
-                    <span>{demandBody}</span>
+                    <span>
+                      <FormattedIconText text={demandBody} />
+                    </span>
                   </>
                 ) : (
-                  <span>{displayText}</span>
+                  <span>
+                    <FormattedIconText text={ab.text} />
+                  </span>
                 )}
               </span>
             </span>
@@ -538,7 +540,7 @@ export const CardTile: React.FC<{
             type="button"
             onClick={onClick}
             disabled={disabled && !onClick}
-            className={`group relative flex flex-col rounded-lg border overflow-hidden text-left transition-all duration-150 select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-t-highlight ${
+            className={`group relative flex flex-col rounded-lg border overflow-hidden text-left transition-all duration-150 select-none touch-manipulation cursor-pointer focus-visible:outline-2 focus-visible:outline-t-highlight ${
               selected || confirmOverlay
                 ? 'ring-2 ring-t-highlight border-t-highlight'
                 : selectable
@@ -729,6 +731,7 @@ export const ColorStackView: React.FC<{
   cardSize?: CardSizeMode;
   textSize?: CardSizeMode;
   highlightBorder?: boolean;
+  highlightDouble?: boolean;
   onInspectStack: (stack: ColorStack) => void;
   onDogma?: () => void;
   onDogmaHoverChange?: (hovering: boolean) => void;
@@ -745,6 +748,7 @@ export const ColorStackView: React.FC<{
   cardSize = 'small',
   textSize,
   highlightBorder = false,
+  highlightDouble = false,
   onInspectStack,
   onDogma,
   onDogmaHoverChange,
@@ -871,6 +875,8 @@ export const ColorStackView: React.FC<{
         className={`relative ${compactHeightClass} flex flex-col justify-between rounded-lg border p-[1px] transition-all ${
           confirmOverlay
             ? 'border-t-highlight ring-2 ring-t-highlight bg-t-stack-active'
+            : highlightDouble
+            ? 'border-t-highlight-dim/70 outline outline-1 outline-offset-[1.5px] outline-t-highlight-dim/60 bg-t-surface'
             : highlightBorder
             ? 'border-t-highlight-dim/55 bg-t-surface'
             : isDogmaTargetable
@@ -923,10 +929,14 @@ export const ColorStackView: React.FC<{
                   {firstAbility.isDemand ? (
                     <>
                       <strong className="font-bold text-[#F6C945]">I DEMAND</strong>{' '}
-                      <span>{firstDemandBody}</span>
+                      <span>
+                        <FormattedIconText text={firstDemandBody} />
+                      </span>
                     </>
                   ) : (
-                    <span>{firstAbility.text}</span>
+                    <span>
+                      <FormattedIconText text={firstAbility.text} />
+                    </span>
                   )}
                 </span>
               </>
@@ -1082,6 +1092,8 @@ export const ColorStackView: React.FC<{
       } transition-all ${
         confirmOverlay
           ? 'border-t-highlight ring-2 ring-t-highlight bg-t-stack-active'
+          : highlightDouble
+          ? 'border-t-highlight-dim/70 outline outline-1 outline-offset-[1.5px] outline-t-highlight-dim/60 bg-t-surface'
           : highlightBorder
           ? 'border-t-highlight-dim/55 bg-t-surface'
           : isDogmaTargetable

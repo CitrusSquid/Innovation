@@ -22,10 +22,11 @@ import {
   ALL_AGES,
   ALL_COLORS,
   COLOR_LABELS,
+  formatIconText,
   SPECIAL_ACHIEVEMENTS,
 } from '../engine/constants';
 import { getStackVisibleIcons } from '../engine/splay';
-import { useIconNaming } from '../contexts/IconNamingContext';
+import { FormattedIconText } from '../contexts/IconNamingContext';
 import {
   clearAutoMatch,
   deleteSaveSlot,
@@ -64,10 +65,12 @@ import type {
   TurnAction,
 } from '../engine/types';
 import {
+  formatSpecialAwardCardName,
   getSortedSpecialAchievements,
   getZeroSelectionSkipLabels,
   sortCardsByAge,
   type CardAgeSortOrder,
+  type DogmaFailureNoticeSummary,
   type DogmaParticipantStatus,
 } from '../engine/uiHelpers';
 import { CardTile, groupCountByAge } from './CardView';
@@ -197,17 +200,20 @@ export const DogmaPromptModal: React.FC<{
   onAnswer: (action: TurnAction) => void;
   onInspectBoard?: () => void;
 }> = ({ prompt, viewerId, board, activeDogma, onAnswer, onInspectBoard }) => {
-  const { formatText } = useIconNaming();
   const [selectedCardIds, setSelectedCardIds] = useState<string[]>([]);
   const [orderedIds, setOrderedIds] = useState<string[]>([]);
   const [confirmingSkip, setConfirmingSkip] = useState(false);
   const [cardSortOrder, setCardSortOrder] = useState<CardAgeSortOrder>('desc');
+  const [inspectedCard, setInspectedCard] = useState<CardInstance | null>(null);
+  const cardTapRef = useRef<{ id: string; time: number; prevIds: string[] } | null>(null);
 
   useEffect(() => {
     setSelectedCardIds([]);
     setOrderedIds([]);
     setConfirmingSkip(false);
     setCardSortOrder('desc');
+    setInspectedCard(null);
+    cardTapRef.current = null;
   }, [prompt]);
 
   if (!prompt || prompt.kind === 'setup_meld') return null;
@@ -239,11 +245,11 @@ export const DogmaPromptModal: React.FC<{
           </div>
         )}
         <h2 className="font-display text-lg font-bold text-t-highlight">
-          {formatText(title)}
+          <FormattedIconText text={title} />
         </h2>
         {subtitle && (
           <p className="text-xs text-t-text-soft mt-1 leading-relaxed">
-            {formatText(subtitle)}
+            <FormattedIconText text={subtitle} />
           </p>
         )}
       </div>
@@ -364,128 +370,148 @@ export const DogmaPromptModal: React.FC<{
 
     const sortedCandidates = sortCardsByAge(prompt.candidates, cardSortOrder);
 
+    const handleCardTap = (instanceId: string) => {
+      const now = Date.now();
+      const prev = cardTapRef.current;
+      if (prev && prev.id === instanceId && now - prev.time <= 320) {
+        cardTapRef.current = null;
+        setSelectedCardIds(prev.prevIds);
+        const card = prompt.candidates.find((c) => c.instanceId === instanceId);
+        if (card) setInspectedCard(card);
+        return;
+      }
+      cardTapRef.current = { id: instanceId, time: now, prevIds: selectedCardIds };
+      toggleCard(instanceId);
+    };
+
     return (
-      <div
-        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4"
-        role="dialog"
-        aria-modal="true"
-        aria-label={prompt.title}
-        onClick={() => {
-          if (confirmingSkip) setConfirmingSkip(false);
-        }}
-      >
-        <div className="w-full sm:max-w-3xl max-h-[90vh] flex flex-col rounded-t-2xl sm:rounded-xl bg-t-panel border border-t-accent text-t-text shadow-2xl overflow-hidden">
-          <div className="p-5 pb-3 border-b border-t-border/15 shrink-0">
-            {renderPromptHeader(prompt.title, prompt.subtitle)}
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-t-text-sub font-mono-num">
-              <span>
-                {formatText(prompt.sourceLabel)}
-                {isMultiOrder ? ' · Click in order (#1 = top → bottom)' : ''}
-              </span>
-              <div className="flex items-center gap-2 shrink-0">
-                {prompt.candidates.length > 1 && (
-                  <CardSortOrderButton
-                    order={cardSortOrder}
-                    onToggle={() => setCardSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
-                  />
-                )}
+      <>
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={prompt.title}
+          onClick={() => {
+            if (confirmingSkip) setConfirmingSkip(false);
+          }}
+        >
+          <div className="w-full sm:max-w-3xl max-h-[90vh] flex flex-col rounded-t-2xl sm:rounded-xl bg-t-panel border border-t-accent text-t-text shadow-2xl overflow-hidden">
+            <div className="p-5 pb-3 border-b border-t-border/15 shrink-0">
+              {renderPromptHeader(prompt.title, prompt.subtitle)}
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-t-text-sub font-mono-num">
                 <span>
-                  Selected: <strong className="text-t-highlight">{selectedCardIds.length}</strong> /{' '}
-                  {prompt.min === prompt.max ? prompt.max : `${prompt.min}–${prompt.max}`}
+                  <FormattedIconText text={prompt.sourceLabel} />
+                  {isMultiOrder ? ' · Click in order (#1 = top → bottom)' : ''}
+                  {prompt.candidates.length > 0 ? ' · Double-tap to inspect' : ''}
                 </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  {prompt.candidates.length > 1 && (
+                    <CardSortOrderButton
+                      order={cardSortOrder}
+                      onToggle={() => setCardSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
+                    />
+                  )}
+                  <span>
+                    Selected: <strong className="text-t-highlight">{selectedCardIds.length}</strong> /{' '}
+                    {prompt.min === prompt.max ? prompt.max : `${prompt.min}–${prompt.max}`}
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
 
-          <div className="flex-1 overflow-y-auto p-5">
-            <div className="flex flex-wrap justify-center sm:justify-start gap-3">
-              {sortedCandidates.map((card) => {
-                const orderIdx = selectedCardIds.indexOf(card.instanceId);
-                const isSelected = orderIdx !== -1;
-                return (
-                  <div key={card.instanceId} className="relative">
-                    {isSelected && (
-                      <span className="absolute -top-2 -right-2 z-10 w-6 h-6 rounded-full bg-t-highlight text-t-on-accent font-mono-num text-xs font-bold flex items-center justify-center shadow-md pointer-events-none">
-                        {orderIdx + 1}
-                      </span>
-                    )}
-                    <CardTile
-                      card={card}
-                      compact
-                      selected={isSelected}
-                      onClick={() => toggleCard(card.instanceId)}
-                    />
-                  </div>
-                );
-              })}
+            <div className="flex-1 min-h-0 overflow-y-auto p-5">
+              <div className="flex flex-wrap justify-center sm:justify-start gap-3">
+                {sortedCandidates.map((card) => {
+                  const orderIdx = selectedCardIds.indexOf(card.instanceId);
+                  const isSelected = orderIdx !== -1;
+                  return (
+                    <div key={card.instanceId} className="relative">
+                      {isSelected && (
+                        <span className="absolute -top-2 -right-2 z-10 w-6 h-6 rounded-full bg-t-highlight text-t-on-accent font-mono-num text-xs font-bold flex items-center justify-center shadow-md pointer-events-none">
+                          {orderIdx + 1}
+                        </span>
+                      )}
+                      <CardTile
+                        card={card}
+                        compact
+                        selected={isSelected}
+                        onClick={() => handleCardTap(card.instanceId)}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
 
-          <div className="p-4 border-t border-t-border/15 bg-t-table/70 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div>
-              {selectedCardIds.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedCardIds([]);
-                    setConfirmingSkip(false);
-                  }}
-                  className="min-h-[44px] px-4 rounded-lg border border-t-border/25 text-sm font-medium text-t-text-soft hover:bg-t-text/10 cursor-pointer"
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {canChooseZero && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (!confirmingSkip) {
+            <div className="p-4 border-t border-t-border/15 bg-t-table/70 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div>
+                {selectedCardIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
                       setSelectedCardIds([]);
-                      setConfirmingSkip(true);
-                      return;
-                    }
+                      setConfirmingSkip(false);
+                    }}
+                    className="min-h-[44px] px-4 rounded-lg border border-t-border/25 text-sm font-medium text-t-text-soft hover:bg-t-text/10 cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {canChooseZero && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (!confirmingSkip) {
+                        setSelectedCardIds([]);
+                        setConfirmingSkip(true);
+                        return;
+                      }
+                      setConfirmingSkip(false);
+                      onAnswer({
+                        type: 'answer_prompt',
+                        playerId: viewerId,
+                        promptId: prompt.id,
+                        selectedCardIds: [],
+                      });
+                    }}
+                    className={`min-h-[44px] px-4 rounded-lg border text-sm transition-colors cursor-pointer ${
+                      confirmingSkip
+                        ? 'border-t-highlight bg-t-accent-surface text-t-highlight font-bold ring-1 ring-t-highlight/50'
+                        : 'border-t-border/25 text-t-text-muted font-medium hover:bg-t-text/10'
+                    }`}
+                  >
+                    {confirmingSkip ? skipLabels.confirmLabel : skipLabels.idleLabel}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={!canConfirm}
+                  onClick={() => {
                     setConfirmingSkip(false);
                     onAnswer({
                       type: 'answer_prompt',
                       playerId: viewerId,
                       promptId: prompt.id,
-                      selectedCardIds: [],
+                      selectedCardIds,
                     });
                   }}
-                  className={`min-h-[44px] px-4 rounded-lg border text-sm transition-colors cursor-pointer ${
-                    confirmingSkip
-                      ? 'border-t-highlight bg-t-accent-surface text-t-highlight font-bold ring-1 ring-t-highlight/50'
-                      : 'border-t-border/25 text-t-text-muted font-medium hover:bg-t-text/10'
-                  }`}
+                  className="min-h-[44px] px-5 rounded-lg bg-t-accent text-t-on-accent text-sm font-bold hover:bg-t-accent-hover disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  {confirmingSkip ? skipLabels.confirmLabel : skipLabels.idleLabel}
+                  {selectedCardIds.length > 0
+                    ? `Confirm Selection (${selectedCardIds.length})`
+                    : 'Confirm Selection'}
                 </button>
-              )}
-              <button
-                type="button"
-                disabled={!canConfirm}
-                onClick={() => {
-                  setConfirmingSkip(false);
-                  onAnswer({
-                    type: 'answer_prompt',
-                    playerId: viewerId,
-                    promptId: prompt.id,
-                    selectedCardIds,
-                  });
-                }}
-                className="min-h-[44px] px-5 rounded-lg bg-t-accent text-t-on-accent text-sm font-bold hover:bg-t-accent-hover disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-              >
-                {selectedCardIds.length > 0
-                  ? `Confirm Selection (${selectedCardIds.length})`
-                  : 'Confirm Selection'}
-              </button>
+              </div>
             </div>
           </div>
         </div>
-      </div>
+        {inspectedCard && (
+          <CardInspectorModal card={inspectedCard} onClose={() => setInspectedCard(null)} />
+        )}
+      </>
     );
   }
 
@@ -593,10 +619,12 @@ export const DogmaPromptModal: React.FC<{
                 }
                 className="w-full min-h-[48px] rounded-lg border border-t-border/25 bg-t-table px-4 py-2.5 text-left hover:border-t-highlight cursor-pointer space-y-0.5"
               >
-                <div className="text-sm font-semibold text-t-text">{formatText(opt.label)}</div>
+                <div className="text-sm font-semibold text-t-text">
+                  <FormattedIconText text={opt.label} />
+                </div>
                 {opt.description && (
                   <div className="text-xs text-t-text-sub font-mono-num">
-                    {formatText(opt.description)}
+                    <FormattedIconText text={opt.description} />
                   </div>
                 )}
               </button>
@@ -619,78 +647,97 @@ export const DogmaPromptModal: React.FC<{
 
     const sortedOrderCards = sortCardsByAge(prompt.cards, cardSortOrder);
 
+    const handleOrderCardTap = (instanceId: string) => {
+      const now = Date.now();
+      const prev = cardTapRef.current;
+      if (prev && prev.id === instanceId && now - prev.time <= 320) {
+        cardTapRef.current = null;
+        setOrderedIds(prev.prevIds);
+        const card = prompt.cards.find((c) => c.instanceId === instanceId);
+        if (card) setInspectedCard(card);
+        return;
+      }
+      cardTapRef.current = { id: instanceId, time: now, prevIds: orderedIds };
+      toggleOrderCard(instanceId);
+    };
+
     return (
-      <div
-        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4"
-        role="dialog"
-        aria-modal="true"
-        aria-label={prompt.title}
-      >
-        <div className="w-full sm:max-w-3xl max-h-[88vh] flex flex-col rounded-t-2xl sm:rounded-xl bg-t-panel border border-t-accent text-t-text shadow-2xl overflow-hidden">
-          <div className="p-5 pb-3 border-b border-t-border/15">
-            {renderPromptHeader(prompt.title, prompt.subtitle)}
-            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs text-t-text-sub">
-                Click cards in order from #1 (first / top) to #{prompt.cards.length} (last / bottom).
-              </p>
-              {prompt.cards.length > 1 && (
-                <CardSortOrderButton
-                  order={cardSortOrder}
-                  onToggle={() => setCardSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
-                />
-              )}
+      <>
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={prompt.title}
+        >
+          <div className="w-full sm:max-w-3xl max-h-[88vh] flex flex-col rounded-t-2xl sm:rounded-xl bg-t-panel border border-t-accent text-t-text shadow-2xl overflow-hidden">
+            <div className="p-5 pb-3 border-b border-t-border/15 shrink-0">
+              {renderPromptHeader(prompt.title, prompt.subtitle)}
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-t-text-sub">
+                  Click cards in order from #1 (first / top) to #{prompt.cards.length} (last / bottom). Double-tap to inspect.
+                </p>
+                {prompt.cards.length > 1 && (
+                  <CardSortOrderButton
+                    order={cardSortOrder}
+                    onToggle={() => setCardSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
+                  />
+                )}
+              </div>
             </div>
-          </div>
-          <div className="flex-1 overflow-y-auto p-5">
-            <div className="flex flex-wrap justify-center sm:justify-start gap-3">
-              {sortedOrderCards.map((c) => {
-                const orderIdx = orderedIds.indexOf(c.instanceId);
-                const isSelected = orderIdx !== -1;
-                return (
-                  <div key={c.instanceId} className="relative">
-                    {isSelected && (
-                      <span className="absolute -top-2 -right-2 z-10 w-6 h-6 rounded-full bg-t-highlight text-t-on-accent font-mono-num text-xs font-bold flex items-center justify-center shadow-md pointer-events-none">
-                        #{orderIdx + 1}
-                      </span>
-                    )}
-                    <CardTile
-                      card={c}
-                      compact
-                      selected={isSelected}
-                      onClick={() => toggleOrderCard(c.instanceId)}
-                    />
-                  </div>
-                );
-              })}
+            <div className="flex-1 min-h-0 overflow-y-auto p-5">
+              <div className="flex flex-wrap justify-center sm:justify-start gap-3">
+                {sortedOrderCards.map((c) => {
+                  const orderIdx = orderedIds.indexOf(c.instanceId);
+                  const isSelected = orderIdx !== -1;
+                  return (
+                    <div key={c.instanceId} className="relative">
+                      {isSelected && (
+                        <span className="absolute -top-2 -right-2 z-10 w-6 h-6 rounded-full bg-t-highlight text-t-on-accent font-mono-num text-xs font-bold flex items-center justify-center shadow-md pointer-events-none">
+                          #{orderIdx + 1}
+                        </span>
+                      )}
+                      <CardTile
+                        card={c}
+                        compact
+                        selected={isSelected}
+                        onClick={() => handleOrderCardTap(c.instanceId)}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-          <div className="p-4 border-t border-t-border/15 bg-t-table/70 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              disabled={orderedIds.length === 0}
-              onClick={() => setOrderedIds([])}
-              className="min-h-[44px] px-4 rounded-lg border border-t-border/25 text-sm font-medium text-t-text-soft hover:bg-t-text/10 disabled:opacity-35 cursor-pointer"
-            >
-              Reset
-            </button>
-            <button
-              type="button"
-              disabled={!isComplete}
-              onClick={() =>
-                onAnswer({
-                  type: 'answer_prompt',
-                  playerId: viewerId,
-                  promptId: prompt.id,
-                  orderedCardIds: orderedIds,
-                })
-              }
-              className="min-h-[44px] px-5 rounded-lg bg-t-accent text-t-on-accent text-sm font-bold hover:bg-t-accent-hover disabled:opacity-40 cursor-pointer"
-            >
-              Confirm Order ({orderedIds.length}/{prompt.cards.length})
-            </button>
+            <div className="p-4 border-t border-t-border/15 bg-t-table/70 flex items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={orderedIds.length === 0}
+                onClick={() => setOrderedIds([])}
+                className="min-h-[44px] px-4 rounded-lg border border-t-border/25 text-sm font-medium text-t-text-soft hover:bg-t-text/10 disabled:opacity-35 cursor-pointer"
+              >
+                Reset
+              </button>
+              <button
+                type="button"
+                disabled={!isComplete}
+                onClick={() =>
+                  onAnswer({
+                    type: 'answer_prompt',
+                    playerId: viewerId,
+                    promptId: prompt.id,
+                    orderedCardIds: orderedIds,
+                  })
+                }
+                className="min-h-[44px] px-5 rounded-lg bg-t-accent text-t-on-accent text-sm font-bold hover:bg-t-accent-hover disabled:opacity-40 cursor-pointer"
+              >
+                Confirm Order ({orderedIds.length}/{prompt.cards.length})
+              </button>
+            </div>
           </div>
         </div>
-      </div>
+        {inspectedCard && (
+          <CardInspectorModal card={inspectedCard} onClose={() => setInspectedCard(null)} />
+        )}
+      </>
     );
   }
 
@@ -989,10 +1036,14 @@ const SplayedPileVisual: React.FC<{
                                     <strong className="font-bold tracking-wide text-[#F6C945] mr-1">
                                       I DEMAND
                                     </strong>
-                                    <span>{demandBody}</span>
+                                    <span>
+                                      <FormattedIconText text={demandBody} />
+                                    </span>
                                   </>
                                 ) : (
-                                  <span>{ab.text}</span>
+                                  <span>
+                                    <FormattedIconText text={ab.text} />
+                                  </span>
                                 )}
                               </span>
                             </div>
@@ -1158,13 +1209,16 @@ export const CardInspectorModal: React.FC<{
     : [];
 
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 cursor-pointer"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Card Inspector"
-      onClick={onClose}
-    >
+      <div
+        className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 cursor-pointer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Card Inspector"
+        onClick={(e) => {
+          e.stopPropagation();
+          onClose();
+        }}
+      >
       <div
         className={`w-full ${
           isMultiStack
@@ -1304,7 +1358,6 @@ export const CardInspectorModal: React.FC<{
 };
 
 export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const { formatText } = useIconNaming();
   return (
   <div
     className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-black/75 p-0 sm:p-4"
@@ -1445,7 +1498,7 @@ export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           <ul className="mt-1.5 list-disc pl-5 space-y-1">
             {Object.values(SPECIAL_ACHIEVEMENTS).map((sa) => (
               <li key={sa.id}>
-                <strong>{sa.name}</strong>: {formatText(sa.description)}
+                <strong>{sa.name}</strong>: <FormattedIconText text={sa.description} />
               </li>
             ))}
           </ul>
@@ -1787,7 +1840,6 @@ export const SaveLoadModal: React.FC<{
 };
 
 export const CardBrowserModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const { formatText } = useIconNaming();
   const [selectedAge, setSelectedAge] = useState<'all' | Age>('all');
   const [selectedColor, setSelectedColor] = useState<'all' | CardColor>('all');
   const [search, setSearch] = useState('');
@@ -1799,21 +1851,28 @@ export const CardBrowserModal: React.FC<{ onClose: () => void }> = ({ onClose })
   );
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const rawQ = search.trim().toLowerCase();
+    const aliasQ = rawQ.replace(/\bcoin\b/g, 'crown');
     return cardInstances.filter((c) => {
       if (selectedAge !== 'all' && c.age !== selectedAge) return false;
       if (selectedColor !== 'all' && c.color !== selectedColor) return false;
-      if (!q) return true;
+      if (!rawQ) return true;
       return (
-        c.name.toLowerCase().includes(q) ||
-        c.defId.toLowerCase().includes(q) ||
-        c.abilities.some(
-          (ab) =>
-            ab.text.toLowerCase().includes(q) || formatText(ab.text).toLowerCase().includes(q)
-        )
+        c.name.toLowerCase().includes(rawQ) ||
+        c.defId.toLowerCase().includes(rawQ) ||
+        c.abilities.some((ab) => {
+          const descText = formatIconText(ab.text, 'descriptors').toLowerCase();
+          const offText = formatIconText(ab.text, 'official').toLowerCase();
+          return (
+            ab.text.toLowerCase().includes(rawQ) ||
+            descText.includes(rawQ) ||
+            descText.includes(aliasQ) ||
+            offText.includes(rawQ)
+          );
+        })
       );
     });
-  }, [cardInstances, selectedAge, selectedColor, search, formatText]);
+  }, [cardInstances, selectedAge, selectedColor, search]);
 
   return (
     <>
@@ -1932,7 +1991,7 @@ export const CardBrowserModal: React.FC<{ onClose: () => void }> = ({ onClose })
           </div>
 
           {/* Cards Grid */}
-          <div className="flex-1 overflow-y-auto p-5">
+          <div className="flex-1 min-h-0 overflow-y-auto p-5">
             {filtered.length === 0 ? (
               <div className="py-12 text-center text-sm text-t-text-faint">
                 No cards match the current filter.
@@ -2393,16 +2452,35 @@ export interface OpponentMoveNotice {
   dogmaParticipants?: DogmaParticipantStatus[];
   drawnAges?: Age[];
   achievedAge?: Age;
+  actionLabel?: string;
+  isRecap?: boolean;
   details: string[];
+}
+
+function formatOpponentMoveDisplayTitle(notice: OpponentMoveNotice): string {
+  if (!notice.isRecap) return notice.title;
+  if (notice.kind === 'dogma') {
+    return notice.title.replace(/^Dogma\s*-\s*/i, 'Dogma Recap - ');
+  }
+  if (notice.kind === 'meld') {
+    return notice.title.replace(/^Meld\s*-\s*/i, 'Meld Recap - ');
+  }
+  if (notice.kind === 'draw') {
+    return `${notice.actorName} Draw Recap`;
+  }
+  if (notice.kind === 'achieve') {
+    return `${notice.actorName} Achieve Recap`;
+  }
+  return `Recap: ${notice.title}`;
 }
 
 export const OpponentMoveModal: React.FC<{
   notice: OpponentMoveNotice | null;
   onDismiss: () => void;
 }> = ({ notice, onDismiss }) => {
-  const { formatText } = useIconNaming();
   if (!notice) return null;
 
+  const displayTitle = formatOpponentMoveDisplayTitle(notice);
   const hasDogmaList = Boolean(
     notice.card &&
       notice.featuredIcon &&
@@ -2415,19 +2493,24 @@ export const OpponentMoveModal: React.FC<{
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 cursor-pointer"
       role="dialog"
       aria-modal="true"
-      aria-label={notice.title}
+      aria-label={displayTitle}
       onClick={onDismiss}
     >
       <div
-        className={`w-full ${
+        className={`relative w-full ${
           hasDogmaList ? 'sm:max-w-2xl' : 'sm:max-w-md'
         } max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl bg-t-panel border border-t-accent p-4 sm:p-5 text-t-text shadow-2xl space-y-3 sm:space-y-4`}
       >
+        {notice.actionLabel && (
+          <span className="pointer-events-none absolute top-3 right-4 text-[10.5px] font-mono-num text-t-text-faint">
+            {notice.actionLabel}
+          </span>
+        )}
         <div className="text-center space-y-1">
-          <div className="text-[11px] font-mono-num uppercase tracking-wider text-t-text-sub">
+          <div className="px-12 text-[11px] font-mono-num uppercase tracking-wider text-t-text-sub">
             {notice.actorName}
           </div>
-          <h2 className="font-display text-lg font-bold text-t-highlight">{notice.title}</h2>
+          <h2 className="font-display text-lg font-bold text-t-highlight">{displayTitle}</h2>
         </div>
 
         {notice.card && hasDogmaList && notice.featuredIcon && notice.dogmaParticipants ? (
@@ -2478,7 +2561,7 @@ export const OpponentMoveModal: React.FC<{
           <div className="rounded-lg border border-t-border/15 bg-t-table p-3 space-y-1 text-xs text-t-text-muted max-h-28 sm:max-h-36 overflow-y-auto">
             {notice.details.map((line, i) => (
               <p key={i} className="leading-snug">
-                {formatText(line)}
+                <FormattedIconText text={line} />
               </p>
             ))}
           </div>
@@ -2492,28 +2575,35 @@ export const OpponentMoveModal: React.FC<{
 
 export const SelfExecuteModal: React.FC<{
   event: SelfExecuteEvent | null;
+  isRecap?: boolean;
   onDismiss: () => void;
-}> = ({ event, onDismiss }) => {
-  const { formatText } = useIconNaming();
+}> = ({ event, isRecap = false, onDismiss }) => {
   if (!event) return null;
+
+  const displayTitle = isRecap
+    ? `Self-Execute Recap: ${event.card.name}`
+    : `${event.card.name} Self-Executes`;
 
   return (
     <div
       className="fixed inset-0 z-[52] flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 cursor-pointer"
       role="dialog"
       aria-modal="true"
-      aria-label={`${event.card.name} Self-Executes`}
+      aria-label={displayTitle}
       onClick={onDismiss}
     >
-      <div className="w-full sm:max-w-md max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl bg-t-panel border border-t-accent p-4 sm:p-5 text-t-text shadow-2xl space-y-3">
+      <div className="relative w-full sm:max-w-md max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl bg-t-panel border border-t-accent p-4 sm:p-5 text-t-text shadow-2xl space-y-3">
+        {event.actionLabel && (
+          <span className="pointer-events-none absolute top-3 right-4 text-[10.5px] font-mono-num text-t-text-faint">
+            {event.actionLabel}
+          </span>
+        )}
         <div className="text-center space-y-1">
-          <div className="text-[11px] font-mono-num uppercase tracking-wider text-t-text-sub">
+          <div className="px-12 text-[11px] font-mono-num uppercase tracking-wider text-t-text-sub">
             {event.actorName}
             {event.isSharing ? ' (Share)' : ''} · Triggered by {event.sourceCardName}
           </div>
-          <h2 className="font-display text-lg font-bold text-t-highlight">
-            {event.card.name} Self-Executes
-          </h2>
+          <h2 className="font-display text-lg font-bold text-t-highlight">{displayTitle}</h2>
           <div className="pt-0.5 flex flex-wrap justify-center gap-1.5">
             <span
               className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-[11px] font-semibold tracking-wide ${
@@ -2534,7 +2624,7 @@ export const SelfExecuteModal: React.FC<{
           </div>
           {event.triggerSummary && (
             <p className="pt-1 text-[11px] text-t-text-sub leading-snug">
-              {formatText(`Via ${event.sourceCardName}: ${event.triggerSummary}`)}
+              <FormattedIconText text={`Via ${event.sourceCardName}: ${event.triggerSummary}`} />
             </p>
           )}
         </div>
@@ -2547,7 +2637,7 @@ export const SelfExecuteModal: React.FC<{
           <div className="rounded-lg border border-t-border/15 bg-t-table p-3 space-y-1 text-xs text-t-text-muted max-h-28 sm:max-h-36 overflow-y-auto">
             {event.details.map((line, i) => (
               <p key={i} className="leading-snug">
-                {formatText(line)}
+                <FormattedIconText text={line} />
               </p>
             ))}
           </div>
@@ -2561,11 +2651,15 @@ export const SelfExecuteModal: React.FC<{
 
 export const RepeatDrawModal: React.FC<{
   event: RepeatDrawStepEvent | null;
+  isRecap?: boolean;
   remainingCount: number;
   onDismiss: () => void;
-}> = ({ event, remainingCount, onDismiss }) => {
-  const { formatText } = useIconNaming();
+}> = ({ event, isRecap = false, remainingCount, onDismiss }) => {
   if (!event) return null;
+
+  const displayTitle = isRecap
+    ? `Draw Recap: ${event.card.name} [${event.card.age}]`
+    : `Drew ${event.card.name} [${event.card.age}]`;
 
   return (
     <div
@@ -2575,14 +2669,17 @@ export const RepeatDrawModal: React.FC<{
       aria-label={`${event.sourceCardName} Draw ${event.stepNumber}`}
       onClick={onDismiss}
     >
-      <div className="w-full sm:max-w-md max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl bg-t-panel border border-t-accent p-4 sm:p-5 text-t-text shadow-2xl space-y-3">
+      <div className="relative w-full sm:max-w-md max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl bg-t-panel border border-t-accent p-4 sm:p-5 text-t-text shadow-2xl space-y-3">
+        {event.actionLabel && (
+          <span className="pointer-events-none absolute top-3 right-4 text-[10.5px] font-mono-num text-t-text-faint">
+            {event.actionLabel}
+          </span>
+        )}
         <div className="text-center space-y-1">
-          <div className="text-[11px] font-mono-num uppercase tracking-wider text-t-text-sub">
+          <div className="px-12 text-[11px] font-mono-num uppercase tracking-wider text-t-text-sub">
             {event.actorName} · {event.sourceCardName} (Draw #{event.stepNumber})
           </div>
-          <h2 className="font-display text-lg font-bold text-t-highlight">
-            Drew {event.card.name} [{event.card.age}]
-          </h2>
+          <h2 className="font-display text-lg font-bold text-t-highlight">{displayTitle}</h2>
           <div className="pt-0.5 flex justify-center">
             <span
               className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-[11px] font-semibold tracking-wide ${
@@ -2591,7 +2688,7 @@ export const RepeatDrawModal: React.FC<{
                   : 'border-t-border/25 bg-t-table text-t-text-muted'
               }`}
             >
-              {formatText(event.badge)}
+              <FormattedIconText text={event.badge} />
             </span>
           </div>
         </div>
@@ -2601,12 +2698,56 @@ export const RepeatDrawModal: React.FC<{
         </div>
 
         <div className="rounded-lg border border-t-border/15 bg-t-table px-3 py-2 text-xs text-t-text-muted text-center leading-snug">
-          {formatText(event.outcomeText)}
+          <FormattedIconText text={event.outcomeText} />
         </div>
 
         <p className="text-center text-[11px] text-t-text-faint">
           {remainingCount > 0 ? 'Click anywhere for next draw' : 'Click anywhere to continue'}
         </p>
+      </div>
+    </div>
+  );
+};
+
+export const CardActionNoticeModal: React.FC<{
+  notice: DogmaFailureNoticeSummary | null;
+  onDismiss: () => void;
+}> = ({ notice, onDismiss }) => {
+  if (!notice) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-[54] flex items-end sm:items-center justify-center bg-black/65 p-0 sm:p-4 cursor-pointer"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${notice.cardName} action ${notice.isRecap ? 'recap' : 'notice'}`}
+      onClick={onDismiss}
+    >
+      <div className="relative w-full sm:max-w-md max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl bg-t-panel border border-t-accent p-4 sm:p-5 text-t-text shadow-2xl space-y-3">
+        {notice.actionLabel && (
+          <span className="pointer-events-none absolute top-3 right-4 text-[10.5px] font-mono-num text-t-text-faint">
+            {notice.actionLabel}
+          </span>
+        )}
+        <div className="text-center space-y-1">
+          <div className="px-12 text-[11px] font-mono-num uppercase tracking-wider text-t-text-sub">
+            {notice.activatingPlayerName} · {notice.isRecap ? 'Card Action Recap' : 'Card Action Notice'}
+          </div>
+          <h2 className="font-display text-lg font-bold text-t-highlight">{notice.cardName}</h2>
+        </div>
+
+        <ul className="space-y-1.5">
+          {notice.details.map((detail) => (
+            <li
+              key={detail.id}
+              className="rounded-lg border border-t-border/20 bg-t-table px-3 py-2 text-xs text-t-text-muted leading-snug text-center"
+            >
+              <FormattedIconText text={detail.line} />
+            </li>
+          ))}
+        </ul>
+
+        <p className="text-center text-[11px] text-t-text-faint">Click anywhere to continue</p>
       </div>
     </div>
   );
@@ -2622,7 +2763,6 @@ export const AchievementsWonModal: React.FC<{
   target: AchievementsWonTarget | null;
   onClose: () => void;
 }> = ({ target, onClose }) => {
-  const { formatText } = useIconNaming();
   if (!target) return null;
 
   return (
@@ -2662,30 +2802,49 @@ export const AchievementsWonModal: React.FC<{
               No achievements claimed yet.
             </p>
           ) : (
-            target.achievements.map((ach) => (
-              <div
-                key={ach.id}
-                className="rounded-lg border border-t-border/20 bg-t-table px-3.5 py-2.5 flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-t-text">
-                    {ach.kind === 'special'
-                      ? SPECIAL_ACHIEVEMENTS[ach.specialId!].name
-                      : ach.kind === 'chain'
-                      ? `Chain Achievement · Age ${ach.age}`
-                      : `Standard Achievement · Age ${ach.age} (${AGE_NAMES[ach.age!]})`}
-                  </div>
-                  {ach.kind === 'special' && (
-                    <div className="text-[11px] text-t-text-sub mt-0.5">
-                      {formatText(SPECIAL_ACHIEVEMENTS[ach.specialId!].description)}
+            target.achievements.map((ach) => {
+              const viaCardName =
+                ach.kind === 'special' && ach.viaCardName
+                  ? formatSpecialAwardCardName(ach.viaCardName, ach.specialId)
+                  : null;
+              return (
+                <div
+                  key={ach.id}
+                  className="rounded-lg border border-t-border/20 bg-t-table px-3.5 py-2.5 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-t-text">
+                      {ach.kind === 'special'
+                        ? SPECIAL_ACHIEVEMENTS[ach.specialId!].name
+                        : ach.kind === 'chain'
+                        ? `Chain Achievement · Age ${ach.age}`
+                        : `Standard Achievement · Age ${ach.age} (${AGE_NAMES[ach.age!]})`}
                     </div>
-                  )}
+                    {ach.kind === 'special' && (
+                      <>
+                        <div
+                          className={`mt-0.5 ${
+                            viaCardName
+                              ? 'text-[10.5px] text-t-text-faint/80'
+                              : 'text-[11px] text-t-text-sub'
+                          }`}
+                        >
+                          <FormattedIconText text={SPECIAL_ACHIEVEMENTS[ach.specialId!].description} />
+                        </div>
+                        {viaCardName && (
+                          <div className="mt-1 text-[11px] font-medium text-t-text-soft">
+                            Awarded by Dogma effect - {viaCardName}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                  <span className="font-mono-num text-[11px] uppercase px-2 py-0.5 rounded bg-t-panel border border-t-border/20 text-t-highlight shrink-0">
+                    {ach.kind === 'special' ? 'Special' : ach.kind === 'chain' ? 'Chain' : `[${ach.age}]`}
+                  </span>
                 </div>
-                <span className="font-mono-num text-[11px] uppercase px-2 py-0.5 rounded bg-t-panel border border-t-border/20 text-t-highlight shrink-0">
-                  {ach.kind === 'special' ? 'Special' : ach.kind === 'chain' ? 'Chain' : `[${ach.age}]`}
-                </span>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>
@@ -2804,7 +2963,6 @@ export const SpecialAchievementsModal: React.FC<{
   view: PlayerView;
   onClose: () => void;
 }> = ({ open, view, onClose }) => {
-  const { formatText } = useIconNaming();
   if (!open) return null;
 
   const sortedSpecials = getSortedSpecialAchievements(
@@ -2841,8 +2999,8 @@ export const SpecialAchievementsModal: React.FC<{
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto space-y-1.5">
-          {sortedSpecials.map(({ def: sa, available, ownerName }) => (
+        <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5">
+          {sortedSpecials.map(({ def: sa, available, ownerName, viaCardName }) => (
             <div
               key={sa.id}
               className={`rounded-md border px-2.5 py-2 text-xs ${
@@ -2854,18 +3012,28 @@ export const SpecialAchievementsModal: React.FC<{
               <div className="flex items-center justify-between gap-2 font-semibold">
                 <span className={available ? 'text-t-highlight' : 'text-t-text-faint'}>{sa.name}</span>
                 <span className="font-mono-num text-[11px] text-t-text-sub">
-                  {available
-                    ? getSpecialAchievementProgressLabel(view, sa.id)
-                    : ownerName
-                    ? `Claimed (${ownerName})`
-                    : 'Junked'}
+                  {available ? (
+                    <FormattedIconText
+                      text={getSpecialAchievementProgressLabel(view, sa.id)}
+                    />
+                  ) : ownerName ? (
+                    `Claimed (${ownerName})`
+                  ) : (
+                    'Junked'
+                  )}
                 </span>
               </div>
-              <p className="mt-0.5 text-[11px] text-t-text-muted leading-snug">
-                {formatText(sa.description)}
+              <p
+                className={`mt-0.5 leading-snug ${
+                  viaCardName ? 'text-[10.5px] text-t-text-faint/80' : 'text-[11px] text-t-text-muted'
+                }`}
+              >
+                <FormattedIconText text={sa.description} />
               </p>
               <p className="mt-0.5 text-[10.5px] font-mono-num text-t-text-faint">
-                Card: {sa.altCardName} [{sa.altCardAge}]
+                {viaCardName
+                  ? `Awarded by Dogma effect - ${viaCardName}`
+                  : `Card: ${sa.altCardName} [${sa.altCardAge}]`}
               </p>
             </div>
           ))}
@@ -2881,32 +3049,64 @@ export interface AchievementPopupNotice {
   kind: 'standard' | 'special' | 'chain';
   title: string;
   subtitle?: string;
+  viaCardName?: string;
+  actionLabel?: string;
+  isRecap?: boolean;
 }
 
 export const AchievementPopupModal: React.FC<{
   notice: AchievementPopupNotice | null;
   onDismiss: () => void;
 }> = ({ notice, onDismiss }) => {
-  const { formatText } = useIconNaming();
   if (!notice) return null;
+
+  const displayTitle = notice.isRecap ? `Recap: ${notice.title}` : notice.title;
+  const awardedByDogma = notice.kind === 'special' && Boolean(notice.viaCardName);
 
   return (
     <div
       className="fixed inset-0 z-[65] flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 cursor-pointer"
       role="dialog"
       aria-modal="true"
-      aria-label={notice.title}
+      aria-label={displayTitle}
       onClick={onDismiss}
     >
-      <div className="w-full sm:max-w-sm rounded-t-2xl sm:rounded-xl bg-t-panel border border-t-accent p-5 text-t-text shadow-2xl space-y-3 text-center">
+      <div className="relative w-full sm:max-w-sm rounded-t-2xl sm:rounded-xl bg-t-panel border border-t-accent p-5 text-t-text shadow-2xl space-y-3 text-center">
+        {notice.actionLabel && (
+          <span className="pointer-events-none absolute top-3 right-4 text-[10.5px] font-mono-num text-t-text-faint">
+            {notice.actionLabel}
+          </span>
+        )}
         <div className="w-11 h-11 mx-auto rounded-full bg-t-accent-surface border border-t-accent flex items-center justify-center text-t-highlight">
           {notice.kind === 'special' ? <Sparkles className="w-5 h-5" /> : <Award className="w-5 h-5" />}
         </div>
-        <div className="text-[11px] font-mono-num uppercase tracking-wider text-t-text-sub">
+        <div className="px-10 text-[11px] font-mono-num uppercase tracking-wider text-t-text-sub">
           {notice.playerName}
         </div>
-        <h2 className="font-display text-lg font-bold text-t-highlight">{notice.title}</h2>
-        {notice.subtitle && <p className="text-xs text-t-text-muted">{formatText(notice.subtitle)}</p>}
+        {awardedByDogma ? (
+          <>
+            <div className="rounded-lg border border-t-border/20 bg-t-table/70 px-3.5 py-2.5 space-y-1">
+              <h2 className="font-display text-lg font-bold text-t-highlight">{displayTitle}</h2>
+              {notice.subtitle && (
+                <p className="text-[11px] text-t-text-faint leading-snug">
+                  <FormattedIconText text={notice.subtitle} />
+                </p>
+              )}
+            </div>
+            <p className="text-xs font-semibold text-t-text-soft">
+              Awarded by Dogma effect - {notice.viaCardName}
+            </p>
+          </>
+        ) : (
+          <>
+            <h2 className="font-display text-lg font-bold text-t-highlight">{displayTitle}</h2>
+            {notice.subtitle && (
+              <p className="text-xs text-t-text-muted">
+                <FormattedIconText text={notice.subtitle} />
+              </p>
+            )}
+          </>
+        )}
         <p className="pt-1 text-[11px] text-t-text-faint">Click anywhere to continue</p>
       </div>
     </div>
@@ -3000,7 +3200,9 @@ export const AllAISetupModal: React.FC<{
             onClick={() => onUpdateSettings({ autoEndTurn: !settings.autoEndTurn })}
             className="w-full flex items-center justify-between gap-4 rounded-lg border border-t-border/18 bg-t-table px-3.5 py-2.5 text-left hover:border-t-highlight/60 cursor-pointer transition-colors"
           >
-            <span className="text-sm font-semibold text-t-text">Automatically End Turn</span>
+            <span className="text-sm font-semibold text-t-text">
+              Automatically End Turn in AI games
+            </span>
             <span
               className={`shrink-0 inline-flex items-center w-11 h-6 rounded-full p-0.5 transition-colors ${
                 settings.autoEndTurn ? 'bg-t-accent' : 'bg-t-elevated'

@@ -12,6 +12,7 @@ import {
   logStep,
   makePromptId,
   promptSplayColor,
+  recordActionFailure,
   recordChange,
   recordDemandTransfer,
   recordRepeatDrawStep,
@@ -106,7 +107,7 @@ function finishCompassPart2(
   const actPlayer = getPlayer(state, ctx.activatingPlayerId);
   const candidates = getTopCards(actPlayer.board).filter((c) => !cardHasIcon(c, 'leaf'));
   if (candidates.length === 0) {
-    logStep(state, ctx, execPlayer.id, true, `No top card without Leaf on ${actPlayer.name}'s board to meld.`);
+    recordActionFailure(state, ctx, execPlayer.id, true, `No top card without {{leaf}} on ${actPlayer.name}'s board to meld.`);
     return 'completed';
   }
   if (candidates.length === 1) {
@@ -132,7 +133,7 @@ function finishCompassPart2(
     min: 1,
     max: 1,
     candidates,
-    sourceLabel: `${actPlayer.name}'s top cards without Leaf`,
+    sourceLabel: `${actPlayer.name}'s top cards without {{leaf}}`,
     allowSkip: false,
   });
   return 'awaiting_prompt';
@@ -146,7 +147,7 @@ function finishAlchemyScore(
   ability: CardAbility
 ): DogmaStepOutcome {
   if (execPlayer.hand.length === 0) {
-    logStep(state, ctx, execPlayer.id, isDemand, 'Hand empty (no card to score).');
+    recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Hand empty (no card to score).');
     return 'completed';
   }
   if (execPlayer.hand.length === 1) {
@@ -185,7 +186,7 @@ function finishAnatomyBoardReturn(
 ): DogmaStepOutcome {
   const matching = getTopCards(execPlayer.board).filter((c) => c.age === returnedAge);
   if (matching.length === 0) {
-    logStep(state, ctx, execPlayer.id, true, `No top card of value [${returnedAge}] on board to return.`);
+    recordActionFailure(state, ctx, execPlayer.id, true, `No top card of value [${returnedAge}] on board to return.`);
     return 'completed';
   }
   if (matching.length === 1) {
@@ -272,7 +273,7 @@ export function startDogmaStepAges3to5(
       if (ability.index === 1) {
         const targets = getTopCards(execPlayer.board).filter((c) => cardHasIcon(c, 'tower'));
         if (targets.length === 0) {
-          logStep(state, ctx, execPlayer.id, true, 'No top card with Tower on board.');
+          recordActionFailure(state, ctx, execPlayer.id, true, 'No top card with {{tower}} on board.');
           return 'completed';
         }
         const names: string[] = [];
@@ -290,7 +291,7 @@ export function startDogmaStepAges3to5(
           ctx,
           execPlayer.id,
           true,
-          `Transferred top Tower card(s) (${names.join(', ')}) to ${getPlayer(state, ctx.activatingPlayerId).name}'s score pile.`
+          `Transferred top {{tower}} card(s) (${names.join(', ')}) to ${getPlayer(state, ctx.activatingPlayerId).name}'s score pile.`
         );
         return 'completed';
       }
@@ -303,7 +304,7 @@ export function startDogmaStepAges3to5(
       if (drawRes.gameEnded) return 'gameover';
       if (!drawRes.card) return 'completed';
       recordChange(ctx, execPlayer.id, isDemand, true);
-      if (cardHasIcon(drawRes.card, 'coin')) {
+      if (cardHasIcon(drawRes.card, 'crown')) {
         const scoreRes = drawCardFromAge(state, execPlayer.id, 4, 'score');
         if (scoreRes.gameEnded) return 'gameover';
         logStep(
@@ -311,9 +312,9 @@ export function startDogmaStepAges3to5(
           ctx,
           execPlayer.id,
           isDemand,
-          `Drew & melded ${drawRes.card.name} [${drawRes.card.age}] (has Coin); drew & scored [${scoreRes.drawnFromAge}].`,
+          `Drew & melded ${drawRes.card.name} [${drawRes.card.age}] (has {{crown}}); drew & scored [${scoreRes.drawnFromAge}].`,
           {
-            fullMessage: `Drew & melded ${drawRes.card.name} [${drawRes.card.age}] (has Coin); drew & scored ${formatDrawnLabel(scoreRes)}.`,
+            fullMessage: `Drew & melded ${drawRes.card.name} [${drawRes.card.age}] (has {{crown}}); drew & scored ${formatDrawnLabel(scoreRes)}.`,
           }
         );
         return 'completed';
@@ -389,7 +390,7 @@ export function startDogmaStepAges3to5(
         const vicCards = [...execPlayer.hand];
         const vicIds = vicCards.map((c) => c.instanceId);
         if (vicIds.length + highActIds.length === 0) {
-          logStep(state, ctx, execPlayer.id, true, 'Both hands empty (0 cards exchanged).');
+          recordActionFailure(state, ctx, execPlayer.id, true, 'Both hands empty (0 cards exchanged).');
           return 'completed';
         }
         const highActCards = actPlayer.hand.filter((c) => c.age === maxAct);
@@ -417,15 +418,15 @@ export function startDogmaStepAges3to5(
       if (ability.index === 2) {
         const towerHand = execPlayer.hand.filter((c) => cardHasIcon(c, 'tower'));
         if (towerHand.length === 0) {
-          logStep(state, ctx, execPlayer.id, isDemand, 'No card with Tower in hand to score.');
+          recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No card with {{tower}} in hand to score.');
           return 'completed';
         }
         if (towerHand.length === 1) {
           const card = removeCardFromHand(execPlayer, towerHand[0].instanceId);
           scoreCardInstance(state, execPlayer.id, card);
           recordChange(ctx, execPlayer.id, isDemand, true);
-          const fullMsg = `Scored ${card.name} [${card.age}] (Tower) from hand.`;
-          logStep(state, ctx, execPlayer.id, isDemand, `Scored [${card.age}] (Tower) from hand.`, {
+          const fullMsg = `Scored ${card.name} [${card.age}] ({{tower}}) from hand.`;
+          logStep(state, ctx, execPlayer.id, isDemand, `Scored [${card.age}] ({{tower}}) from hand.`, {
             fullMessage: fullMsg,
             viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], fullMsg),
           });
@@ -436,12 +437,12 @@ export function startDogmaStepAges3to5(
           id: makePromptId(state, ctx, 'mach_s', execPlayer.id),
           kind: 'choose_cards',
           playerId: execPlayer.id,
-          title: `${tagPrefix} (MACHINERY): Score a Tower Card`,
+          title: `${tagPrefix} (MACHINERY): Score a {{tower}} Card`,
           subtitle: ability.text,
           min: 1,
           max: 1,
           candidates: towerHand,
-          sourceLabel: 'Hand cards with Tower',
+          sourceLabel: 'Hand cards with {{tower}}',
           allowSkip: false,
         });
         return 'awaiting_prompt';
@@ -454,7 +455,7 @@ export function startDogmaStepAges3to5(
       if (ability.index === 1) {
         const actPlayer = getPlayer(state, ctx.activatingPlayerId);
         if (execPlayer.scorePile.length === 0 && actPlayer.scorePile.length === 0) {
-          logStep(state, ctx, execPlayer.id, true, 'Both score piles empty (nothing exchanged).');
+          recordActionFailure(state, ctx, execPlayer.id, true, 'Both score piles empty (nothing exchanged).');
           return 'completed';
         }
         const vicMax = execPlayer.scorePile.length > 0 ? Math.max(...execPlayer.scorePile.map((c) => c.age)) : 0;
@@ -507,7 +508,7 @@ export function startDogmaStepAges3to5(
         state.standardAchievements.some((c) => c.age === age)
       );
       if (availAges.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'No available achievement of value 3 or 4 to junk.');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No available achievement of value 3 or 4 to junk.');
         return 'completed';
       }
       if (availAges.length === 1) {
@@ -537,7 +538,7 @@ export function startDogmaStepAges3to5(
         (c) => c.color !== 'green' && cardHasIcon(c, 'leaf')
       );
       if (nonGreenLeaf.length === 0) {
-        logStep(state, ctx, execPlayer.id, true, 'No top non-green card with Leaf to transfer.');
+        recordActionFailure(state, ctx, execPlayer.id, true, 'No top non-green card with {{leaf}} to transfer.');
         return finishCompassPart2(state, ctx, execPlayer, ability);
       }
       if (nonGreenLeaf.length === 1) {
@@ -561,12 +562,12 @@ export function startDogmaStepAges3to5(
         id: makePromptId(state, ctx, 'comp_t', execPlayer.id),
         kind: 'choose_cards',
         playerId: execPlayer.id,
-        title: `Demand (COMPASS): Transfer Non-Green Leaf Card`,
+        title: `Demand (COMPASS): Transfer Non-Green {{leaf}} Card`,
         subtitle: ability.text,
         min: 1,
         max: 1,
         candidates: nonGreenLeaf,
-        sourceLabel: 'Top non-green cards with Leaf',
+        sourceLabel: 'Top non-green cards with {{leaf}}',
         allowSkip: false,
       });
       return 'awaiting_prompt';
@@ -579,7 +580,7 @@ export function startDogmaStepAges3to5(
       }
       const leafTops = getTopCards(execPlayer.board).filter((c) => cardHasIcon(c, 'leaf'));
       if (leafTops.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'No top card with Leaf to score.');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No top card with {{leaf}} to score.');
         return 'completed';
       }
       if (leafTops.length === 1) {
@@ -608,12 +609,12 @@ export function startDogmaStepAges3to5(
         id: makePromptId(state, ctx, 'paper_s', execPlayer.id),
         kind: 'choose_cards',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (PAPER): Score a Top Leaf Card`,
+        title: `${tagPrefix} (PAPER): Score a Top {{leaf}} Card`,
         subtitle: ability.text,
         min: 1,
         max: 1,
         candidates: leafTops,
-        sourceLabel: 'Your top cards with Leaf',
+        sourceLabel: 'Your top cards with {{leaf}}',
         allowSkip: false,
       });
       return 'awaiting_prompt';
@@ -624,7 +625,7 @@ export function startDogmaStepAges3to5(
       if (ability.index === 1) {
         const towerColors = countColorsWithIcon(execPlayer.board, 'tower');
         if (towerColors === 0) {
-          logStep(state, ctx, execPlayer.id, isDemand, 'No board color has Tower (drew 0).');
+          recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No board color has {{tower}} (drew 0).');
           return 'completed';
         }
         const res = drawMultiple(state, execPlayer.id, towerColors, 4, 'reveal_hand');
@@ -657,7 +658,7 @@ export function startDogmaStepAges3to5(
         return 'completed';
       }
       if (execPlayer.hand.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Hand empty (cannot meld or score).');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Hand empty (cannot meld or score).');
         return 'completed';
       }
       if (execPlayer.hand.length === 1) {
@@ -687,7 +688,7 @@ export function startDogmaStepAges3to5(
     case 'B033': {
       if (ability.index === 1) {
         if (execPlayer.scorePile.length === 0) {
-          logStep(state, ctx, execPlayer.id, isDemand, 'Score pile empty.');
+          recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Score pile empty.');
           return 'completed';
         }
         ctx.subState = { phase: 'translation_confirm' };
@@ -703,7 +704,7 @@ export function startDogmaStepAges3to5(
         return 'awaiting_prompt';
       }
       const tops = getTopCards(execPlayer.board);
-      const allCoin = tops.length > 0 && tops.every((c) => cardHasIcon(c, 'coin'));
+      const allCrown = tops.length > 0 && tops.every((c) => cardHasIcon(c, 'crown'));
       tryClaimSpecialAchievementFromDogma(
         state,
         ctx,
@@ -711,8 +712,8 @@ export function startDogmaStepAges3to5(
         isDemand,
         'world',
         cardName,
-        allCoin,
-        'Each top card has Coin',
+        allCrown,
+        'Each top card has {{crown}}',
         'Condition not met for World achievement.'
       );
       return 'completed';
@@ -721,7 +722,7 @@ export function startDogmaStepAges3to5(
     // (3) EDUCATION [Purple] B034
     case 'B034': {
       if (execPlayer.scorePile.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Score pile empty (nothing to return).');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Score pile empty (nothing to return).');
         return 'completed';
       }
       const maxAge = Math.max(...execPlayer.scorePile.map((c) => c.age));
@@ -748,7 +749,7 @@ export function startDogmaStepAges3to5(
       if (ability.index === 1) {
         const towerHand = execPlayer.hand.filter((c) => cardHasIcon(c, 'tower'));
         if (towerHand.length === 0) {
-          logStep(state, ctx, execPlayer.id, true, 'No card with Tower in hand.');
+          recordActionFailure(state, ctx, execPlayer.id, true, 'No card with {{tower}} in hand.');
           return 'completed';
         }
         if (towerHand.length === 1) {
@@ -780,12 +781,12 @@ export function startDogmaStepAges3to5(
           id: makePromptId(state, ctx, 'feud_t', execPlayer.id),
           kind: 'choose_cards',
           playerId: execPlayer.id,
-          title: `Demand (FEUDALISM): Transfer Tower Card`,
+          title: `Demand (FEUDALISM): Transfer {{tower}} Card`,
           subtitle: ability.text,
           min: 1,
           max: 1,
           candidates: towerHand,
-          sourceLabel: 'Hand cards with Tower',
+          sourceLabel: 'Hand cards with {{tower}}',
           allowSkip: false,
         });
         return 'awaiting_prompt';
@@ -823,7 +824,7 @@ export function startDogmaStepAges3to5(
             junkedThisStep = true;
           }
         }
-        const hasCoin = cardHasIcon(drawRes.card, 'coin');
+        const hasCrown = cardHasIcon(drawRes.card, 'crown');
         recordRepeatDrawStep(state, {
           actorId: execPlayer.id,
           actorName: execPlayer.name,
@@ -831,13 +832,13 @@ export function startDogmaStepAges3to5(
           sourceCardName: cardName,
           stepNumber,
           card: drawRes.card,
-          repeats: hasCoin,
-          badge: hasCoin ? 'Tucked · Keep Drawing' : 'Tucked · Stop',
+          repeats: hasCrown,
+          badge: hasCrown ? 'Tucked · Keep Drawing' : 'Tucked · Stop',
           outcomeText: `Tucked ${drawRes.card.name} [${drawRes.card.age}]${
             junkedThisStep ? ' and junked the [5] deck' : ''
-          }. ${hasCoin ? 'Has Coin — repeating Colonialism.' : 'No Coin — effect ends.'}`,
+          }. ${hasCrown ? 'Has {{crown}} — repeating Colonialism.' : 'No {{crown}} — effect ends.'}`,
         });
-        if (!hasCoin) break;
+        if (!hasCrown) break;
       }
       logStep(
         state,
@@ -854,7 +855,7 @@ export function startDogmaStepAges3to5(
       if (ability.index === 1) {
         const tops = getTopCards(execPlayer.board).filter((c) => cardHasIcon(c, 'tower'));
         if (tops.length === 0) {
-          logStep(state, ctx, execPlayer.id, true, 'No top card with Tower on board.');
+          recordActionFailure(state, ctx, execPlayer.id, true, 'No top card with {{tower}} on board.');
           return 'completed';
         }
         if (tops.length === 1) {
@@ -884,7 +885,7 @@ export function startDogmaStepAges3to5(
           min: 1,
           max: 1,
           candidates: tops,
-          sourceLabel: 'Your top cards with Tower',
+          sourceLabel: 'Your top cards with {{tower}}',
           allowSkip: false,
         });
         return 'awaiting_prompt';
@@ -907,7 +908,7 @@ export function startDogmaStepAges3to5(
     // (4) ANATOMY [Yellow] B038
     case 'B038': {
       if (execPlayer.scorePile.length === 0) {
-        logStep(state, ctx, execPlayer.id, true, 'Score pile empty (nothing to return).');
+        recordActionFailure(state, ctx, execPlayer.id, true, 'Score pile empty (nothing to return).');
         return 'completed';
       }
       if (execPlayer.scorePile.length === 1) {
@@ -939,7 +940,7 @@ export function startDogmaStepAges3to5(
     // (4) PERSPECTIVE [Yellow] B039
     case 'B039': {
       if (execPlayer.hand.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Hand empty (no card to return).');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Hand empty (no card to return).');
         return 'completed';
       }
       ctx.subState = { phase: 'perspective_return' };
@@ -994,7 +995,7 @@ export function startDogmaStepAges3to5(
     case 'B041': {
       const eligible = execPlayer.scorePile.filter((c) => c.age === 2 || c.age === 3);
       if (eligible.length === 0) {
-        logStep(state, ctx, execPlayer.id, true, 'No [2] or [3] in score pile.');
+        recordActionFailure(state, ctx, execPlayer.id, true, 'No [2] or [3] in score pile.');
         return 'completed';
       }
       if (eligible.length === 1) {
@@ -1050,7 +1051,7 @@ export function startDogmaStepAges3to5(
     case 'B043': {
       if (ability.index === 1) {
         if (execPlayer.scorePile.length === 0) {
-          logStep(state, ctx, execPlayer.id, isDemand, 'Score pile empty (cannot return).');
+          recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Score pile empty (cannot return).');
           return 'completed';
         }
         ctx.subState = { phase: 'printing_return' };
@@ -1076,10 +1077,10 @@ export function startDogmaStepAges3to5(
     case 'B044': {
       if (ability.index === 1) {
         const eligible = getTopCards(execPlayer.board).filter(
-          (c) => c.color !== 'purple' && cardHasIcon(c, 'coin')
+          (c) => c.color !== 'purple' && cardHasIcon(c, 'crown')
         );
         if (eligible.length === 0) {
-          logStep(state, ctx, execPlayer.id, true, 'No top non-purple card with Coin on board.');
+          recordActionFailure(state, ctx, execPlayer.id, true, 'No top non-purple card with {{crown}} on board.');
           return 'completed';
         }
         if (eligible.length === 1) {
@@ -1107,12 +1108,12 @@ export function startDogmaStepAges3to5(
           id: makePromptId(state, ctx, 'ent', execPlayer.id),
           kind: 'choose_cards',
           playerId: execPlayer.id,
-          title: `Demand (ENTERPRISE): Transfer Coin Card`,
+          title: `Demand (ENTERPRISE): Transfer {{crown}} Card`,
           subtitle: ability.text,
           min: 1,
           max: 1,
           candidates: eligible,
-          sourceLabel: 'Top non-purple cards with Coin',
+          sourceLabel: 'Top non-purple cards with {{crown}}',
           allowSkip: false,
         });
         return 'awaiting_prompt';
@@ -1170,7 +1171,7 @@ export function startDogmaStepAges3to5(
       }
       const nonEmptyColors = ALL_COLORS.filter((c) => execPlayer.board[c].cards.length > 0);
       if (nonEmptyColors.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Board empty (no color to score).');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Board empty (no color to score).');
         return 'completed';
       }
       ctx.subState = { phase: 'coal_score_twice' };
@@ -1192,7 +1193,7 @@ export function startDogmaStepAges3to5(
       if (ability.index === 1) {
         const eligible = execPlayer.scorePile.filter((c) => c.age <= 4);
         if (eligible.length === 0) {
-          logStep(state, ctx, execPlayer.id, true, 'No score card of value 4 or less.');
+          recordActionFailure(state, ctx, execPlayer.id, true, 'No score card of value 4 or less.');
           return 'completed';
         }
         if (eligible.length <= 2) {
@@ -1243,18 +1244,18 @@ export function startDogmaStepAges3to5(
         logStep(state, ctx, execPlayer.id, isDemand, 'Skipped (no card transferred on demand).');
         return 'completed';
       }
-      const coinTops = getTopCards(execPlayer.board).filter((c) => cardHasIcon(c, 'coin'));
-      if (coinTops.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'No top card with Coin on board.');
+      const crownTops = getTopCards(execPlayer.board).filter((c) => cardHasIcon(c, 'crown'));
+      if (crownTops.length === 0) {
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No top card with {{crown}} on board.');
         return 'completed';
       }
-      const minAge = Math.min(...coinTops.map((c) => c.age));
-      const lowest = coinTops.filter((c) => c.age === minAge);
+      const minAge = Math.min(...crownTops.map((c) => c.age));
+      const lowest = crownTops.filter((c) => c.age === minAge);
       if (lowest.length === 1) {
         const card = removeTopCardFromBoard(execPlayer, lowest[0].color);
         scoreCardInstance(state, execPlayer.id, card);
         recordChange(ctx, execPlayer.id, isDemand, true);
-        logStep(state, ctx, execPlayer.id, isDemand, `Scored lowest top card with Coin (${card.name} [${card.age}]).`);
+        logStep(state, ctx, execPlayer.id, isDemand, `Scored lowest top card with {{crown}} (${card.name} [${card.age}]).`);
         return 'completed';
       }
       ctx.subState = { phase: 'pirate_score_top' };
@@ -1262,12 +1263,12 @@ export function startDogmaStepAges3to5(
         id: makePromptId(state, ctx, 'pirate2', execPlayer.id),
         kind: 'choose_cards',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (THE PIRATE CODE): Score Lowest Top Coin Card`,
+        title: `${tagPrefix} (THE PIRATE CODE): Score Lowest Top {{crown}} Card`,
         subtitle: ability.text,
         min: 1,
         max: 1,
         candidates: lowest,
-        sourceLabel: `Lowest top cards with Coin [${minAge}]`,
+        sourceLabel: `Lowest top cards with {{crown}} [${minAge}]`,
         allowSkip: false,
       });
       return 'awaiting_prompt';
@@ -1277,7 +1278,7 @@ export function startDogmaStepAges3to5(
     case 'B048': {
       if (ability.index === 1) {
         if (execPlayer.scorePile.length === 0) {
-          logStep(state, ctx, execPlayer.id, true, 'Score pile empty.');
+          recordActionFailure(state, ctx, execPlayer.id, true, 'Score pile empty.');
           return 'completed';
         }
         ctx.subState = { phase: 'statistics_choose_val' };
@@ -1329,7 +1330,7 @@ export function startDogmaStepAges3to5(
           (c) => c.color !== 'green' && cardHasIcon(c, 'factory')
         );
         if (eligible.length === 0) {
-          logStep(state, ctx, execPlayer.id, true, 'No top non-green card with Factory on board.');
+          recordActionFailure(state, ctx, execPlayer.id, true, 'No top non-green card with {{factory}} on board.');
           return 'completed';
         }
         if (eligible.length === 1) {
@@ -1364,7 +1365,7 @@ export function startDogmaStepAges3to5(
           min: 1,
           max: 1,
           candidates: eligible,
-          sourceLabel: 'Top non-green cards with Factory',
+          sourceLabel: 'Top non-green cards with {{factory}}',
           allowSkip: false,
         });
         return 'awaiting_prompt';
@@ -1375,7 +1376,7 @@ export function startDogmaStepAges3to5(
     // (5) MEASUREMENT [Green] B051
     case 'B051': {
       if (execPlayer.hand.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Hand empty (no card to reveal & return).');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Hand empty (no card to reveal & return).');
         return 'completed';
       }
       ctx.subState = { phase: 'measurement_return' };
@@ -1576,7 +1577,7 @@ export function startDogmaStepAges3to5(
         return [];
       });
       if (eligible.length === 0) {
-        logStep(state, ctx, execPlayer.id, true, `No top card with Lightbulb higher than ${actPlayer.name}'s matching color.`);
+        recordActionFailure(state, ctx, execPlayer.id, true, `No top card with {{lightbulb}} higher than ${actPlayer.name}'s matching color.`);
         return 'completed';
       }
       if (eligible.length === 1) {
@@ -1610,7 +1611,7 @@ export function startDogmaStepAges3to5(
         min: 1,
         max: 1,
         candidates: eligible,
-        sourceLabel: 'Qualifying top cards with Lightbulb',
+        sourceLabel: 'Qualifying top cards with {{lightbulb}}',
         allowSkip: false,
       });
       return 'awaiting_prompt';
@@ -1671,8 +1672,8 @@ export function resolvePromptAges3to5(
       const card = removeCardFromHand(stepExecPlayer, selectedIds[0]);
       scoreCardInstance(state, stepExecPlayer.id, card);
       recordChange(ctx, stepExecPlayer.id, isDemand, true);
-      const fullMsg = `Scored ${card.name} [${card.age}] (Tower) from hand.`;
-      logStep(state, ctx, stepExecPlayer.id, isDemand, `Scored [${card.age}] (Tower) from hand.`, {
+      const fullMsg = `Scored ${card.name} [${card.age}] ({{tower}}) from hand.`;
+      logStep(state, ctx, stepExecPlayer.id, isDemand, `Scored [${card.age}] ({{tower}}) from hand.`, {
         fullMessage: fullMsg,
         viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], fullMsg),
       });
@@ -2224,7 +2225,7 @@ export function resolvePromptAges3to5(
       const card = removeTopCardFromBoard(stepExecPlayer, target.color);
       scoreCardInstance(state, stepExecPlayer.id, card);
       recordChange(ctx, stepExecPlayer.id, isDemand, true);
-      logStep(state, ctx, stepExecPlayer.id, isDemand, `Scored lowest top card with Coin (${card.name} [${card.age}]).`);
+      logStep(state, ctx, stepExecPlayer.id, isDemand, `Scored lowest top card with {{crown}} (${card.name} [${card.age}]).`);
       return 'completed';
     }
 
@@ -2241,20 +2242,28 @@ export function resolvePromptAges3to5(
           c.instanceId
         );
       }
-      const fullMsg = `Transferred ${matching.length} card(s) of value [${action.selectedValue}]${
-        matching.length > 0 ? ` (${formatCardListFull(matching)})` : ''
-      } from score pile to hand.`;
-      logStep(
-        state,
-        ctx,
-        stepExecPlayer.id,
-        true,
-        `Transferred ${matching.length} card(s) of value [${action.selectedValue}] from score pile to hand.`,
-        {
-          fullMessage: fullMsg,
-          viewerMessages: matching.length > 0 ? buildViewerMessagesForParticipants([stepExecPlayer.id], fullMsg) : undefined,
-        }
-      );
+      if (matching.length === 0) {
+        recordActionFailure(
+          state,
+          ctx,
+          stepExecPlayer.id,
+          true,
+          `No cards of value [${action.selectedValue}] in score pile (0 transferred).`
+        );
+      } else {
+        const fullMsg = `Transferred ${matching.length} card(s) of value [${action.selectedValue}] (${formatCardListFull(matching)}) from score pile to hand.`;
+        logStep(
+          state,
+          ctx,
+          stepExecPlayer.id,
+          true,
+          `Transferred ${matching.length} card(s) of value [${action.selectedValue}] from score pile to hand.`,
+          {
+            fullMessage: fullMsg,
+            viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], fullMsg),
+          }
+        );
+      }
       return 'completed';
     }
 

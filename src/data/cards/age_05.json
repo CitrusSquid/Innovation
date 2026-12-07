@@ -42,23 +42,23 @@
       "name": "THE PIRATE CODE",
       "color": "red",
       "icons": {
-        "tl": "coin",
+        "tl": "crown",
         "bl": "factory",
-        "bc": "coin",
+        "bc": "crown",
         "br": "hexagon"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": true,
           "text": "I DEMAND you transfer two cards of value 4 or less from your score pile to my score pile!"
         },
         {
           "index": 2,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
-          "text": "If any cards were transferred due to the demand, score the lowest top card with coin from your board."
+          "text": "If any cards were transferred due to the demand, score the lowest top card with {{crown}} from your board."
         }
       ]
     },
@@ -98,7 +98,7 @@
       "icons": {
         "tl": "hexagon",
         "bl": "factory",
-        "bc": "coin",
+        "bc": "crown",
         "br": "factory"
       },
       "abilities": [
@@ -118,20 +118,20 @@
       "color": "green",
       "icons": {
         "tl": "factory",
-        "bl": "coin",
+        "bl": "crown",
         "bc": "hexagon",
-        "br": "coin"
+        "br": "crown"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": true,
-          "text": "I DEMAND you transfer a top non-green card with factory from your board to my board. If you do, draw and score a [5]!"
+          "text": "I DEMAND you transfer a top non-green card with {{factory}} from your board to my board. If you do, draw and score a [5]!"
         },
         {
           "index": 2,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
           "text": "You may splay your green cards right."
         }
@@ -213,7 +213,7 @@
       "name": "ASTRONOMY",
       "color": "purple",
       "icons": {
-        "tl": "coin",
+        "tl": "crown",
         "bl": "lightbulb",
         "bc": "lightbulb",
         "br": "hexagon"
@@ -240,17 +240,17 @@
       "name": "SOCIETIES",
       "color": "purple",
       "icons": {
-        "tl": "coin",
+        "tl": "crown",
         "bl": "hexagon",
         "bc": "lightbulb",
-        "br": "coin"
+        "br": "crown"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": true,
-          "text": "I DEMAND you transfer a top card with lightbulb higher than my top card of the same color from your board to my board! If you do, draw a [5]!"
+          "text": "I DEMAND you transfer a top card with {{lightbulb}} higher than my top card of the same color from your board to my board! If you do, draw a [5]!"
         }
       ]
     }

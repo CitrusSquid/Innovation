@@ -19,7 +19,7 @@
           "index": 1,
           "icon": "factory",
           "isDemand": false,
-          "text": "Draw and tuck a [3]. If it is green, junk all cards in the [5] deck. If it has coin, repeat this effect."
+          "text": "Draw and tuck a [3]. If it is green, junk all cards in the [5] deck. If it has {{crown}}, repeat this effect."
         }
       ]
     },
@@ -32,7 +32,7 @@
       "icons": {
         "tl": "hexagon",
         "bl": "factory",
-        "bc": "coin",
+        "bc": "crown",
         "br": "factory"
       },
       "abilities": [
@@ -40,7 +40,7 @@
           "index": 1,
           "icon": "factory",
           "isDemand": true,
-          "text": "I DEMAND you transfer a top card with tower from your board to my score pile!"
+          "text": "I DEMAND you transfer a top card with {{tower}} from your board to my score pile!"
         },
         {
           "index": 2,
@@ -88,7 +88,7 @@
           "index": 1,
           "icon": "lightbulb",
           "isDemand": false,
-          "text": "You may return a card from your hand. If you do, score a card from your hand for every color on your board with lightbulb."
+          "text": "You may return a card from your hand. If you do, score a card from your hand for every color on your board with {{lightbulb}}."
         }
       ]
     },
@@ -127,14 +127,14 @@
       "color": "green",
       "icons": {
         "tl": "hexagon",
-        "bl": "coin",
-        "bc": "coin",
-        "br": "coin"
+        "bl": "crown",
+        "bc": "crown",
+        "br": "crown"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": true,
           "text": "I DEMAND you transfer a [2] or [3] from your score pile to my score pile!"
         }
@@ -171,7 +171,7 @@
         "tl": "hexagon",
         "bl": "lightbulb",
         "bc": "lightbulb",
-        "br": "coin"
+        "br": "crown"
       },
       "abilities": [
         {
@@ -196,20 +196,20 @@
       "color": "purple",
       "icons": {
         "tl": "hexagon",
-        "bl": "coin",
-        "bc": "coin",
-        "br": "coin"
+        "bl": "crown",
+        "bc": "crown",
+        "br": "crown"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": true,
-          "text": "I DEMAND you transfer a top non-purple card with coin from your board to my board! If you do, draw and meld a [4]!"
+          "text": "I DEMAND you transfer a top non-purple card with {{crown}} from your board to my board! If you do, draw and meld a [4]!"
         },
         {
           "index": 2,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
           "text": "You may splay your green cards right."
         }

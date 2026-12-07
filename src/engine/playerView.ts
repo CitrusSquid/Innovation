@@ -67,6 +67,7 @@ function toPublicPlayerView(player: PlayerState, revealHidden: boolean): PublicP
       kind: ach.kind,
       age: ach.age,
       specialId: ach.specialId,
+      ...(ach.viaCardName ? { viaCardName: ach.viaCardName } : {}),
     })),
     ...(revealHidden
       ? {
@@ -87,7 +88,7 @@ function toPublicPlayerView(player: PlayerState, revealHidden: boolean): PublicP
 export function projectPlayerView(
   state: GameState,
   viewerId: string,
-  options?: { revealHidden?: boolean; showFullChronicle?: boolean }
+  options?: { revealHidden?: boolean; showFullChronicle?: boolean; maskViewerSecrets?: boolean }
 ): PlayerView {
   const viewer = state.players.find((p) => p.id === viewerId);
   if (!viewer) {
@@ -96,6 +97,7 @@ export function projectPlayerView(
 
   const revealHidden = Boolean(options?.revealHidden);
   const showFullChronicle = Boolean(options?.showFullChronicle);
+  const maskViewerSecrets = Boolean(options?.maskViewerSecrets) && !revealHidden;
 
   const deckCounts = {} as Record<Age, number>;
   for (const age of ALL_AGES) {
@@ -104,7 +106,7 @@ export function projectPlayerView(
 
   const topPrompt = state.pendingPrompts[0] ?? null;
   const pendingPromptForViewer =
-    topPrompt && topPrompt.playerId === viewerId ? topPrompt : null;
+    !maskViewerSecrets && topPrompt && topPrompt.playerId === viewerId ? topPrompt : null;
 
   let activeDogmaForViewer: PlayerView['activeDogmaForViewer'] = null;
   if (pendingPromptForViewer && state.activeDogma) {
@@ -197,6 +199,7 @@ export function projectPlayerView(
 
   return {
     viewerId,
+    ...(maskViewerSecrets ? { viewerMasked: true } : {}),
     variant: state.variant,
     controlMode: state.controlMode,
     undoMode: state.undoMode ?? 'off',
@@ -210,7 +213,7 @@ export function projectPlayerView(
       id: viewer.id,
       name: viewer.name,
       teamId: viewer.teamId,
-      hand: viewer.hand.map((c) => ({ ...c })),
+      hand: maskViewerSecrets ? [] : viewer.hand.map((c) => ({ ...c })),
       board: {
         red: { ...viewer.board.red, cards: [...viewer.board.red.cards] },
         yellow: { ...viewer.board.yellow, cards: [...viewer.board.yellow.cards] },
@@ -220,7 +223,7 @@ export function projectPlayerView(
       },
       visibleIcons: getVisibleIconCounts(viewer.board),
       highestTopAge: getHighestTopCardAge(viewer.board),
-      scorePile: viewer.scorePile.map((c) => ({ ...c })),
+      scorePile: maskViewerSecrets ? [] : viewer.scorePile.map((c) => ({ ...c })),
       scoreTotal: viewer.scorePile.reduce((sum, c) => sum + c.age, 0),
       achievements: viewer.achievements.map((a) => ({ ...a })),
     },
@@ -239,7 +242,9 @@ export function projectPlayerView(
     activeDogmaForViewer,
     waitingOnPlayerId: topPrompt ? topPrompt.playerId : null,
     lastTurnActionsByPlayer,
-    log: state.fastSimulation ? [] : projectActionLog(state.log, viewerId, showFullChronicle),
+    log: state.fastSimulation
+      ? []
+      : projectActionLog(state.log, maskViewerSecrets ? '__public_observer__' : viewerId, showFullChronicle),
     victory: state.victory,
   };
 }

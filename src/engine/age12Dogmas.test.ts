@@ -620,9 +620,9 @@ test('May vs mandatory Dogma enforcement: Philosophy optional vs non-may splay &
     set: 'base',
     name: 'CUSTOM MANDATORY',
     color: 'yellow',
-    icons: { tl: 'hexagon', bl: 'coin', bc: 'coin', br: 'coin' },
-    featuredIcon: 'coin',
-    abilities: [{ index: 1, icon: 'coin', isDemand: false, text: 'Splay right any one color of your cards.' }],
+    icons: { tl: 'hexagon', bl: 'crown', bc: 'crown', br: 'crown' },
+    featuredIcon: 'crown',
+    abilities: [{ index: 1, icon: 'crown', isDemand: false, text: 'Splay right any one color of your cards.' }],
     isPlaceholder: false,
   });
   const resMand = applyAction(sMand, { type: 'dogma', playerId: 'p1', color: 'yellow' });

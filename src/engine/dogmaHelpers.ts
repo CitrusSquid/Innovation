@@ -4,6 +4,7 @@ import {
   appendLog,
   claimSpecialAchievement,
   drawCardFromAge,
+  getCurrentActionLabel,
   getPlayer,
   getSpecialAchievementStatus,
   junkCardInstance,
@@ -99,6 +100,42 @@ export function logStep(
   });
 }
 
+/**
+ * Logs a failed / no-op Dogma step and records a structured player-turn notice
+ * whenever the step affects the activating player (`isDemand` or `execPlayerId === activatingPlayerId`).
+ */
+export function recordActionFailure(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  execPlayerId: string,
+  isDemand: boolean,
+  reason: string,
+  extra?: AppendLogExtra
+): void {
+  logStep(state, ctx, execPlayerId, isDemand, reason, extra);
+  if (state.fastSimulation) return;
+  if (!isDemand && execPlayerId !== ctx.activatingPlayerId) return;
+  if (!state.dogmaFailureEvents) {
+    state.dogmaFailureEvents = [];
+  }
+  const execPlayer = getPlayer(state, execPlayerId);
+  const id = `dfail_${state.turnNumber}_${state.dogmaFailureEvents.length}_${execPlayerId}`;
+  const actionLabel = getCurrentActionLabel(state);
+  state.dogmaFailureEvents.push({
+    id,
+    seq: allocatePopupSeq(state),
+    ...(actionLabel ? { actionLabel } : {}),
+    parentLogId: ctx.parentLogId ?? '',
+    activatingPlayerId: ctx.activatingPlayerId,
+    stepActorId: execPlayerId,
+    stepActorName: execPlayer.name,
+    cardDefId: ctx.sourceCardDefId,
+    cardName: ctx.sourceCardName,
+    isDemand,
+    reason,
+  });
+}
+
 export function flushStepLogsToSelfExecute(
   state: GameState,
   ctx: DogmaExecutionContext,
@@ -143,10 +180,12 @@ export function recordRepeatDrawStep(
     state.repeatDrawEvents = [];
   }
   const idx = state.repeatDrawEvents.length;
+  const actionLabel = getCurrentActionLabel(state);
   state.repeatDrawEvents.push({
     id: `rdraw_${state.turnNumber}_${idx}_${params.card.instanceId}`,
     seq: allocatePopupSeq(state),
     turn: state.turnNumber,
+    ...(actionLabel ? { actionLabel } : {}),
     ...params,
   });
 }
@@ -317,7 +356,7 @@ export function promptSplayColor(
     return true;
   });
   if (eligibleColors.length === 0) {
-    logStep(state, ctx, execPlayer.id, isDemand, `No eligible stack to splay ${dirLabel}.`);
+    recordActionFailure(state, ctx, execPlayer.id, isDemand, `No eligible stack to splay ${dirLabel}.`);
     return 'completed';
   }
   const isOptional = /\bmay\b/i.test(ability.text);
@@ -398,10 +437,12 @@ export function enqueueSelfExecute(
         state.selfExecuteEvents = [];
       }
       const idx = state.selfExecuteEvents.length;
+      const actionLabel = getCurrentActionLabel(state);
       state.selfExecuteEvents.push({
         id: `se_${state.turnNumber}_${idx}_${targetCard.instanceId}`,
         seq: allocatePopupSeq(state),
         turn: state.turnNumber,
+        ...(actionLabel ? { actionLabel } : {}),
         actorId: execPlayer.id,
         actorName: execPlayer.name,
         isSharing: execPlayer.id !== ctx.activatingPlayerId,
@@ -433,11 +474,13 @@ export function enqueueSelfExecute(
       state.selfExecuteEvents = [];
     }
     const idx = state.selfExecuteEvents.length;
+    const actionLabel = getCurrentActionLabel(state);
     selfExecuteEventId = `se_${state.turnNumber}_${idx}_${targetCard.instanceId}`;
     state.selfExecuteEvents.push({
       id: selfExecuteEventId,
       seq: allocatePopupSeq(state),
       turn: state.turnNumber,
+      ...(actionLabel ? { actionLabel } : {}),
       actorId: execPlayer.id,
       actorName: execPlayer.name,
       isSharing: execPlayer.id !== ctx.activatingPlayerId,
@@ -829,7 +872,11 @@ export function tryClaimSpecialAchievementFromDogma(
   unmetMessage: string
 ): boolean {
   if (!conditionMet) {
-    logStep(state, ctx, execPlayer.id, isDemand, unmetMessage);
+    if (specialId === 'world') {
+      recordActionFailure(state, ctx, execPlayer.id, isDemand, unmetMessage);
+    } else {
+      logStep(state, ctx, execPlayer.id, isDemand, unmetMessage);
+    }
     return false;
   }
 
@@ -852,7 +899,7 @@ export function tryClaimSpecialAchievementFromDogma(
   }
 
   if (status.status === 'junked') {
-    logStep(
+    recordActionFailure(
       state,
       ctx,
       execPlayer.id,
@@ -862,7 +909,7 @@ export function tryClaimSpecialAchievementFromDogma(
     return false;
   }
 
-  logStep(
+  recordActionFailure(
     state,
     ctx,
     execPlayer.id,

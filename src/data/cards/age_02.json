@@ -58,14 +58,14 @@
       "color": "yellow",
       "icons": {
         "tl": "hexagon",
-        "bl": "coin",
+        "bl": "crown",
         "bc": "leaf",
-        "br": "coin"
+        "br": "crown"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
           "text": "You may choose to either exchange all the highest cards in your hand with all the highest cards in your score pile, or junk all cards in the [3] deck."
         }
@@ -88,7 +88,7 @@
           "index": 1,
           "icon": "leaf",
           "isDemand": false,
-          "text": "Draw a [2] for every color on your board with leaf."
+          "text": "Draw a [2] for every color on your board with {{leaf}}."
         },
         {
           "index": 2,
@@ -106,14 +106,14 @@
       "color": "green",
       "icons": {
         "tl": "leaf",
-        "bl": "coin",
+        "bl": "crown",
         "bc": "hexagon",
-        "br": "coin"
+        "br": "crown"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
           "text": "You may return any number of cards from your hand. If you do, draw and score a [2] for every different value of card you return."
         }
@@ -127,20 +127,20 @@
       "color": "green",
       "icons": {
         "tl": "hexagon",
-        "bl": "coin",
-        "bc": "coin",
+        "bl": "crown",
+        "bc": "crown",
         "br": "tower"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": true,
           "text": "I DEMAND you transfer a [1] from your score pile to my score pile!"
         },
         {
           "index": 2,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
           "text": "If any card was transferred due to the demand, draw and score a [1]."
         }
@@ -176,7 +176,7 @@
       "icons": {
         "tl": "hexagon",
         "bl": "lightbulb",
-        "bc": "coin",
+        "bc": "crown",
         "br": "lightbulb"
       },
       "abilities": [

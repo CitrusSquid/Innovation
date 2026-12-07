@@ -1,3 +1,4 @@
+import type { IconNamesMode } from './settings';
 import type {
   Age,
   CardColor,
@@ -14,7 +15,7 @@ export const ALL_COLORS: readonly CardColor[] = ['red', 'yellow', 'green', 'blue
 
 export const ALL_FUNCTIONAL_ICONS: readonly FunctionalIcon[] = [
   'tower',
-  'coin',
+  'crown',
   'leaf',
   'lightbulb',
   'factory',
@@ -24,7 +25,7 @@ export const ALL_FUNCTIONAL_ICONS: readonly FunctionalIcon[] = [
 
 export const EMPIRE_ICONS: readonly FunctionalIcon[] = [
   'tower',
-  'coin',
+  'crown',
   'leaf',
   'lightbulb',
   'factory',
@@ -55,7 +56,7 @@ export const COLOR_LABELS: Record<CardColor, string> = {
 
 export const ICON_LABELS: Record<FunctionalIcon, string> = {
   tower: 'Tower',
-  coin: 'Coin',
+  crown: 'Crown',
   leaf: 'Leaf',
   lightbulb: 'Lightbulb',
   factory: 'Factory',
@@ -65,7 +66,7 @@ export const ICON_LABELS: Record<FunctionalIcon, string> = {
 
 export const OFFICIAL_ICON_LABELS: Record<FunctionalIcon, string> = {
   tower: 'Authority',
-  coin: 'Prosperity',
+  crown: 'Prosperity',
   leaf: 'Health',
   lightbulb: 'Concept',
   factory: 'Industry',
@@ -73,8 +74,12 @@ export const OFFICIAL_ICON_LABELS: Record<FunctionalIcon, string> = {
   persona: 'Persona',
 };
 
-export function getIconLabels(useOfficialIconNames: boolean): Record<FunctionalIcon, string> {
-  return useOfficialIconNames ? OFFICIAL_ICON_LABELS : ICON_LABELS;
+export function getIconLabels(
+  modeOrOfficial: IconNamesMode | boolean
+): Record<FunctionalIcon, string> {
+  return modeOrOfficial === 'official' || modeOrOfficial === true
+    ? OFFICIAL_ICON_LABELS
+    : ICON_LABELS;
 }
 
 const OFFICIAL_ICON_WORD_MAP: Record<string, string> = {
@@ -85,27 +90,76 @@ const OFFICIAL_ICON_WORD_MAP: Record<string, string> = {
   lightbulb: 'concept',
   factory: 'industry',
   clock: 'efficiency',
+  persona: 'persona',
 };
 
-const ICON_WORD_PATTERN = /\b(tower|coin|crown|leaf|lightbulb|factory|clock)\b/gi;
+const ICON_WORD_PATTERN = /\b(tower|coin|crown|leaf|lightbulb|factory|clock|persona)\b/gi;
+const ICON_TOKEN_PATTERN = /\{\{(tower|crown|leaf|lightbulb|factory|clock|persona)\}\}/gi;
+
+export type IconTextSegment =
+  | { kind: 'text'; text: string }
+  | { kind: 'icon'; icon: FunctionalIcon };
 
 /**
- * Replaces unofficial icon terms in user-facing text with official 4th-edition names
- * when `useOfficialIconNames` is enabled, preserving word casing and keeping Persona unchanged.
+ * Splits prose containing `{{icon}}` tokens into alternating text and FunctionalIcon segments.
  */
-export function formatIconText(text: string, useOfficialIconNames: boolean): string {
-  if (!useOfficialIconNames || !text) return text;
-  return text.replace(ICON_WORD_PATTERN, (match) => {
-    const base = OFFICIAL_ICON_WORD_MAP[match.toLowerCase()];
-    if (!base) return match;
-    if (match === match.toUpperCase()) {
-      return base.toUpperCase();
+export function tokenizeIconText(text: string): IconTextSegment[] {
+  if (!text) return [];
+  const segments: IconTextSegment[] = [];
+  let lastIndex = 0;
+  ICON_TOKEN_PATTERN.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = ICON_TOKEN_PATTERN.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push({ kind: 'text', text: text.slice(lastIndex, match.index) });
     }
-    if (match[0] === match[0].toUpperCase()) {
-      return base[0].toUpperCase() + base.slice(1);
-    }
-    return base;
+    const icon = match[1].toLowerCase() as FunctionalIcon;
+    segments.push({ kind: 'icon', icon });
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    segments.push({ kind: 'text', text: text.slice(lastIndex) });
+  }
+  return segments;
+}
+
+/**
+ * Formats prose containing `{{icon}}` tokens (and any legacy un-tokenized icon words)
+ * for plain-text rendering. Defaults `'icons'` mode plain-text fallback to Descriptors
+ * (`Crown`, `Leaf`, `Lightbulb`, `Tower`, `Factory`, `Clock`, `Persona`), switching to
+ * Official names (`Prosperity`, `Health`, `Concept`, `Authority`, `Industry`, `Efficiency`, `Persona`)
+ * when `'official'` is selected.
+ */
+export function formatIconText(
+  text: string,
+  modeOrOfficial: IconNamesMode | boolean = 'descriptors'
+): string {
+  if (!text) return text;
+  const useOfficial = modeOrOfficial === 'official' || modeOrOfficial === true;
+  const targetLabels = useOfficial ? OFFICIAL_ICON_LABELS : ICON_LABELS;
+
+  let formatted = text.replace(ICON_TOKEN_PATTERN, (_m, rawIcon: string) => {
+    const icon = rawIcon.toLowerCase() as FunctionalIcon;
+    return targetLabels[icon] ?? rawIcon;
   });
+
+  if (useOfficial && ICON_WORD_PATTERN.test(formatted)) {
+    ICON_WORD_PATTERN.lastIndex = 0;
+    formatted = formatted.replace(ICON_WORD_PATTERN, (match) => {
+      const base = OFFICIAL_ICON_WORD_MAP[match.toLowerCase()];
+      if (!base) return match;
+      if (match === match.toUpperCase()) {
+        return base.toUpperCase();
+      }
+      if (match[0] === match[0].toUpperCase()) {
+        return base[0].toUpperCase() + base.slice(1);
+      }
+      return base;
+    });
+  } else {
+    ICON_WORD_PATTERN.lastIndex = 0;
+  }
+  return formatted;
 }
 
 export const SPECIAL_ACHIEVEMENT_IDS: readonly SpecialAchievementId[] = [
@@ -120,35 +174,35 @@ export const SPECIAL_ACHIEVEMENTS: Record<SpecialAchievementId, SpecialAchieveme
   monument: {
     id: 'monument',
     name: 'Monument',
-    description: 'Have at least 4 top cards with a DEMAND effect on your board.',
+    description: 'Claim this special achievement at the end of any action if you have at least four top cards with a DEMAND effect.',
     altCardName: 'Masonry',
     altCardAge: 1,
   },
   empire: {
     id: 'empire',
     name: 'Empire',
-    description: 'Have at least 3 visible icons of each of the 6 classic types (Tower, Coin, Leaf, Lightbulb, Factory, Clock).',
+    description: 'Claim this special achievement at the end of any action if you have at least three icons on your board of each of these six types: {{tower}}, {{lightbulb}}, {{leaf}}, {{factory}}, {{clock}}, {{crown}}.',
     altCardName: 'Construction',
     altCardAge: 2,
   },
   world: {
     id: 'world',
     name: 'World',
-    description: 'Have at least 12 Clock icons visible on your board.',
+    description: 'Claim this special achievement at the end of any action if you have at least twelve {{clock}} on your board.',
     altCardName: 'Translation',
     altCardAge: 3,
   },
   wonder: {
     id: 'wonder',
     name: 'Wonder',
-    description: 'Have 5 colors splayed on your board, each splayed Right, Up, or Aslant.',
+    description: 'Claim this special achievement at the end of any action if you have five colors splayed on your board, and each is splayed either right, up, or aslant.',
     altCardName: 'Invention',
     altCardAge: 4,
   },
   universe: {
     id: 'universe',
     name: 'Universe',
-    description: 'Have 5 top cards on your board, each of value at least 8.',
+    description: 'Claim this special achievement at the end of any action if you have five top cards, and each is of value at least 8.',
     altCardName: 'Astronomy',
     altCardAge: 5,
   },

@@ -10,6 +10,7 @@ import {
   makePromptId,
   parseSplayDirectionFromText,
   promptSplayColor,
+  recordActionFailure,
   recordChange,
   recordDemandTransfer,
   recordRepeatDrawStep,
@@ -97,13 +98,13 @@ function continueOarsDemandLoop(
   ability: CardAbility
 ): DogmaStepOutcome {
   while (state.phase !== 'gameover') {
-    const coinCards = execPlayer.hand.filter((c) => cardHasIcon(c, 'coin'));
-    if (coinCards.length === 0) {
-      logStep(state, ctx, execPlayer.id, true, 'No card with Coin in hand.');
+    const crownCards = execPlayer.hand.filter((c) => cardHasIcon(c, 'crown'));
+    if (crownCards.length === 0) {
+      recordActionFailure(state, ctx, execPlayer.id, true, 'No card with {{crown}} in hand.');
       ctx.subState = null;
       return 'completed';
     }
-    if (coinCards.length > 1) {
+    if (crownCards.length > 1) {
       ctx.subState = { phase: 'oars_loop' };
       state.pendingPrompts.push({
         id: makePromptId(state, ctx, 'oars', execPlayer.id),
@@ -113,8 +114,8 @@ function continueOarsDemandLoop(
         subtitle: ability.text,
         min: 1,
         max: 1,
-        candidates: coinCards,
-        sourceLabel: 'Hand (with Coin)',
+        candidates: crownCards,
+        sourceLabel: 'Hand (with {{crown}})',
         allowSkip: false,
       });
       return 'awaiting_prompt';
@@ -124,7 +125,7 @@ function continueOarsDemandLoop(
       execPlayer.id,
       'score',
       ctx.activatingPlayerId,
-      coinCards[0].instanceId
+      crownCards[0].instanceId
     );
     recordDemandTransfer(ctx, ability.index);
     const drawRes = drawCardFromAge(state, execPlayer.id, 1, 'hand');
@@ -169,7 +170,7 @@ export function startDogmaStep(
         const drawRes = drawCardFromAge(state, execPlayer.id, 1, 'hand');
         if (drawRes.gameEnded) return 'gameover';
         if (execPlayer.hand.length === 0) {
-          logStep(state, ctx, execPlayer.id, true, 'Hand is empty after draw attempt.');
+          recordActionFailure(state, ctx, execPlayer.id, true, 'Hand is empty after draw attempt.');
           return 'completed';
         }
         const maxAge = Math.max(...execPlayer.hand.map((c) => c.age));
@@ -221,7 +222,7 @@ export function startDogmaStep(
         state.standardAchievements.some((c) => c.age === age)
       );
       if (availAges.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'No available achievement of value 1 or 2 to junk.');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No available achievement of value 1 or 2 to junk.');
         return 'completed';
       }
       if (availAges.length === 1) {
@@ -272,7 +273,7 @@ export function startDogmaStep(
             card,
             repeats: true,
             badge: 'Scored · Keep Drawing',
-            outcomeText: `Has Tower — scored [${card.age}] and repeating Metalworking.`,
+            outcomeText: `Has {{tower}} — scored [${card.age}] and repeating Metalworking.`,
           });
         } else {
           keptCard = drawRes.card;
@@ -285,20 +286,24 @@ export function startDogmaStep(
             card: keptCard,
             repeats: false,
             badge: 'Kept in Hand · Stop',
-            outcomeText: `No Tower — kept ${keptCard.name} [${keptCard.age}] in hand. Effect ends.`,
+            outcomeText: `No {{tower}} — kept ${keptCard.name} [${keptCard.age}] in hand. Effect ends.`,
           });
           break;
         }
       }
       const parts: string[] = [];
-      if (scored > 0) parts.push(`revealed & scored ${scored} card(s) with Tower (${scoredAges.map((a) => `[${a}]`).join(', ')})`);
-      if (keptCard) parts.push(`revealed ${keptCard.name} [${keptCard.age}] (no Tower; kept in hand)`);
+      if (scored > 0) parts.push(`revealed & scored ${scored} card(s) with {{tower}} (${scoredAges.map((a) => `[${a}]`).join(', ')})`);
+      if (keptCard) parts.push(`revealed ${keptCard.name} [${keptCard.age}] (no {{tower}}; kept in hand)`);
       const fullParts: string[] = [];
-      if (scored > 0) fullParts.push(`revealed & scored ${scored} card(s) with Tower (${formatCardListFull(scoredCards)})`);
-      if (keptCard) fullParts.push(`revealed ${keptCard.name} [${keptCard.age}] (no Tower; kept in hand)`);
-      logStep(state, ctx, execPlayer.id, isDemand, parts.join('; ') || 'No cards left to draw.', {
-        fullMessage: fullParts.join('; ') || 'No cards left to draw.',
-      });
+      if (scored > 0) fullParts.push(`revealed & scored ${scored} card(s) with {{tower}} (${formatCardListFull(scoredCards)})`);
+      if (keptCard) fullParts.push(`revealed ${keptCard.name} [${keptCard.age}] (no {{tower}}; kept in hand)`);
+      if (parts.length === 0) {
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No cards left to draw.');
+      } else {
+        logStep(state, ctx, execPlayer.id, isDemand, parts.join('; '), {
+          fullMessage: fullParts.join('; '),
+        });
+      }
       return 'completed';
     }
 
@@ -319,6 +324,8 @@ export function startDogmaStep(
         logStep(state, ctx, execPlayer.id, isDemand, `Drew [${drawRes.drawnFromAge}] (no cards transferred on demand).`, {
           fullMessage: `Drew ${formatDrawnLabel(drawRes)} (no cards transferred on demand).`,
         });
+      } else {
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No cards left to draw.');
       }
       return 'completed';
     }
@@ -326,7 +333,7 @@ export function startDogmaStep(
     // (1) AGRICULTURE [Yellow] B004
     case 'B004': {
       if (execPlayer.hand.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'No cards in hand to return.');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No cards in hand to return.');
         return 'completed';
       }
       ctx.subState = { phase: 'agriculture_return' };
@@ -398,7 +405,7 @@ export function startDogmaStep(
       if (ability.index === 1) {
         const towerCards = execPlayer.hand.filter((c) => cardHasIcon(c, 'tower'));
         if (towerCards.length === 0) {
-          logStep(state, ctx, execPlayer.id, isDemand, 'No cards with Tower in hand to meld.');
+          recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No cards with {{tower}} in hand to meld.');
           return 'completed';
         }
         ctx.subState = { phase: 'masonry_meld' };
@@ -411,7 +418,7 @@ export function startDogmaStep(
           min: 0,
           max: towerCards.length,
           candidates: towerCards,
-          sourceLabel: 'Hand cards with Tower (click order = meld order)',
+          sourceLabel: 'Hand cards with {{tower}} (click order = meld order)',
           allowSkip: true,
           skipLabel: 'Meld None',
         });
@@ -440,7 +447,7 @@ export function startDogmaStep(
           (c) => execPlayer.board[c.color].cards.length === 0
         );
         if (eligible.length === 0) {
-          logStep(state, ctx, execPlayer.id, isDemand, 'No hand card of a color absent from board.');
+          recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No hand card of a color absent from board.');
           return 'completed';
         }
         if (eligible.length === 1) {
@@ -473,7 +480,7 @@ export function startDogmaStep(
           opponents.every((opp) => opp.board[col].cards.length === 0)
       );
       if (exclusive.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'No exclusive board colors (scored 0).');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No exclusive board colors (scored 0).');
         return 'completed';
       }
       const scoredAges: number[] = [];
@@ -543,7 +550,7 @@ export function startDogmaStep(
     case 'B010': {
       if (ability.index === 1) {
         if (execPlayer.hand.length === 0) {
-          logStep(state, ctx, execPlayer.id, isDemand, 'Hand empty (no cards to return).');
+          recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Hand empty (no cards to return).');
           return 'completed';
         }
         const maxPick = Math.min(3, execPlayer.hand.length);
@@ -578,7 +585,7 @@ export function startDogmaStep(
     case 'B011': {
       if (ability.index === 1) {
         if (execPlayer.hand.length < 3) {
-          logStep(state, ctx, execPlayer.id, isDemand, 'Fewer than 3 cards in hand to return.');
+          recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Fewer than 3 cards in hand to return.');
           return 'completed';
         }
         ctx.subState = { phase: 'tools_return3' };
@@ -599,7 +606,7 @@ export function startDogmaStep(
       }
       const threes = execPlayer.hand.filter((c) => c.age === 3);
       if (threes.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'No [3] in hand to return.');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No [3] in hand to return.');
         return 'completed';
       }
       ctx.subState = { phase: 'tools_return_age3' };
@@ -636,14 +643,14 @@ export function startDogmaStep(
     case 'B013': {
       const towerCount = getVisibleIconCounts(execPlayer.board).tower;
       if (towerCount < 4) {
-        logStep(state, ctx, execPlayer.id, true, `Has ${towerCount} Tower (needs >= 4); immune to demand.`);
+        recordActionFailure(state, ctx, execPlayer.id, true, `Has ${towerCount} {{tower}} (needs >= 4); immune to demand.`);
         return 'completed';
       }
       const topsWithTower = getTopCards(execPlayer.board).filter((c) =>
         cardHasIcon(c, 'tower')
       );
       if (topsWithTower.length === 0) {
-        logStep(state, ctx, execPlayer.id, true, 'Has >= 4 Tower, but no top card has Tower.');
+        recordActionFailure(state, ctx, execPlayer.id, true, 'Has >= 4 {{tower}}, but no top card has {{tower}}.');
         return 'completed';
       }
       if (topsWithTower.length === 1) {
@@ -679,7 +686,7 @@ export function startDogmaStep(
         min: 1,
         max: 1,
         candidates: topsWithTower,
-        sourceLabel: 'Your top cards with Tower',
+        sourceLabel: 'Your top cards with {{tower}}',
         allowSkip: false,
       });
       return 'awaiting_prompt';
@@ -689,7 +696,7 @@ export function startDogmaStep(
     case 'B014': {
       const tuckable = execPlayer.hand.filter((c) => execPlayer.board[c.color].cards.length > 0);
       if (tuckable.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'No hand card matches a color on board.');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No hand card matches a color on board.');
         return 'completed';
       }
       ctx.subState = { phase: 'code_of_laws_tuck' };
@@ -816,7 +823,7 @@ export function startDogmaStep(
     // (2) ROAD BUILDING [Red] B017
     case 'B017': {
       if (execPlayer.hand.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Hand empty (no cards to meld).');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Hand empty (no cards to meld).');
         return 'completed';
       }
       if (execPlayer.hand.length === 1) {
@@ -883,7 +890,7 @@ export function startDogmaStep(
           (col) => getStackVisibleIcons(execPlayer.board[col]).leaf > 0
         ).length;
         if (leafColorCount === 0) {
-          logStep(state, ctx, execPlayer.id, isDemand, 'No board color has Leaf (drew 0).');
+          recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No board color has {{leaf}} (drew 0).');
           return 'completed';
         }
         const drawn: number[] = [];
@@ -900,9 +907,9 @@ export function startDogmaStep(
           ctx,
           execPlayer.id,
           isDemand,
-          `Drew ${drawn.length} card(s) (${drawn.map((a) => `[${a}]`).join(', ')}) for ${leafColorCount} color(s) with Leaf.`,
+          `Drew ${drawn.length} card(s) (${drawn.map((a) => `[${a}]`).join(', ')}) for ${leafColorCount} color(s) with {{leaf}}.`,
           {
-            fullMessage: `Drew ${drawnCards.length} card(s) (${formatCardListFull(drawnCards)}) for ${leafColorCount} color(s) with Leaf.`,
+            fullMessage: `Drew ${drawnCards.length} card(s) (${formatCardListFull(drawnCards)}) for ${leafColorCount} color(s) with {{leaf}}.`,
           }
         );
         return 'completed';
@@ -933,7 +940,7 @@ export function startDogmaStep(
     // (2) CURRENCY [Green] B020
     case 'B020': {
       if (execPlayer.hand.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Hand empty (no cards to return).');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Hand empty (no cards to return).');
         return 'completed';
       }
       ctx.subState = { phase: 'currency_return' };
@@ -958,7 +965,7 @@ export function startDogmaStep(
       if (ability.index === 1) {
         const ones = execPlayer.scorePile.filter((c) => c.age === 1);
         if (ones.length === 0) {
-          logStep(state, ctx, execPlayer.id, true, 'No [1] in score pile.');
+          recordActionFailure(state, ctx, execPlayer.id, true, 'No [1] in score pile.');
           return 'completed';
         }
         if (ones.length === 1) {
@@ -1037,7 +1044,7 @@ export function startDogmaStep(
           }
         );
       } else {
-        logStep(
+        recordActionFailure(
           state,
           ctx,
           execPlayer.id,
@@ -1051,7 +1058,7 @@ export function startDogmaStep(
     // (2) MATHEMATICS [Blue] B023
     case 'B023': {
       if (execPlayer.hand.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Hand empty (no card to return).');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Hand empty (no card to return).');
         return 'completed';
       }
       ctx.subState = { phase: 'math_return' };
@@ -1080,7 +1087,7 @@ export function startDogmaStep(
         ).map((col) => getTopCard(execPlayer.board[col])!);
 
         if (eligibleTops.length === 0) {
-          logStep(state, ctx, execPlayer.id, true, 'No top card of a color absent from attacker board.');
+          recordActionFailure(state, ctx, execPlayer.id, true, 'No top card of a color absent from attacker board.');
           return 'completed';
         }
         if (eligibleTops.length === 1) {
@@ -1140,7 +1147,7 @@ export function startDogmaStep(
         return promptSplayColor(state, ctx, execPlayer, isDemand, ability, 'left', cardName);
       }
       if (execPlayer.hand.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Hand empty (no card to score).');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Hand empty (no card to score).');
         return 'completed';
       }
       ctx.subState = { phase: 'philosophy_score' };
@@ -1386,7 +1393,7 @@ export function resolveDogmaPromptAnswer(
 
     case 'masonry_meld': {
       if (selectedIds.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Declined to meld any Tower cards.');
+        logStep(state, ctx, execPlayer.id, isDemand, 'Declined to meld any {{tower}} cards.');
         return 'completed';
       }
       const meldedNames: string[] = [];
@@ -1729,7 +1736,7 @@ export function resolveDogmaPromptAnswer(
         const highScoreIds = highScoreCards.map((c) => c.instanceId);
 
         if (highHandIds.length + highScoreIds.length === 0) {
-          logStep(state, ctx, execPlayer.id, isDemand, 'Exchanged 0 cards (Hand & Score empty).');
+          recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Exchanged 0 cards (Hand & Score empty).');
           return 'completed';
         }
         exchangeCards(

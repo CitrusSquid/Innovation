@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  ArrowUp,
   ChevronLeft,
   ChevronRight,
   Monitor,
@@ -23,7 +22,7 @@ import type {
 import { BASE_CARD_DATABASE, instantiateCard } from '../data/cards/catalog';
 import { CardTile, ColorStackView } from './CardView';
 import { IconGlyph } from './IconGlyph';
-import { useIconNaming } from '../contexts/IconNamingContext';
+import { FormattedIconText } from '../contexts/IconNamingContext';
 
 interface UIGuideModalProps {
   layoutMode?: LayoutMode;
@@ -81,9 +80,9 @@ const DESKTOP_LEGEND: UIGuideLegendItem[] = [
   },
   {
     id: 8,
-    title: 'Chronicle Log, Undo, and Order Toggle',
+    title: 'Chronicle Log and Undo',
     summary:
-      'Scrollable match history grouped by turn. When Undo is enabled in Match Setup, Undo/Redo buttons appear beside the Chronicle header controls. Click the up/down arrow to switch between Newest on top and Newest on bottom.',
+      'Scrollable match history grouped by turn. Change direction anytime via Chronicle Direction in Settings. When Undo is enabled in Match Setup, Undo/Redo buttons appear in the top HUD.',
   },
 ];
 
@@ -97,9 +96,9 @@ const MOBILE_LEGEND: UIGuideLegendItem[] = [
   },
   {
     id: 8,
-    title: 'Chronicle Log, Undo, and Order Toggle',
+    title: 'Chronicle Log and Undo',
     summary:
-      'Tap Log in the 6th board slot (or swipe right across to the end) to read match history. When Undo is enabled, Undo/Redo buttons appear in the top bar and Chronicle header.',
+      'Tap Log in the 6th board slot (or swipe right across to the end) to read match history. Change direction via Chronicle Direction in Settings. When Undo is enabled, Undo/Redo buttons appear in the top bar.',
   },
   {
     id: 9,
@@ -309,7 +308,6 @@ const ScaledPreviewFrame: React.FC<ScaledPreviewFrameProps> = ({
 };
 
 export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto', onClose }) => {
-  const { formatText } = useIconNaming();
   const [mode, setMode] = useState<'desktop' | 'mobile'>(() => {
     if (typeof window === 'undefined') return 'desktop';
     return computeIsHorizontalView(layoutMode, window.innerWidth, window.innerHeight)
@@ -677,14 +675,6 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
                 <h4 className="font-display text-xs font-bold tracking-wider uppercase text-t-text">
                   Chronicle
                 </h4>
-                <button
-                  type="button"
-                  onClick={() => setSelectedId(8)}
-                  className="w-6 h-6 rounded border border-t-border/20 bg-t-table text-t-text-sub flex items-center justify-center cursor-pointer"
-                  aria-label="Chronicle order toggle preview"
-                >
-                  <ArrowUp size={12} />
-                </button>
               </div>
               <CalloutBadge
                 id={8}
@@ -700,7 +690,7 @@ export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto',
                     [Action 1] Melded FERMENTING (Age 2 yellow).
                   </div>
                   <div className="text-t-text-sub leading-snug">
-                    {formatText('[Action 2] Activated FERMENTING (leaf).')}
+                    <FormattedIconText text="[Action 2] Activated FERMENTING ({{leaf}})." />
                   </div>
                 </div>
                 <div className="rounded border border-t-border/15 bg-t-table/75 p-2 space-y-1">

@@ -4,7 +4,7 @@ export type CardColor = 'red' | 'yellow' | 'green' | 'blue' | 'purple';
 
 export type FunctionalIcon =
   | 'tower'
-  | 'coin'
+  | 'crown'
   | 'leaf'
   | 'lightbulb'
   | 'factory'
@@ -118,6 +118,7 @@ export interface ClaimedAchievement {
   age?: Age;
   specialId?: SpecialAchievementId;
   card?: CardInstance;
+  viaCardName?: string;
 }
 
 export interface PlayerState {
@@ -333,6 +334,7 @@ export interface RepeatDrawStepEvent {
   id: string;
   seq?: number;
   turn: number;
+  actionLabel?: string;
   actorId: string;
   actorName: string;
   sourceCardDefId: string;
@@ -344,10 +346,25 @@ export interface RepeatDrawStepEvent {
   outcomeText: string;
 }
 
+export interface DogmaFailureRecord {
+  id: string;
+  seq: number;
+  actionLabel?: string;
+  parentLogId: string;
+  activatingPlayerId: string;
+  stepActorId: string;
+  stepActorName: string;
+  cardDefId: string;
+  cardName: string;
+  isDemand: boolean;
+  reason: string;
+}
+
 export interface SelfExecuteEvent {
   id: string;
   seq: number;
   turn: number;
+  actionLabel?: string;
   actorId: string;
   actorName: string;
   isSharing: boolean;
@@ -429,7 +446,9 @@ export interface GameState {
   chronologyEvents?: MatchChronologyEvent[];
   repeatDrawEvents?: RepeatDrawStepEvent[];
   selfExecuteEvents?: SelfExecuteEvent[];
+  dogmaFailureEvents?: DogmaFailureRecord[];
   achievementPopupSeqs?: Record<string, number>;
+  achievementActionLabels?: Record<string, string>;
   popupSeqCounter?: number;
   log: ActionLogEntry[];
   victory: VictoryResult | null;
@@ -461,6 +480,7 @@ export interface PublicPlayerView {
     kind: 'standard' | 'special' | 'chain';
     age?: Age;
     specialId?: SpecialAchievementId;
+    viaCardName?: string;
   }>;
   revealedHandCards?: CardInstance[];
   revealedScoreCards?: CardInstance[];
@@ -468,6 +488,7 @@ export interface PublicPlayerView {
 
 export interface PlayerView {
   viewerId: string;
+  viewerMasked?: boolean;
   variant: GameVariant;
   controlMode: ControlMode;
   undoMode: UndoMode;

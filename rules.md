@@ -14,7 +14,7 @@
   - **Value**: Age number (`1`–`11`), printed on both front and back.
   - **Card Number**: Set prefix + number (e.g. `B 001` for Base).
   - **Four Icon Slots**: Top-Left (`TL`), Bottom-Left (`BL`), Bottom-Center (`BC`), Bottom-Right (`BR`).
-  - **Seven Functional Icon Types**: `tower` *(castle)*, `coin` *(crown)*, `leaf`, `lightbulb`, `factory`, `clock`, and **`persona`** *(new in 4th Edition — man with blue background)*.
+  - **Seven Functional Icon Types**: `tower` *(castle)*, `crown`, `leaf`, `lightbulb`, `factory`, `clock`, and **`persona`** *(new in 4th Edition — man with blue background)*.
   - **Card Image (`hexagon`)**: Occupies one of the four slots on every card; provides no icon benefit and blocks that slot.
   - **Dogma Effects**: 1 or more effects, each preceded by the card's **Featured Icon** (the icon occurring most frequently on that card).
     - **Demand Effects** (dark box, always begin with `"I DEMAND"`): Attack vulnerable opponents.
@@ -147,7 +147,7 @@ A color stack on a board is in one of 5 states: `unsplayed`, `left`, `right`, `u
 ### Special Achievements
 Claimed without spending an action at the end of any action (unless claimed directly via card effect). If multiple players qualify simultaneously, the **first qualifying player clockwise starting to the left of the current player** claims it.
 
-1. **Empire**: At least **3** visible icons on your board of each of these 6 types: `tower`, `coin`, `leaf`, `lightbulb`, `factory`, `clock` — *or via Construction (Age 2)*.
+1. **Empire**: At least **3** visible icons on your board of each of these 6 types: `tower`, `crown`, `leaf`, `lightbulb`, `factory`, `clock` — *or via Construction (Age 2)*.
 2. **Monument**: At least **4 top cards with a DEMAND effect** on your board — *or via Masonry (Age 1)*.
 3. **World**: At least **12 `clock` icons** visible on your board — *or via Translation (Age 3)*.
 4. **Wonder**: **5 colors splayed** on your board, each splayed `right`, `up`, or `aslant` — *or via Invention (Age 4)*.

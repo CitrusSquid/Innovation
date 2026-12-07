@@ -1,7 +1,7 @@
 import { BASE_CARD_DATABASE, instantiateCard } from '../data/cards/catalog';
 import { ALL_AGES, ALL_COLORS } from './constants';
 import { resolveDogmaPromptAnswer, startDogmaStep } from './dogmaEffects';
-import { flushStepLogsToSelfExecute } from './dogmaHelpers';
+import { flushStepLogsToSelfExecute, recordActionFailure } from './dogmaHelpers';
 import {
   appendLog,
   checkAchievementVictoryAtActionEnd,
@@ -676,6 +676,18 @@ export function applyAction(
     const parentEntry = appendLog(state, currentPlayer.id, `Activated Dogma on ${top.name}.`);
     state.activeDogma = createDogmaContext(state, currentPlayer.id, top);
     state.activeDogma.parentLogId = parentEntry.id;
+    if (
+      top.abilities.some((ab) => ab.isDemand) &&
+      state.activeDogma.vulnerableToDemandIds.length === 0
+    ) {
+      recordActionFailure(
+        state,
+        state.activeDogma,
+        currentPlayer.id,
+        true,
+        `No opponent has fewer {{${top.featuredIcon}}} icons (Demand had no effect).`
+      );
+    }
     advanceActiveDogma(state, action.playerId);
     return state;
   }

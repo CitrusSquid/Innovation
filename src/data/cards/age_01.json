@@ -46,7 +46,7 @@
           "index": 1,
           "icon": "tower",
           "isDemand": false,
-          "text": "Draw and reveal a [1]. If it has tower, score it and repeat this effect."
+          "text": "Draw and reveal a [1]. If it has {{tower}}, score it and repeat this effect."
         }
       ]
     },
@@ -58,7 +58,7 @@
       "color": "red",
       "icons": {
         "tl": "tower",
-        "bl": "coin",
+        "bl": "crown",
         "bc": "hexagon",
         "br": "tower"
       },
@@ -67,7 +67,7 @@
           "index": 1,
           "icon": "tower",
           "isDemand": true,
-          "text": "I DEMAND you transfer a card with coin from your hand to my score pile! If you do, draw a [1], and repeat this effect!"
+          "text": "I DEMAND you transfer a card with {{crown}} from your hand to my score pile! If you do, draw a [1], and repeat this effect!"
         },
         {
           "index": 2,
@@ -106,7 +106,7 @@
       "color": "yellow",
       "icons": {
         "tl": "tower",
-        "bl": "coin",
+        "bl": "crown",
         "bc": "hexagon",
         "br": "tower"
       },
@@ -136,7 +136,7 @@
           "index": 1,
           "icon": "tower",
           "isDemand": false,
-          "text": "You may meld any number of cards from your hand, each with tower."
+          "text": "You may meld any number of cards from your hand, each with {{tower}}."
         },
         {
           "index": 2,
@@ -154,7 +154,7 @@
       "color": "green",
       "icons": {
         "tl": "hexagon",
-        "bl": "coin",
+        "bl": "crown",
         "bc": "leaf",
         "br": "leaf"
       },
@@ -180,15 +180,15 @@
       "name": "SAILING",
       "color": "green",
       "icons": {
-        "tl": "coin",
-        "bl": "coin",
+        "tl": "crown",
+        "bl": "crown",
         "bc": "hexagon",
         "br": "leaf"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
           "text": "Draw and meld a [1]."
         }
@@ -279,7 +279,7 @@
         "tl": "hexagon",
         "bl": "lightbulb",
         "bc": "lightbulb",
-        "br": "coin"
+        "br": "crown"
       },
       "abilities": [
         {
@@ -298,16 +298,16 @@
       "color": "purple",
       "icons": {
         "tl": "hexagon",
-        "bl": "coin",
-        "bc": "coin",
+        "bl": "crown",
+        "bc": "crown",
         "br": "tower"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": true,
-          "text": "I DEMAND you transfer a top card with tower from your board to my board if you have at least four tower on your board! If you do, draw a [1]!"
+          "text": "I DEMAND you transfer a top card with {{tower}} from your board to my board if you have at least four {{tower}} on your board! If you do, draw a [1]!"
         }
       ]
     },
@@ -319,14 +319,14 @@
       "color": "purple",
       "icons": {
         "tl": "hexagon",
-        "bl": "coin",
-        "bc": "coin",
+        "bl": "crown",
+        "bc": "crown",
         "br": "leaf"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
           "text": "You may tuck a card from your hand of the same color as any card on your board. If you do, you may splay that color of your cards left."
         }

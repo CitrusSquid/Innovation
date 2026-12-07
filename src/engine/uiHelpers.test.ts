@@ -7,7 +7,12 @@ import {
   pickInitialBotNamesForSeats,
   pickRandomBotName,
 } from './botNames';
-import { formatIconText, getIconLabels } from './constants';
+import {
+  formatIconText,
+  getIconLabels,
+  SPECIAL_ACHIEVEMENTS,
+  tokenizeIconText,
+} from './constants';
 import { debugTriggerEndGame } from './debug';
 import {
   applyAction,
@@ -16,21 +21,37 @@ import {
 import {
   claimSpecialAchievement,
   cloneGameState,
+  getCurrentActionLabel,
   meldCardInstance,
   scoreCardInstance,
 } from './keywords';
 import { projectPlayerView } from './playerView';
-import { DEFAULT_SETTINGS, loadSettings, saveSettings } from './settings';
-import { clearUndoHistory, loadUndoHistory, saveUndoHistory } from './storage';
+import {
+  type ChronicleDirection,
+  DEFAULT_SETTINGS,
+  loadSettings,
+  saveSettings,
+  shouldShowPlayerTurnPopups,
+} from './settings';
+import {
+  clearUndoHistory,
+  deserializeGameState,
+  loadUndoHistory,
+  saveUndoHistory,
+  serializeGameState,
+} from './storage';
 import { COLOR_SCHEME_OPTIONS, getColorSchemeOption } from './themes';
 import type { ActionLogEntry, GameState, PendingPrompt, SpecialAchievementId } from './types';
 import {
   collectAchievementNotices,
+  collectCompletedDogmaFailures,
   collectSequentialPopupEvents,
   computeDogmaParticipantStatuses,
+  computePrivacyCurtainContext,
   createSequentialPopupBaseline,
   flushPendingDogmaNotice,
   formatMatchChronicleText,
+  formatSpecialAwardCardName,
   getSortedSpecialAchievements,
   getSwipeModeOtherPlayers,
   getZeroSelectionSkipLabels,
@@ -555,7 +576,7 @@ test('flushPendingDogmaNotice defers AI Dogma details until prompts settle then 
 });
 
 test('computeDogmaParticipantStatuses handles non-demand, demand, mixed, and 2v2 allies consistently', () => {
-  const baseIcons = { tower: 0, coin: 0, leaf: 0, lightbulb: 0, factory: 0, clock: 0, persona: 0 };
+  const baseIcons = { tower: 0, crown: 0, leaf: 0, lightbulb: 0, factory: 0, clock: 0, persona: 0 };
   const players = [
     { id: 'p1', name: 'P1', teamId: 't1', eliminated: false, visibleIcons: { ...baseIcons, tower: 3 } },
     { id: 'p2', name: 'OppHigh', teamId: 't2', eliminated: false, visibleIcons: { ...baseIcons, tower: 4 } },
@@ -600,7 +621,7 @@ test('formatIconText and getIconLabels map all official names while preserving P
   const official = getIconLabels(true);
   assert.deepEqual(official, {
     tower: 'Authority',
-    coin: 'Prosperity',
+    crown: 'Prosperity',
     leaf: 'Health',
     lightbulb: 'Concept',
     factory: 'Industry',
@@ -784,7 +805,7 @@ test('AI self-execute buffers behind OpponentMoveModal, excludes child sub-logs,
     actorName: 'AI Bot',
     title: 'Dogma - SELF SERVICE',
     card: selfSrv,
-    featuredIcon: 'coin',
+    featuredIcon: 'crown',
     dogmaParticipants: [],
     shownLogIds: new Set<string>(),
     popupBaseline: baseline,
@@ -958,8 +979,8 @@ test('getSwipeModeOtherPlayers orders clockwise: Opponent 1, Ally (2v2), Opponen
   );
 });
 
-test('v1.10 version bump and debugShowFullChronicle setting persistence', () => {
-  assert.equal(LATEST_VERSION, '1.10');
+test('v1.10 debugShowFullChronicle and v1.11 version bump setting persistence', () => {
+  assert.equal(LATEST_VERSION, '1.11');
   assert.equal(DEFAULT_SETTINGS.debugShowFullChronicle, false);
 
   const prevWindow = (globalThis as { window?: unknown }).window;
@@ -1034,22 +1055,22 @@ test('two-mode Chronicle hides hidden card names mid-game and exports Full Chron
   const oars = instantiateCard(getCardDefById('B003'), 'p1_oars');
   meldCardInstance(state, 'p1', oars);
 
-  const coinCardDef = BASE_CARD_DATABASE.find(
-    (c) => c.age === 1 && Object.values(c.icons).includes('coin')
+  const crownCardDef = BASE_CARD_DATABASE.find(
+    (c) => c.age === 1 && Object.values(c.icons).includes('crown')
   )!;
-  const bobCoin = instantiateCard(coinCardDef, 'p2_coin');
-  state.players[1].hand = [bobCoin];
+  const bobCrown = instantiateCard(crownCardDef, 'p2_crown');
+  state.players[1].hand = [bobCrown];
   state.players[2].hand = [];
-  const drawnAge1Def = BASE_CARD_DATABASE.find((c) => c.age === 1 && c.id !== coinCardDef.id)!;
+  const drawnAge1Def = BASE_CARD_DATABASE.find((c) => c.age === 1 && c.id !== crownCardDef.id)!;
   const secondAge1Def = BASE_CARD_DATABASE.find(
-    (c) => c.age === 1 && c.id !== coinCardDef.id && c.id !== drawnAge1Def.id
+    (c) => c.age === 1 && c.id !== crownCardDef.id && c.id !== drawnAge1Def.id
   )!;
   state.decks[1] = [
     instantiateCard(drawnAge1Def, 'test_d1_a'),
     instantiateCard(secondAge1Def, 'test_d1_b'),
   ];
 
-  // p1 activates Oars -> demands p2 (transfers bobCoin to p1 score + draws 1) and p3 (draws nothing)
+  // p1 activates Oars -> demands p2 (transfers bobCrown to p1 score + draws 1) and p3 (draws nothing)
   const beforeOarsId = state.log[state.log.length - 1]?.id;
   state = applyAction(state, { type: 'dogma', playerId: 'p1', color: 'red' });
   const afterOarsEntries = beforeOarsId
@@ -1061,21 +1082,21 @@ test('two-mode Chronicle hides hidden card names mid-game and exports Full Chron
   const p1Public = projectPlayerView(state, 'p1', { showFullChronicle: false });
   const oarsStepP1 = p1Public.log.find((e) => e.id === transferRawId);
   assert.ok(oarsStepP1, 'P1 should see Oars transfer entry');
-  assert.ok(oarsStepP1.message.includes(coinCardDef.name));
+  assert.ok(oarsStepP1.message.includes(crownCardDef.name));
   assert.ok(!oarsStepP1.message.includes(drawnAge1Def.name));
 
   // Third party p3 sees NEITHER the transferred card name NOR the drawn card name
   const p3Public = projectPlayerView(state, 'p3', { showFullChronicle: false });
   const oarsStepP3 = p3Public.log.find((e) => e.id === transferRawId);
   assert.ok(oarsStepP3, 'P3 should see Oars transfer entry');
-  assert.ok(!oarsStepP3.message.includes(coinCardDef.name));
+  assert.ok(!oarsStepP3.message.includes(crownCardDef.name));
   assert.ok(!oarsStepP3.message.includes(drawnAge1Def.name));
 
   // Full Chronicle & End-of-game Export show BOTH transferred card name AND drawn card name
   const fullView = projectPlayerView(state, 'p3', { showFullChronicle: true });
   const oarsStepFull = fullView.log.find((e) => e.id === transferRawId);
   assert.ok(oarsStepFull);
-  assert.ok(oarsStepFull.message.includes(coinCardDef.name));
+  assert.ok(oarsStepFull.message.includes(crownCardDef.name));
   assert.ok(oarsStepFull.message.includes(drawnAge1Def.name));
 
   // Also check regular opponent draw: Bob draws a card -> public hides card name, full reveals it
@@ -1111,7 +1132,7 @@ test('two-mode Chronicle hides hidden card names mid-game and exports Full Chron
   });
   assert.ok(exported.includes('Seed: 4242'));
   assert.ok(exported.includes('Drew starting hand:'));
-  assert.ok(exported.includes(coinCardDef.name));
+  assert.ok(exported.includes(crownCardDef.name));
   assert.ok(exported.includes(drawnAge1Def.name));
   assert.ok(exported.includes(expectedBobDraw.name));
 });
@@ -1219,4 +1240,741 @@ test('saveUndoHistory / loadUndoHistory / clearUndoHistory validate seed and und
       (globalThis as { window?: unknown }).window = prevWindow;
     }
   }
+});
+
+test('deserializeGameState upgrades legacy coin icon slots to crown across state and cards', () => {
+  const s = createGame({
+    variant: '1v1',
+    playerNames: ['Alice', 'Bob'],
+    playerIsAI: [false, true],
+    seed: 1234,
+  });
+  const card = instantiateCard(getCardDefById('B003'), 'legacy_oars');
+  const legacyCard = {
+    ...card,
+    featuredIcon: 'coin',
+    icons: { tl: 'coin', bl: 'coin', bc: 'hex', br: 'coin' },
+  };
+  s.players[0].hand = [legacyCard as never];
+  s.decks[1] = [legacyCard as never];
+  s.selfExecuteEvents = [
+    {
+      id: 'se_legacy',
+      seq: 1,
+      turn: 1,
+      actorId: 'p1',
+      actorName: 'Alice',
+      isSharing: false,
+      sourceCardDefId: 'B003',
+      sourceCardName: 'OARS',
+      card: legacyCard as never,
+      depth: 1,
+      chainTriggered: false,
+      hasNonDemandAbilities: true,
+      details: [],
+    },
+  ];
+
+  const legacyJson = serializeGameState(s).replace(/"crown"/g, '"coin"');
+  const upgraded = deserializeGameState(legacyJson);
+
+  assert.equal(upgraded.players[0].hand[0].featuredIcon, 'crown');
+  assert.equal(upgraded.players[0].hand[0].icons.tl, 'crown');
+  assert.equal(upgraded.decks[1][0].featuredIcon, 'crown');
+  assert.equal(upgraded.selfExecuteEvents?.[0].card.featuredIcon, 'crown');
+});
+
+test('v1.11 IconNamesMode, tokenization, card database hygiene, and Player turn popups settings', () => {
+  assert.equal(DEFAULT_SETTINGS.iconNamesMode, 'icons');
+  assert.equal(DEFAULT_SETTINGS.showHumanOpponentMoves, 'dogma');
+  assert.equal(DEFAULT_SETTINGS.playerTurnPopups, 'vertical');
+
+  assert.deepEqual(tokenizeIconText('Has {{crown}} and {{persona}}!'), [
+    { kind: 'text', text: 'Has ' },
+    { kind: 'icon', icon: 'crown' },
+    { kind: 'text', text: ' and ' },
+    { kind: 'icon', icon: 'persona' },
+    { kind: 'text', text: '!' },
+  ]);
+  assert.equal(formatIconText('Has {{crown}} & {{persona}}', 'descriptors'), 'Has Crown & Persona');
+  assert.equal(formatIconText('Has {{crown}} & {{persona}}', 'official'), 'Has Prosperity & Persona');
+  assert.equal(getIconLabels('descriptors').persona, 'Persona');
+  assert.equal(getIconLabels('official').crown, 'Prosperity');
+
+  // Verify every card in the database uses crown (never coin) and has no raw un-tokenized icon nouns.
+  const rawIconWordRegex = /\b(coin|coins|crown|crowns|leaf|leaves|lightbulb|lightbulbs|tower|towers|factory|factories|clock|clocks|persona|personas)\b/i;
+  for (const card of BASE_CARD_DATABASE) {
+    assert.notEqual(card.featuredIcon as string, 'coin', `${card.id} featuredIcon still coin`);
+    for (const slot of Object.values(card.icons)) {
+      assert.notEqual(slot as string, 'coin', `${card.id} icon slot still coin`);
+    }
+    for (const ab of card.abilities) {
+      const stripped = ab.text.replace(/\{\{[^}]+\}\}/g, '');
+      assert.equal(
+        rawIconWordRegex.test(stripped),
+        false,
+        `${card.id} ability contains untokenized icon word: ${ab.text}`
+      );
+    }
+  }
+
+  assert.equal(shouldShowPlayerTurnPopups('off', false), false);
+  assert.equal(shouldShowPlayerTurnPopups('off', true), false);
+  assert.equal(shouldShowPlayerTurnPopups('vertical', false), true);
+  assert.equal(shouldShowPlayerTurnPopups('vertical', true), false);
+  assert.equal(shouldShowPlayerTurnPopups('on', false), true);
+  assert.equal(shouldShowPlayerTurnPopups('on', true), true);
+
+  // Text export formats {{tokens}} as Descriptors when 'icons' is selected, or Official when 'official' is selected.
+  const logEntry: ActionLogEntry = {
+    id: 'l_tok',
+    turn: 1,
+    actorId: 'p1',
+    actorName: 'Alice',
+    message: 'No card with {{tower}} in hand.',
+  };
+  const txtDesc = formatMatchChronicleText({
+    summary: 'Alice wins!',
+    reason: 'Achievements',
+    totalTurns: 1,
+    variant: '1v1',
+    seed: 2222,
+    players: [],
+    chronology: [],
+    log: [logEntry],
+    iconNamesMode: 'icons',
+  });
+  const txtOfficial = formatMatchChronicleText({
+    summary: 'Alice wins!',
+    reason: 'Achievements',
+    totalTurns: 1,
+    variant: '1v1',
+    seed: 2222,
+    players: [],
+    chronology: [],
+    log: [logEntry],
+    iconNamesMode: 'official',
+  });
+  assert.ok(txtDesc.includes('No card with Tower in hand.'));
+  assert.ok(txtOfficial.includes('No card with Authority in hand.'));
+
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const store = new Map<string, string>();
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    },
+  };
+  try {
+    store.set('innovation_4e_settings_v1', JSON.stringify({ useOfficialIconNames: true }));
+    assert.equal(loadSettings().iconNamesMode, 'official');
+
+    saveSettings({
+      ...DEFAULT_SETTINGS,
+      iconNamesMode: 'descriptors',
+      showHumanOpponentMoves: 'full',
+      playerTurnPopups: 'on',
+    });
+    const loaded = loadSettings();
+    assert.equal(loaded.iconNamesMode, 'descriptors');
+    assert.equal(loaded.showHumanOpponentMoves, 'full');
+    assert.equal(loaded.playerTurnPopups, 'on');
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
+});
+
+test('computePrivacyCurtainContext and maskViewerSecrets handle setup-to-turn1, mid-Dogma swaps, and mixed AI turns', () => {
+  const s = createGame({
+    variant: '2v2',
+    controlMode: 'pass_and_play',
+    playerNames: ['Alice', 'Bot1', 'Bob', 'Bot2'],
+    playerIsAI: [false, true, false, true],
+    seed: 3333,
+  });
+
+  // In setup, Alice (p1) is active until she picks her starting card.
+  const curtainAliceSetup = computePrivacyCurtainContext(s, null);
+  assert.equal(curtainAliceSetup.needsCurtain, true);
+  assert.equal(curtainAliceSetup.actorId, 'p1');
+  assert.equal(curtainAliceSetup.phaseLabel, 'Starting Card Selection');
+  assert.equal(curtainAliceSetup.teamLabel, 'Team A');
+
+  // Right after Alice picks in setup, Bot1 (AI) acts next on clockwise order — no privacy curtain on AI turn.
+  let cur = applyAction(s, { type: 'setup_meld', playerId: 'p1', cardInstanceId: s.players[0].hand[0].instanceId });
+  assert.equal(computePrivacyCurtainContext(cur, 'p1').needsCurtain, false);
+  // Once Bot1 chooses in setup, control goes to Bob (Human 2, Seat 3 / Team A ally in 2v2), raising the Privacy Curtain.
+  cur = applyAction(cur, { type: 'setup_meld', playerId: 'p2', cardInstanceId: cur.players[1].hand[0].instanceId });
+  const curtainBobSetup = computePrivacyCurtainContext(cur, 'p1');
+  assert.equal(curtainBobSetup.needsCurtain, true);
+  assert.equal(curtainBobSetup.actorId, 'p3');
+  assert.equal(curtainBobSetup.teamLabel, 'Team A');
+
+  // If Bob finished setup and Turn 1 immediately goes to Bob with revealedHumanId === 'p3', skip redundant lock.
+  const hvh = createGame({
+    variant: '1v1',
+    controlMode: 'pass_and_play',
+    playerNames: ['Alice', 'Bob'],
+    playerIsAI: [false, false],
+    seed: 4444,
+  });
+  let afterSetup = applyAction(hvh, {
+    type: 'setup_meld',
+    playerId: 'p1',
+    cardInstanceId: hvh.players[0].hand[0].instanceId,
+  });
+  afterSetup = applyAction(afterSetup, {
+    type: 'setup_meld',
+    playerId: 'p2',
+    cardInstanceId: afterSetup.players[1].hand[0].instanceId,
+  });
+  const firstTurnPlayerId = afterSetup.players[afterSetup.currentPlayerIndex].id;
+  assert.equal(computePrivacyCurtainContext(afterSetup, firstTurnPlayerId).needsCurtain, false);
+
+  // Mid-Dogma Demand targeting other human raises Privacy Curtain with Demand label.
+  const withDemandPrompt = cloneGameState(afterSetup);
+  const oppId = firstTurnPlayerId === 'p1' ? 'p2' : 'p1';
+  withDemandPrompt.pendingPrompts = [
+    {
+      id: 'p_dem',
+      kind: 'choose_cards',
+      playerId: oppId,
+      title: 'Demand (OARS)',
+      subtitle: 'Transfer',
+      min: 1,
+      max: 1,
+      candidates: [],
+      sourceLabel: 'Hand',
+      allowSkip: false,
+    },
+  ];
+  withDemandPrompt.activeDogma = {
+    activatingPlayerId: firstTurnPlayerId,
+    sourceCardDefId: 'B003',
+    sourceCardName: 'OARS',
+    featuredIcon: 'crown',
+    lockedAbilities: [{ index: 1, icon: 'crown', isDemand: true, text: 'I demand...' }],
+    eligibleToShareIds: [],
+    vulnerableToDemandIds: [oppId],
+    steps: [{ abilityIndex: 1, isDemand: true, executingPlayerId: oppId }],
+    currentStepIndex: 0,
+    anyOpponentSharedCardChange: false,
+    selfExecuteDepth: 0,
+  };
+  const demandCurtain = computePrivacyCurtainContext(withDemandPrompt, firstTurnPlayerId);
+  assert.equal(demandCurtain.needsCurtain, true);
+  assert.ok(demandCurtain.phaseLabel.includes('Demand Decision'));
+
+  // Mixed AI turn hides curtain and maskViewerSecrets masks viewer hand/score/private logs.
+  cur = applyAction(cur, { type: 'setup_meld', playerId: 'p3', cardInstanceId: cur.players[2].hand[0].instanceId });
+  cur = applyAction(cur, { type: 'setup_meld', playerId: 'p4', cardInstanceId: cur.players[3].hand[0].instanceId });
+  const aiTurnState = cloneGameState(cur);
+  aiTurnState.currentPlayerIndex = 1; // Bot1 (isAI: true)
+  aiTurnState.log.push({
+    id: 'priv_entry',
+    turn: 1,
+    actorId: 'p1',
+    actorName: 'Alice',
+    message: 'Drew a [1].',
+    viewerMessages: { p1: 'Drew Archery [1].' },
+  });
+  assert.equal(computePrivacyCurtainContext(aiTurnState, null).needsCurtain, false);
+  const masked = projectPlayerView(aiTurnState, 'p1', { maskViewerSecrets: true });
+  assert.equal(masked.viewerMasked, true);
+  assert.equal(masked.viewer.hand.length, 0);
+  assert.equal(masked.viewer.scorePile.length, 0);
+  assert.equal(masked.pendingPromptForViewer, null);
+  const projEntry = masked.log.find((e) => e.id === 'priv_entry');
+  assert.equal(projEntry?.message, 'Drew a [1].');
+});
+
+test('collectCompletedDogmaFailures reports 0-target Demands, empty hands, delayed multi-step aggregation, and skips win checks', () => {
+  const s = createGame({
+    variant: '1v1',
+    playerNames: ['Alice', 'Bob'],
+    playerIsAI: [false, true],
+    seed: 5555,
+  });
+  s.phase = 'playing';
+  s.currentPlayerIndex = 0;
+  s.actionsRemaining = 2;
+  s.pendingPrompts = [];
+  s.players[0].hand = [];
+  s.players[1].hand = [];
+  s.players[0].board.purple.cards = [instantiateCard(getCardDefById('B035'), 'feud_p1')]; // Feudalism (tower demand)
+  // Give Alice more towers so Bob is vulnerable to Feudalism Demand:
+  s.players[0].board.red.cards = [instantiateCard(getCardDefById('B001'), 'arch_p1')];
+  s.players[1].board.red.cards = [];
+  s.players[1].hand = [instantiateCard(getCardDefById('B007'), 'cloth_b')]; // Clothing (no tower!)
+
+  const emitted = new Set<string>();
+  const afterFeudalism = applyAction(s, { type: 'dogma', playerId: 'p1', color: 'purple' });
+  const feudNotices = collectCompletedDogmaFailures(afterFeudalism, emitted);
+  assert.equal(feudNotices.length, 1);
+  assert.equal(feudNotices[0].cardName, 'FEUDALISM');
+  assert.equal(feudNotices[0].details.length, 2);
+  assert.equal(feudNotices[0].details[0].line, 'Bob: No card with {{tower}} in hand.');
+  assert.equal(feudNotices[0].details[1].line, 'No eligible stack to splay left.');
+  assert.equal(collectCompletedDogmaFailures(afterFeudalism, emitted).length, 0);
+
+  // Oars where Bob has fewer Crowns than Alice and lacks Crown in hand: records failure and Alice draws [1].
+  const oarsState = cloneGameState(s);
+  oarsState.players[0].board.red.cards = [instantiateCard(getCardDefById('B003'), 'oars_p1')]; // 3 crowns on Oars
+  oarsState.players[0].board.purple.cards = [];
+  oarsState.players[1].hand = [instantiateCard(getCardDefById('B001'), 'arch_b_h')]; // tower/leaf, NO crown
+  const afterOars = applyAction(oarsState, { type: 'dogma', playerId: 'p1', color: 'red' });
+  const oarsNotices = collectCompletedDogmaFailures(afterOars, new Set());
+  assert.equal(oarsNotices.length, 1);
+  assert.equal(oarsNotices[0].cardName, 'OARS');
+  assert.equal(oarsNotices[0].details[0].line, 'Bob: No card with {{crown}} in hand.');
+  assert.equal(afterOars.players[0].hand.length, 1);
+
+  // Zero-vulnerable Demand (give Bob lots of towers via Masonry + Archery + City States):
+  const zeroVulnState = cloneGameState(s);
+  zeroVulnState.players[1].board.yellow.cards = [instantiateCard(getCardDefById('B006'), 'mas_b')];
+  zeroVulnState.players[1].board.red.cards = [instantiateCard(getCardDefById('B001'), 'arch_b')];
+  zeroVulnState.players[1].board.purple.cards = [instantiateCard(getCardDefById('B013'), 'cs_b')];
+  const emittedZero = new Set<string>();
+  const afterZeroVuln = applyAction(zeroVulnState, { type: 'dogma', playerId: 'p1', color: 'purple' });
+  const zeroNotices = collectCompletedDogmaFailures(afterZeroVuln, emittedZero);
+  assert.equal(zeroNotices.length, 1);
+  assert.ok(zeroNotices[0].details[0].line.includes('No opponent has fewer {{tower}} icons'));
+
+  // Statistics 0-match: choosing a value missing from opponent's score pile records failure.
+  const statsState = createGame({
+    variant: '1v1',
+    playerNames: ['Alice', 'Bob'],
+    playerIsAI: [false, true],
+    seed: 5566,
+  });
+  statsState.phase = 'playing';
+  statsState.currentPlayerIndex = 0;
+  statsState.actionsRemaining = 2;
+  statsState.pendingPrompts = [];
+  statsState.players[0].board.yellow.cards = [instantiateCard(getCardDefById('B048'), 'stat_p1')]; // Statistics (2 leaf + bulb)
+  statsState.players[0].board.green.cards = [instantiateCard(getCardDefById('B019'), 'ferm_p1')]; // extra leaves so Bob vulnerable
+  statsState.players[1].scorePile = [instantiateCard(getCardDefById('B001'), 'sc1')]; // only age [1]
+  const pausedStats = applyAction(statsState, { type: 'dogma', playerId: 'p1', color: 'yellow' });
+  const statPrompt = pausedStats.pendingPrompts[0];
+  const afterStats = applyAction(pausedStats, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: statPrompt.id,
+    selectedValue: 9,
+  });
+  const statsNotices = collectCompletedDogmaFailures(afterStats, new Set());
+  assert.equal(statsNotices.length, 1);
+  assert.equal(statsNotices[0].cardName, 'STATISTICS');
+  assert.equal(statsNotices[0].details[0].line, 'Bob: No cards of value [9] in score pile (0 transferred).');
+
+  // 1v1v1 delayed aggregation: Opp1 (Bob) has 0 towers (fails), Opp2 (Carol) has 2 cards with towers (prompts Carol).
+  // Failure must wait until activeDogma completes!
+  const threeP = createGame({
+    variant: '1v1v1',
+    playerNames: ['Alice', 'Bob', 'Carol'],
+    playerIsAI: [false, true, true],
+    seed: 6666,
+  });
+  threeP.phase = 'playing';
+  threeP.currentPlayerIndex = 0;
+  threeP.actionsRemaining = 2;
+  threeP.pendingPrompts = [];
+  threeP.players[0].board.purple.cards = [instantiateCard(getCardDefById('B035'), 'feud_3p')];
+  threeP.players[0].board.red.cards = [instantiateCard(getCardDefById('B001'), 'arch_3p')];
+  threeP.players[1].hand = [instantiateCard(getCardDefById('B007'), 'cloth_3p')]; // no tower -> fails
+  threeP.players[2].hand = [
+    instantiateCard(getCardDefById('B001'), 'c_tower1'),
+    instantiateCard(getCardDefById('B002'), 'c_tower2'),
+  ]; // prompts Carol!
+  const paused3p = applyAction(threeP, { type: 'dogma', playerId: 'p1', color: 'purple' });
+  assert.ok(paused3p.activeDogma !== null);
+  const emitted3p = new Set<string>();
+  assert.equal(collectCompletedDogmaFailures(paused3p, emitted3p).length, 0);
+
+  const carolPrompt = paused3p.pendingPrompts[0];
+  assert.equal(carolPrompt.kind, 'choose_cards');
+  assert.equal(carolPrompt.playerId, 'p3');
+  const resumed3p = applyAction(paused3p, {
+    type: 'answer_prompt',
+    playerId: 'p3',
+    promptId: carolPrompt.id,
+    selectedCardIds: [carolPrompt.candidates[0].instanceId],
+  });
+  assert.equal(resumed3p.activeDogma, null);
+  const final3pNotices = collectCompletedDogmaFailures(resumed3p, emitted3p);
+  assert.equal(final3pNotices.length, 1);
+  assert.equal(final3pNotices[0].details[0].line, 'Bob: No card with {{tower}} in hand.');
+
+  // Win condition check (Empiricism with < 20 bulbs) must NOT emit a failure notice.
+  const empState = createGame({
+    variant: '1v1',
+    playerNames: ['Alice', 'Bob'],
+    playerIsAI: [false, true],
+    seed: 7777,
+  });
+  empState.phase = 'playing';
+  empState.currentPlayerIndex = 0;
+  empState.actionsRemaining = 2;
+  empState.pendingPrompts = [];
+  empState.players[0].board.purple.cards = [instantiateCard(getCardDefById('B084'), 'emp_p1')];
+  let afterEmp = applyAction(empState, { type: 'dogma', playerId: 'p1', color: 'purple' });
+  const c1 = afterEmp.pendingPrompts[0];
+  afterEmp = applyAction(afterEmp, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: c1.id,
+    selectedColor: 'red',
+  });
+  const c2 = afterEmp.pendingPrompts[0];
+  afterEmp = applyAction(afterEmp, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: c2.id,
+    selectedColor: 'blue',
+  });
+  assert.equal(collectCompletedDogmaFailures(afterEmp, new Set()).length, 0);
+});
+
+test('chronicleDirection settings default to reverse and persist all three modes', () => {
+  assert.equal(DEFAULT_SETTINGS.chronicleDirection, 'reverse');
+
+  const store = new Map<string, string>();
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+    },
+  };
+  try {
+    for (const mode of ['chronological', 'reverse', 'turns_up_actions_down'] as ChronicleDirection[]) {
+      saveSettings({ ...DEFAULT_SETTINGS, chronicleDirection: mode });
+      assert.equal(loadSettings().chronicleDirection, mode);
+    }
+    store.set('innovation_4e_settings_v1', JSON.stringify({ chronicleDirection: 'bogus_mode' }));
+    assert.equal(loadSettings().chronicleDirection, 'reverse');
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
+});
+
+test('groupLogEntries orders turns and actions accurately across all three chronicleDirection modes', () => {
+  const entries: ActionLogEntry[] = [
+    { id: 't1_a1', turn: 1, actorId: 'p1', actorName: 'Alice', message: 'Action 1 — Alice draws a [1].' },
+    { id: 't1_a1_s1', parentLogId: 't1_a1', turn: 1, actorId: 'p1', actorName: 'Alice', message: 'Sub 1a' },
+    { id: 't1_a1_s2', parentLogId: 't1_a1', turn: 1, actorId: 'p1', actorName: 'Alice', message: 'Sub 1b' },
+    { id: 't1_a2', turn: 1, actorId: 'p1', actorName: 'Alice', message: 'Action 2 — Alice melds.' },
+    { id: 't2_a1', turn: 2, actorId: 'p2', actorName: 'Bob', message: 'Action 1 — Bob draws a [1].' },
+    { id: 't2_a2', turn: 2, actorId: 'p2', actorName: 'Bob', message: 'Action 2 — Bob achieves.' },
+  ];
+
+  const chrono = groupLogEntries(entries, 'chronological');
+  assert.deepEqual(chrono.map((t) => t.turn), [1, 2]);
+  assert.deepEqual(chrono[0].players[0].entries.map((i) => i.entry.id), ['t1_a1', 't1_a2']);
+  assert.deepEqual(chrono[0].players[0].entries[0].subEntries.map((s) => s.id), ['t1_a1_s1', 't1_a1_s2']);
+
+  const rev = groupLogEntries(entries, 'reverse');
+  assert.deepEqual(rev.map((t) => t.turn), [2, 1]);
+  assert.deepEqual(rev[0].players[0].entries.map((i) => i.entry.id), ['t2_a2', 't2_a1']);
+  assert.deepEqual(rev[1].players[0].entries.map((i) => i.entry.id), ['t1_a2', 't1_a1']);
+  assert.deepEqual(rev[1].players[0].entries[1].subEntries.map((s) => s.id), ['t1_a1_s2', 't1_a1_s1']);
+
+  const mixed = groupLogEntries(entries, 'turns_up_actions_down');
+  assert.deepEqual(mixed.map((t) => t.turn), [2, 1]);
+  assert.deepEqual(mixed[0].players[0].entries.map((i) => i.entry.id), ['t2_a1', 't2_a2']);
+  assert.deepEqual(mixed[1].players[0].entries.map((i) => i.entry.id), ['t1_a1', 't1_a2']);
+  assert.deepEqual(mixed[1].players[0].entries[0].subEntries.map((s) => s.id), ['t1_a1_s1', 't1_a1_s2']);
+});
+
+test('SPECIAL_ACHIEVEMENTS wording, dogma award card formatting, PlayerView, and notices work across all five specials', () => {
+  assert.equal(
+    SPECIAL_ACHIEVEMENTS.empire.description,
+    'Claim this special achievement at the end of any action if you have at least three icons on your board of each of these six types: {{tower}}, {{lightbulb}}, {{leaf}}, {{factory}}, {{clock}}, {{crown}}.'
+  );
+  assert.equal(
+    SPECIAL_ACHIEVEMENTS.wonder.description,
+    'Claim this special achievement at the end of any action if you have five colors splayed on your board, and each is splayed either right, up, or aslant.'
+  );
+  assert.equal(
+    SPECIAL_ACHIEVEMENTS.universe.description,
+    'Claim this special achievement at the end of any action if you have five top cards, and each is of value at least 8.'
+  );
+  assert.equal(
+    SPECIAL_ACHIEVEMENTS.monument.description,
+    'Claim this special achievement at the end of any action if you have at least four top cards with a DEMAND effect.'
+  );
+  assert.equal(
+    SPECIAL_ACHIEVEMENTS.world.description,
+    'Claim this special achievement at the end of any action if you have at least twelve {{clock}} on your board.'
+  );
+  assert.ok(
+    formatIconText(SPECIAL_ACHIEVEMENTS.empire.description, 'descriptors').includes(
+      'Tower, Lightbulb, Leaf, Factory, Clock, Crown'
+    )
+  );
+  assert.ok(
+    formatIconText(SPECIAL_ACHIEVEMENTS.empire.description, 'official').includes(
+      'Authority, Concept, Health, Industry, Efficiency, Prosperity'
+    )
+  );
+  assert.ok(formatIconText(SPECIAL_ACHIEVEMENTS.world.description, 'descriptors').includes('twelve Clock'));
+  assert.ok(formatIconText(SPECIAL_ACHIEVEMENTS.world.description, 'official').includes('twelve Efficiency'));
+
+  assert.equal(formatSpecialAwardCardName('MASONRY', 'monument'), 'Masonry');
+  assert.equal(formatSpecialAwardCardName('CONSTRUCTION', 'empire'), 'Construction');
+  assert.equal(formatSpecialAwardCardName('TRANSLATION', 'world'), 'Translation');
+  assert.equal(formatSpecialAwardCardName('INVENTION', 'wonder'), 'Invention');
+  assert.equal(formatSpecialAwardCardName('ASTRONOMY', 'universe'), 'Astronomy');
+
+  const before = makePlayingState(101);
+  const after = cloneGameState(before);
+  claimSpecialAchievement(after, 'p1', 'monument', { viaCardName: 'MASONRY' });
+  claimSpecialAchievement(after, 'p2', 'world');
+
+  const view = projectPlayerView(after, 'p1');
+  const p1Mon = view.players[0].achievementBacks.find((a) => a.specialId === 'monument');
+  const p2World = view.players[1].achievementBacks.find((a) => a.specialId === 'world');
+  assert.equal(p1Mon?.viaCardName, 'MASONRY');
+  assert.equal(p2World?.viaCardName, undefined);
+
+  const sorted = getSortedSpecialAchievements(
+    after.availableSpecialAchievements,
+    view.players,
+    after.specialAchievementStatus
+  );
+  assert.equal(sorted.find((r) => r.def.id === 'monument')?.viaCardName, 'Masonry');
+  assert.equal(sorted.find((r) => r.def.id === 'world')?.viaCardName, null);
+
+  const notices = collectAchievementNotices(before, after, true);
+  assert.equal(notices.find((n) => n.playerName === 'Alice')?.viaCardName, 'Masonry');
+  assert.equal(notices.find((n) => n.playerName === 'Bob')?.viaCardName, undefined);
+});
+
+test('getCurrentActionLabel, actionLabel tags, and duplicate lastTurnActionsByPlayer highlights track Action 1 and Action 2', () => {
+  const s = createGame({
+    variant: '1v1',
+    controlMode: 'vs_ai',
+    playerNames: ['Alice', 'Bob'],
+    seed: 202,
+  });
+  const sSetup1 = applyAction(s, {
+    type: 'setup_meld',
+    playerId: 'p1',
+    cardInstanceId: s.players[0].hand[0].instanceId,
+  });
+  const sTurn1 = applyAction(sSetup1, {
+    type: 'setup_meld',
+    playerId: 'p2',
+    cardInstanceId: sSetup1.players[1].hand[0].instanceId,
+  });
+  // Turn 1 of 1v1 is 1-action turn -> Action 1.
+  assert.equal(sTurn1.actionsTotalThisTurn, 1);
+  assert.equal(getCurrentActionLabel(sTurn1), 'Action 1');
+
+  // Switch to a standard 2-action turn for Action 1 vs Action 2 checks.
+  const turn2Start = cloneGameState(sTurn1);
+  turn2Start.currentPlayerIndex = 0;
+  turn2Start.actionsRemaining = 2;
+  turn2Start.actionsTotalThisTurn = 2;
+  turn2Start.lastTurnActionsByPlayer = {};
+  assert.equal(getCurrentActionLabel(turn2Start), 'Action 1');
+
+  const afterDraw1 = applyAction(turn2Start, { type: 'draw', playerId: 'p1' });
+  assert.equal(afterDraw1.actionsRemaining, 1);
+  assert.equal(getCurrentActionLabel(afterDraw1), 'Action 2');
+
+  const afterDraw2 = applyAction(afterDraw1, { type: 'draw', playerId: 'p1' });
+  assert.deepEqual(
+    afterDraw2.lastTurnActionsByPlayer?.p1,
+    [{ kind: 'draw' }, { kind: 'draw' }]
+  );
+  // Turn passed to p2; p2's highlights reset cleanly while p1 retains 2x draw highlight until p1's next turn.
+  assert.deepEqual(afterDraw2.lastTurnActionsByPlayer?.p2, []);
+
+  // Verify 2x meld on the same stack color records two identical meld highlights, and Action 2 dogma failures/repeat draws get 'Action 2'.
+  const repeatState = makePlayingState(303);
+  repeatState.actionsTotalThisTurn = 2;
+  repeatState.actionsRemaining = 2;
+  const aliceRed1 = instantiateCard(getCardDefById('B001'), 'r_meld_1');
+  const aliceRed2 = instantiateCard(getCardDefById('B003'), 'r_meld_2');
+  repeatState.players[0].hand = [aliceRed1, aliceRed2];
+  const afterMeld1 = applyAction(repeatState, {
+    type: 'meld',
+    playerId: 'p1',
+    cardInstanceId: aliceRed1.instanceId,
+  });
+  const afterMeld2 = applyAction(afterMeld1, {
+    type: 'meld',
+    playerId: 'p1',
+    cardInstanceId: aliceRed2.instanceId,
+  });
+  assert.deepEqual(afterMeld2.lastTurnActionsByPlayer?.p1, [
+    { kind: 'meld', color: 'red' },
+    { kind: 'meld', color: 'red' },
+  ]);
+
+  // Action 2 failure & repeat draw actionLabel verification:
+  const dogmaTurn = makePlayingState(404);
+  dogmaTurn.actionsTotalThisTurn = 2;
+  dogmaTurn.actionsRemaining = 2;
+  dogmaTurn.players[0].board.red.cards = [instantiateCard(getCardDefById('B002'), 'mw_top')];
+  dogmaTurn.players[0].board.red.splay = 'none';
+  // Perform Action 1 (draw), leaving Action 2 for Dogma.
+  const action2Ready = applyAction(dogmaTurn, { type: 'draw', playerId: 'p1' });
+  assert.equal(getCurrentActionLabel(action2Ready), 'Action 2');
+  // Put a tower card on top of Age 1 deck so Metalworking repeats and draws a non-tower card second.
+  action2Ready.decks[1].unshift(instantiateCard(getCardDefById('B004'), 'ag_stop'));
+  action2Ready.decks[1].unshift(instantiateCard(getCardDefById('B001'), 'arch_hit'));
+  const afterAction2Mw = applyAction(action2Ready, { type: 'dogma', playerId: 'p1', color: 'red' });
+  assert.ok((afterAction2Mw.repeatDrawEvents?.length ?? 0) >= 2);
+  assert.ok(afterAction2Mw.repeatDrawEvents?.every((ev) => ev.actionLabel === 'Action 2'));
+
+  // Failure notice on Action 1 vs Action 2:
+  const failTurn = makePlayingState(505);
+  failTurn.actionsTotalThisTurn = 2;
+  failTurn.actionsRemaining = 2;
+  failTurn.players[0].board.red.cards = [instantiateCard(getCardDefById('B002'), 'mw_fail')];
+  failTurn.players[0].board.red.splay = 'none';
+  failTurn.players[0].board.purple.cards = [];
+  // Force empty Age 1 and Age 2+ decks? Use Archery B001 against Bob with empty hand & board so opponent gets empty hand notice, OR use Masonry with no towers in hand!
+  failTurn.players[0].board.yellow.cards = [instantiateCard(getCardDefById('B006'), 'mas_fail')];
+  failTurn.players[0].board.yellow.splay = 'none';
+  failTurn.players[0].hand = [];
+  failTurn.players[1].board.red.cards = [];
+  failTurn.players[1].board.yellow.cards = [];
+  const afterFailAct1 = applyAction(failTurn, { type: 'dogma', playerId: 'p1', color: 'yellow' });
+  const failures = collectCompletedDogmaFailures(afterFailAct1, new Set());
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0].actionLabel, 'Action 1');
+});
+
+test('Dogma order: dogma actions (including Masonry Monument) -> sharing free draw -> multiple end-of-action special achievements', () => {
+  const s = makePlayingState(606);
+  s.actionsTotalThisTurn = 2;
+  s.actionsRemaining = 2;
+  s.manualEndTurn = true;
+  s.players[0].achievements = [];
+  s.players[0].hand = []; // Ensures Masonry Ability 1 records a dogma notice for Alice and needs no prompt for Alice.
+
+  // Alice board:
+  // - Yellow (right): [Agriculture, Masonry] -> Masonry top has 3 towers; Agriculture has 0 towers.
+  // - Red (up, 3 cards exact for Monument!): [Flight, Mobility, Fission] -> 5 clocks.
+  // - Blue (up): [Quantum Theory, Bioengineering, Rocketry] -> 7 clocks (5 + 7 = 12 clocks).
+  // - Green (right): [Sailing, Databases] -> 3 more clocks (total 15 clocks >= 12 for World).
+  // - Purple (right): [City States, A.I] -> all 5 colors splayed right/up -> Wonder!
+  s.players[0].board = {
+    red: {
+      color: 'red',
+      cards: [
+        instantiateCard(getCardDefById('B076'), 'a_r1'),
+        instantiateCard(getCardDefById('B077'), 'a_r2'),
+        instantiateCard(getCardDefById('B087'), 'a_r3'),
+      ],
+      splay: 'up',
+    },
+    yellow: {
+      color: 'yellow',
+      cards: [
+        instantiateCard(getCardDefById('B004'), 'a_y1'),
+        instantiateCard(getCardDefById('B006'), 'a_y2'),
+      ],
+      splay: 'right',
+    },
+    green: {
+      color: 'green',
+      cards: [
+        instantiateCard(getCardDefById('B008'), 'a_g1'),
+        instantiateCard(getCardDefById('B100'), 'a_g2'),
+      ],
+      splay: 'right',
+    },
+    blue: {
+      color: 'blue',
+      cards: [
+        instantiateCard(getCardDefById('B082'), 'a_b1'),
+        instantiateCard(getCardDefById('B102'), 'a_b2'),
+        instantiateCard(getCardDefById('B083'), 'a_b3'),
+      ],
+      splay: 'up',
+    },
+    purple: {
+      color: 'purple',
+      cards: [
+        instantiateCard(getCardDefById('B013'), 'a_p1'),
+        instantiateCard(getCardDefById('B104'), 'a_p2'),
+      ],
+      splay: 'right',
+    },
+  };
+
+  // Bob board has >= 5 towers (Metalworking 3 + Domestication 2 = 5 towers >= Alice's towers) so Bob shares Masonry,
+  // and holds Archery (has tower) in hand so sharing melds it and triggers Alice's sharing free draw bonus.
+  const bHandTower = instantiateCard(getCardDefById('B001'), 'b_hand_tower');
+  s.players[1].board.red = { color: 'red', cards: [instantiateCard(getCardDefById('B002'), 'b_r1')], splay: 'none' };
+  s.players[1].board.yellow = { color: 'yellow', cards: [instantiateCard(getCardDefById('B005'), 'b_y1')], splay: 'none' };
+  s.players[1].hand = [bHandTower];
+  s.players[1].achievements = [];
+
+  const logStart = s.log.length;
+  const handStart = s.players[0].hand.length;
+
+  let afterDogma = applyAction(s, { type: 'dogma', playerId: 'p1', color: 'yellow' });
+  assert.equal(afterDogma.pendingPrompts.length, 1);
+  const bobPrompt = afterDogma.pendingPrompts[0];
+  assert.equal(bobPrompt.playerId, 'p2');
+  assert.equal(bobPrompt.kind, 'choose_cards');
+
+  // Bob melds Archery while sharing Ability 1 -> triggers Sharing Free Draw, while Ability 2 awards Monument to Alice,
+  // and end-of-action checks award both World and Wonder in the same action.
+  afterDogma = applyAction(afterDogma, {
+    type: 'answer_prompt',
+    playerId: 'p2',
+    promptId: bobPrompt.id,
+    selectedCardIds: [bHandTower.instanceId],
+  });
+  assert.equal(afterDogma.pendingPrompts.length, 0);
+
+  // Sharing bonus free draw gave Alice 1 card.
+  assert.equal(afterDogma.players[0].hand.length, handStart + 1);
+
+  const aliceSpecials = afterDogma.players[0].achievements.filter((a) => a.kind === 'special');
+  assert.deepEqual(
+    aliceSpecials.map((a) => a.specialId).sort(),
+    ['monument', 'wonder', 'world']
+  );
+  assert.equal(aliceSpecials.find((a) => a.specialId === 'monument')?.viaCardName, 'MASONRY');
+  assert.equal(aliceSpecials.find((a) => a.specialId === 'world')?.viaCardName, undefined);
+  assert.equal(aliceSpecials.find((a) => a.specialId === 'wonder')?.viaCardName, undefined);
+
+  const actionLogs = afterDogma.log.slice(logStart);
+  const monLogIdx = actionLogs.findIndex((e) => e.message.includes('Claimed Special Achievement: Monument (via MASONRY)'));
+  const shareLogIdx = actionLogs.findIndex((e) => e.message.includes('(sharing bonus)'));
+  const worldLogIdx = actionLogs.findIndex((e) => e.message.includes('Claimed Special Achievement: World'));
+  const wonderLogIdx = actionLogs.findIndex((e) => e.message.includes('Claimed Special Achievement: Wonder'));
+  assert.ok(monLogIdx >= 0 && shareLogIdx >= 0 && worldLogIdx >= 0 && wonderLogIdx >= 0);
+  assert.ok(monLogIdx < shareLogIdx, 'Dogma-awarded Monument must execute before Sharing free draw');
+  assert.ok(shareLogIdx < worldLogIdx && shareLogIdx < wonderLogIdx, 'End-of-action special achievements must trigger after Sharing free draw');
+
+  const notices = collectAchievementNotices(s, afterDogma, true);
+  assert.equal(notices.length, 3);
+  assert.ok(notices.every((n) => n.actionLabel === 'Action 1'));
+  assert.equal(notices.find((n) => n.title.includes('Monument'))?.viaCardName, 'Masonry');
+  assert.equal(notices.find((n) => n.title.includes('World'))?.viaCardName, undefined);
+  assert.equal(notices.find((n) => n.title.includes('Wonder'))?.viaCardName, undefined);
 });

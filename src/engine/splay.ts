@@ -128,7 +128,7 @@ export function getVisibleIconCounts(board: PlayerBoard): Record<FunctionalIcon,
 export function createEmptyIconCounts(): Record<FunctionalIcon, number> {
   return {
     tower: 0,
-    coin: 0,
+    crown: 0,
     leaf: 0,
     lightbulb: 0,
     factory: 0,

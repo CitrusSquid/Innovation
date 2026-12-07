@@ -309,7 +309,9 @@
   }
 
   [role="dialog"][aria-modal="true"],
-  [role="dialog"][aria-modal="true"] * {
+  [role="dialog"][aria-modal="true"] .overflow-y-auto,
+  [role="dialog"][aria-modal="true"] .overflow-x-auto,
+  [role="dialog"][aria-modal="true"] .overflow-auto {
     overscroll-behavior: contain;
   }
 

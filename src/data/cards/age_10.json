@@ -46,7 +46,7 @@
           "index": 2,
           "icon": "factory",
           "isDemand": false,
-          "text": "Draw and meld a [10]. If it has factory or clock, self-execute it."
+          "text": "Draw and meld a [10]. If it has {{factory}} or {{clock}}, self-execute it."
         }
       ]
     },
@@ -67,13 +67,13 @@
           "index": 1,
           "icon": "factory",
           "isDemand": true,
-          "text": "I DEMAND you return a top card with leaf from your board!"
+          "text": "I DEMAND you return a top card with {{leaf}} from your board!"
         },
         {
           "index": 2,
           "icon": "factory",
           "isDemand": false,
-          "text": "Draw and meld an [11]. If no player has more leaf than factory on their board, the single player with the most points wins."
+          "text": "Draw and meld an [11]. If no player has more {{leaf}} than {{factory}} on their board, the single player with the most points wins."
         }
       ]
     },
@@ -133,20 +133,20 @@
       "color": "green",
       "icons": {
         "tl": "hexagon",
-        "bl": "coin",
+        "bl": "crown",
         "bc": "persona",
-        "br": "coin"
+        "br": "crown"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
           "text": "If you have at least twice as many achievements as each opponent, you win."
         },
         {
           "index": 2,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
           "text": "Self-execute any top card other than Self Service on your board."
         }
@@ -169,13 +169,13 @@
           "index": 1,
           "icon": "clock",
           "isDemand": false,
-          "text": "Score a top card with leaf on any opponent's board."
+          "text": "Score a top card with {{leaf}} on any opponent's board."
         },
         {
           "index": 2,
           "icon": "clock",
           "isDemand": false,
-          "text": "If any player has fewer than two leaf on their board, the single player with the most leaf on their board wins."
+          "text": "If any player has fewer than two {{leaf}} on their board, the single player with the most {{leaf}} on their board wins."
         }
       ]
     },

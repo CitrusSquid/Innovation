@@ -9,21 +9,21 @@
       "name": "COMBUSTION",
       "color": "red",
       "icons": {
-        "tl": "coin",
-        "bl": "coin",
+        "tl": "crown",
+        "bl": "crown",
         "bc": "factory",
         "br": "hexagon"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": true,
-          "text": "I DEMAND you transfer one card from your score pile to my score pile for every color with coin on my board!"
+          "text": "I DEMAND you transfer one card from your score pile to my score pile for every color with {{crown}} on my board!"
         },
         {
           "index": 2,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
           "text": "Return your bottom red card."
         }
@@ -60,7 +60,7 @@
         "tl": "hexagon",
         "bl": "leaf",
         "bc": "leaf",
-        "br": "coin"
+        "br": "crown"
       },
       "abilities": [
         {
@@ -111,15 +111,15 @@
       "name": "BICYCLE",
       "color": "green",
       "icons": {
-        "tl": "coin",
-        "bl": "coin",
+        "tl": "crown",
+        "bl": "crown",
         "bc": "clock",
         "br": "hexagon"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
           "text": "You may exchange all cards in your hand with all cards in your score pile."
         }
@@ -142,7 +142,7 @@
           "index": 1,
           "icon": "factory",
           "isDemand": false,
-          "text": "Return your top card of each color without factory, then draw an [8] for each card you return."
+          "text": "Return your top card of each color without {{factory}}, then draw an [8] for each card you return."
         }
       ]
     },

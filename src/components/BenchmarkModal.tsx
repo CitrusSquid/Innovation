@@ -1,6 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, Copy, HelpCircle, Play, Save, Square } from 'lucide-react';
-import { ALL_AGES, ALL_COLORS, SPECIAL_ACHIEVEMENTS } from '../engine/constants';
+import {
+  ALL_AGES,
+  ALL_COLORS,
+  ALL_FUNCTIONAL_ICONS,
+  SPECIAL_ACHIEVEMENTS,
+} from '../engine/constants';
 import { computeScoreTotal } from '../engine/keywords';
 import { generateRandomSeed } from '../engine/rng';
 import { getVisibleIconCounts } from '../engine/splay';
@@ -20,7 +25,7 @@ import {
 import type { CardInstance, ColorStack, GameVariant } from '../engine/types';
 import { downloadTextFile } from '../utils/offlineExport';
 import { ColorStackView } from './CardView';
-import { COLOR_THEMES, ColorShapeMark } from './IconGlyph';
+import { COLOR_THEMES, ColorShapeMark, IconGlyph } from './IconGlyph';
 import { CardInspectorModal } from './Modals';
 import { useIconNaming } from '../contexts/IconNamingContext';
 
@@ -38,7 +43,7 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
   weightsVersion,
   onClose,
 }) => {
-  const { useOfficialIconNames, iconLabels } = useIconNaming();
+  const { iconLabels } = useIconNaming();
   const [variant, setVariant] = useState<GameVariant>('1v1');
   const [matchCount, setMatchCount] = useState<number>(10);
   const [showDifficultyHelp, setShowDifficultyHelp] = useState(false);
@@ -596,12 +601,16 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10.5px] font-mono-num text-t-text-sub">
-                      <span>{iconLabels.tower} {visibleIcons.tower}</span>
-                      <span>{useOfficialIconNames ? iconLabels.coin : 'Crown'} {visibleIcons.coin}</span>
-                      <span>{iconLabels.leaf} {visibleIcons.leaf}</span>
-                      <span>{useOfficialIconNames ? iconLabels.lightbulb : 'Bulb'} {visibleIcons.lightbulb}</span>
-                      <span>{useOfficialIconNames ? iconLabels.factory : 'Fact'} {visibleIcons.factory}</span>
-                      <span>{iconLabels.clock} {visibleIcons.clock}</span>
+                      {ALL_FUNCTIONAL_ICONS.map((ic) => (
+                        <span
+                          key={ic}
+                          title={`${iconLabels[ic]}: ${visibleIcons[ic]}`}
+                          className="inline-flex items-center gap-1"
+                        >
+                          <IconGlyph slot={ic} size={14} />
+                          <span>{visibleIcons[ic]}</span>
+                        </span>
+                      ))}
                     </div>
 
                     {/* 5 Color Stacks (clickable to inspect full stack) */}

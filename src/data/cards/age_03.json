@@ -19,7 +19,7 @@
           "index": 1,
           "icon": "tower",
           "isDemand": true,
-          "text": "I DEMAND you transfer a top card with tower of each color from your board to my score pile!"
+          "text": "I DEMAND you transfer a top card with {{tower}} of each color from your board to my score pile!"
         },
         {
           "index": 2,
@@ -36,17 +36,17 @@
       "name": "OPTICS",
       "color": "red",
       "icons": {
-        "tl": "coin",
-        "bl": "coin",
-        "bc": "coin",
+        "tl": "crown",
+        "bl": "crown",
+        "bc": "crown",
         "br": "hexagon"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
-          "text": "Draw and meld a [3]. If it has coin, draw and score a [4]. Otherwise, transfer a card from your score pile to the score pile of an opponent with fewer points than you."
+          "text": "Draw and meld a [3]. If it has {{crown}}, draw and score a [4]. Otherwise, transfer a card from your score pile to the score pile of an opponent with fewer points than you."
         }
       ]
     },
@@ -73,7 +73,7 @@
           "index": 2,
           "icon": "leaf",
           "isDemand": false,
-          "text": "Score a card from your hand with tower."
+          "text": "Score a card from your hand with {{tower}}."
         },
         {
           "index": 3,
@@ -90,7 +90,7 @@
       "name": "MEDICINE",
       "color": "yellow",
       "icons": {
-        "tl": "coin",
+        "tl": "crown",
         "bl": "leaf",
         "bc": "leaf",
         "br": "hexagon"
@@ -118,16 +118,16 @@
       "color": "green",
       "icons": {
         "tl": "hexagon",
-        "bl": "coin",
-        "bc": "coin",
+        "bl": "crown",
+        "bc": "crown",
         "br": "leaf"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": true,
-          "text": "I DEMAND you transfer a top non-green card with leaf from your board to my board, and then meld a top card without leaf from my board!"
+          "text": "I DEMAND you transfer a top non-green card with {{leaf}} from your board to my board, and then meld a top card without {{leaf}} from my board!"
         }
       ]
     },
@@ -141,7 +141,7 @@
         "tl": "hexagon",
         "bl": "lightbulb",
         "bc": "lightbulb",
-        "br": "coin"
+        "br": "crown"
       },
       "abilities": [
         {
@@ -154,7 +154,7 @@
           "index": 2,
           "icon": "lightbulb",
           "isDemand": false,
-          "text": "Score a top card with leaf from your board. If you do, draw a [4] for every color you have splayed left."
+          "text": "Score a top card with {{leaf}} from your board. If you do, draw a [4] for every color you have splayed left."
         }
       ]
     },
@@ -175,7 +175,7 @@
           "index": 1,
           "icon": "tower",
           "isDemand": false,
-          "text": "Draw and reveal a [4] for every color on your board with tower. If any of the drawn cards are red, return all cards from your hand."
+          "text": "Draw and reveal a [4] for every color on your board with {{tower}}. If any of the drawn cards are red, return all cards from your hand."
         },
         {
           "index": 2,
@@ -193,22 +193,22 @@
       "color": "blue",
       "icons": {
         "tl": "hexagon",
-        "bl": "coin",
-        "bc": "coin",
-        "br": "coin"
+        "bl": "crown",
+        "bc": "crown",
+        "br": "crown"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
           "text": "You may meld all cards in your score pile."
         },
         {
           "index": 2,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
-          "text": "If each top card on your board has coin, claim the World achievement."
+          "text": "If each top card on your board has {{crown}}, claim the World achievement."
         }
       ]
     },
@@ -250,7 +250,7 @@
           "index": 1,
           "icon": "tower",
           "isDemand": true,
-          "text": "I DEMAND you transfer a card with tower from your hand to my hand! If you do, junk all available special achievements!"
+          "text": "I DEMAND you transfer a card with {{tower}} from your hand to my hand! If you do, junk all available special achievements!"
         },
         {
           "index": 2,

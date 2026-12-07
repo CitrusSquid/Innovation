@@ -1,6 +1,13 @@
+import { ALL_AGES, ALL_COLORS } from './constants';
 import { getAllSpecialAchievementStatuses } from './keywords';
 import type { CanonicalAIBackend } from './tdWeights';
-import type { GameState } from './types';
+import type {
+  CardInstance,
+  FunctionalIcon,
+  GameState,
+  IconSlot,
+  PendingPrompt,
+} from './types';
 
 const AUTO_SAVE_KEY = 'innovation_4e_autosave_v1';
 const SLOTS_KEY = 'innovation_4e_saveslots_v1';
@@ -41,6 +48,105 @@ export function serializeGameState(state: GameState): string {
   return JSON.stringify(state);
 }
 
+function normalizeLegacyIconSlot<T extends string>(icon: T): T {
+  return (icon === 'coin' ? 'crown' : icon) as T;
+}
+
+function normalizeLegacyCardInstance(card: CardInstance | undefined): void {
+  if (!card || typeof card !== 'object') return;
+  if (card.featuredIcon) {
+    card.featuredIcon = normalizeLegacyIconSlot(card.featuredIcon) as FunctionalIcon;
+  }
+  if (card.icons) {
+    for (const slot of ['tl', 'bl', 'bc', 'br'] as const) {
+      if (card.icons[slot]) {
+        card.icons[slot] = normalizeLegacyIconSlot(card.icons[slot]) as IconSlot;
+      }
+    }
+  }
+  if (Array.isArray(card.abilities)) {
+    for (const ab of card.abilities) {
+      if (ab?.icon) {
+        ab.icon = normalizeLegacyIconSlot(ab.icon) as FunctionalIcon;
+      }
+    }
+  }
+}
+
+function normalizeLegacyPrompt(prompt: PendingPrompt | undefined): void {
+  if (!prompt || typeof prompt !== 'object') return;
+  if ('candidates' in prompt && Array.isArray(prompt.candidates)) {
+    for (const c of prompt.candidates) normalizeLegacyCardInstance(c);
+  }
+  if ('secondaryCandidates' in prompt && Array.isArray(prompt.secondaryCandidates)) {
+    for (const c of prompt.secondaryCandidates) normalizeLegacyCardInstance(c);
+  }
+}
+
+function migrateLegacyCoinIcons(state: GameState): void {
+  for (const age of ALL_AGES) {
+    const deck = state.decks?.[age];
+    if (Array.isArray(deck)) {
+      for (const c of deck) normalizeLegacyCardInstance(c);
+    }
+  }
+  if (Array.isArray(state.standardAchievements)) {
+    for (const ach of state.standardAchievements) {
+      if (ach && typeof ach === 'object' && 'card' in ach) {
+        normalizeLegacyCardInstance((ach as { card?: CardInstance }).card);
+      }
+    }
+  }
+  if (Array.isArray(state.junk)) {
+    for (const c of state.junk) normalizeLegacyCardInstance(c);
+  }
+  for (const player of state.players ?? []) {
+    if (Array.isArray(player.hand)) {
+      for (const c of player.hand) normalizeLegacyCardInstance(c);
+    }
+    if (Array.isArray(player.scorePile)) {
+      for (const c of player.scorePile) normalizeLegacyCardInstance(c);
+    }
+    for (const color of ALL_COLORS) {
+      const cards = player.board?.[color]?.cards;
+      if (Array.isArray(cards)) {
+        for (const c of cards) normalizeLegacyCardInstance(c);
+      }
+    }
+    if (Array.isArray(player.achievements)) {
+      for (const ach of player.achievements) {
+        if (ach && typeof ach === 'object' && 'card' in ach) {
+          normalizeLegacyCardInstance((ach as { card?: CardInstance }).card);
+        }
+      }
+    }
+  }
+  if (state.activeDogma) {
+    if (state.activeDogma.featuredIcon) {
+      state.activeDogma.featuredIcon = normalizeLegacyIconSlot(
+        state.activeDogma.featuredIcon
+      ) as FunctionalIcon;
+    }
+    for (const step of state.activeDogma.steps ?? []) {
+      if (step && typeof step === 'object' && 'ability' in step) {
+        const ability = (step as { ability?: { icon?: FunctionalIcon } }).ability;
+        if (ability?.icon) {
+          ability.icon = normalizeLegacyIconSlot(ability.icon) as FunctionalIcon;
+        }
+      }
+    }
+  }
+  for (const p of state.pendingPrompts ?? []) {
+    normalizeLegacyPrompt(p);
+  }
+  for (const ev of state.selfExecuteEvents ?? []) {
+    normalizeLegacyCardInstance(ev.card);
+  }
+  for (const ev of state.repeatDrawEvents ?? []) {
+    normalizeLegacyCardInstance(ev.card);
+  }
+}
+
 export function deserializeGameState(raw: string): GameState {
   const parsed = JSON.parse(raw) as Partial<GameState>;
   if (
@@ -54,6 +160,7 @@ export function deserializeGameState(raw: string): GameState {
     throw new Error('Invalid Innovation save state JSON.');
   }
   const state = parsed as GameState;
+  migrateLegacyCoinIcons(state);
   if (!state.specialAchievementStatus) {
     state.specialAchievementStatus = getAllSpecialAchievementStatuses(state);
   }

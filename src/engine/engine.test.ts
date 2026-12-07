@@ -284,7 +284,7 @@ test('splaying exposes exact 4th-edition icon slots (including aslant) and reset
   const p1 = state.players[0];
   const bottom = makeTestCard('T_BOT', 1, 'blue', 'Bottom', {
     tl: 'tower',
-    bl: 'coin',
+    bl: 'crown',
     bc: 'leaf',
     br: 'clock',
   });
@@ -313,27 +313,27 @@ test('splaying exposes exact 4th-edition icon slots (including aslant) and reset
   assert.equal(icons.clock, 1);
   assert.equal(icons.tower, 0);
 
-  // Right exposes TL, BL (tower, coin)
+  // Right exposes TL, BL (tower, crown)
   assert.equal(splayPlayerColor(state, p1.id, 'blue', 'right'), true);
   icons = getVisibleIconCounts(p1.board);
   assert.equal(icons.tower, 1);
-  assert.equal(icons.coin, 1);
+  assert.equal(icons.crown, 1);
   assert.equal(icons.leaf, 0);
   assert.equal(icons.clock, 0);
 
-  // Up exposes BL, BC, BR (coin, leaf, clock)
+  // Up exposes BL, BC, BR (crown, leaf, clock)
   assert.equal(splayPlayerColor(state, p1.id, 'blue', 'up'), true);
   icons = getVisibleIconCounts(p1.board);
   assert.equal(icons.tower, 0);
-  assert.equal(icons.coin, 1);
+  assert.equal(icons.crown, 1);
   assert.equal(icons.leaf, 1);
   assert.equal(icons.clock, 1);
 
-  // Aslant exposes all 4 slots (tower, coin, leaf, clock)
+  // Aslant exposes all 4 slots (tower, crown, leaf, clock)
   assert.equal(splayPlayerColor(state, p1.id, 'blue', 'aslant'), true);
   icons = getVisibleIconCounts(p1.board);
   assert.equal(icons.tower, 1);
-  assert.equal(icons.coin, 1);
+  assert.equal(icons.crown, 1);
   assert.equal(icons.leaf, 1);
   assert.equal(icons.clock, 1);
   assert.equal(icons.persona, 2);
@@ -835,7 +835,7 @@ test('card database includes all 115 Base cards (Ages 1-11) with corrected icons
   assert.deepEqual(byIdMap.get('B002')?.icons, { tl: 'tower', bl: 'tower', bc: 'hexagon', br: 'tower' });
   assert.deepEqual(byIdMap.get('B004')?.icons, { tl: 'hexagon', bl: 'leaf', bc: 'leaf', br: 'leaf' });
   assert.deepEqual(byIdMap.get('B009')?.icons, { tl: 'hexagon', bl: 'tower', bc: 'tower', br: 'tower' });
-  assert.deepEqual(byIdMap.get('B020')?.icons, { tl: 'leaf', bl: 'coin', bc: 'hexagon', br: 'coin' });
+  assert.deepEqual(byIdMap.get('B020')?.icons, { tl: 'leaf', bl: 'crown', bc: 'hexagon', br: 'crown' });
 
   for (const card of BASE_CARD_DATABASE) {
     assert.equal(card.isPlaceholder, false);
@@ -1465,8 +1465,8 @@ test('shouldInvalidateFairUndo permits solo non-revealing moves and invalidates 
   const oars = instantiateCard(BASE_CARD_DATABASE.find((c) => c.id === 'B003')!, 'b_oars');
   state.players[0].board.red = { color: 'red', cards: [oars], splay: 'none' };
   state.players[1].board.red = { color: 'red', cards: [], splay: 'none' };
-  const coinDef = BASE_CARD_DATABASE.find((c) => c.age === 1 && Object.values(c.icons).includes('coin'))!;
-  state.players[1].hand = [instantiateCard(coinDef, 'p2_c_a'), instantiateCard(coinDef, 'p2_c_b')];
+  const crownDef = BASE_CARD_DATABASE.find((c) => c.age === 1 && Object.values(c.icons).includes('crown'))!;
+  state.players[1].hand = [instantiateCard(crownDef, 'p2_c_a'), instantiateCard(crownDef, 'p2_c_b')];
   const dogmaAction = { type: 'dogma' as const, playerId: 'p1', color: 'red' as const };
   const afterOars = applyAction(state, dogmaAction);
   assert.equal(shouldInvalidateFairUndo(state, afterOars, dogmaAction), true);

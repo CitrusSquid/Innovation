@@ -1,24 +1,38 @@
 import React, { useState } from 'react';
 import { Award, Eye, Search, TrendingUp } from 'lucide-react';
 import type { MatchChronologyEvent } from '../engine/types';
-import { useIconNaming } from '../contexts/IconNamingContext';
+import { FormattedIconText } from '../contexts/IconNamingContext';
 
 export const PrivacyCurtain: React.FC<{
   playerName: string;
   phaseLabel: string;
+  teamLabel?: string;
+  detailLabel?: string;
   onReveal: () => void;
-}> = ({ playerName, phaseLabel, onReveal }) => (
+}> = ({ playerName, phaseLabel, teamLabel, detailLabel, onReveal }) => (
   <div
-    className="fixed inset-0 z-40 bg-t-table flex flex-col items-center justify-center p-6 text-center"
+    className="fixed inset-0 z-[70] bg-t-table flex flex-col items-center justify-center p-6 text-center"
     role="dialog"
     aria-modal="true"
     aria-label={`Pass device to ${playerName}`}
   >
     <div className="max-w-sm w-full rounded-2xl bg-t-panel border border-t-border/25 p-6 shadow-2xl space-y-5">
-      <div className="text-xs uppercase tracking-wider text-t-text-sub">{phaseLabel}</div>
-      <h2 className="font-display text-2xl font-bold text-t-text">
-        Pass Device to {playerName}
-      </h2>
+      <div className="space-y-1.5">
+        <div className="text-xs uppercase tracking-wider text-t-text-sub">{phaseLabel}</div>
+        {teamLabel && (
+          <div className="inline-flex items-center rounded-md border border-t-accent/40 bg-t-accent-surface px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-t-highlight">
+            {teamLabel}
+          </div>
+        )}
+      </div>
+      <div className="space-y-2">
+        <h2 className="font-display text-2xl font-bold text-t-text">
+          Pass Device to {playerName}
+        </h2>
+        {detailLabel && (
+          <p className="text-xs text-t-text-muted leading-relaxed">{detailLabel}</p>
+        )}
+      </div>
       <button
         type="button"
         onClick={onReveal}
@@ -62,7 +76,6 @@ export const VictoryModal: React.FC<{
   onPlayAgain,
   onReturnTitle,
 }) => {
-  const { formatText } = useIconNaming();
   const [showChronicle, setShowChronicle] = useState(false);
 
   return (
@@ -79,7 +92,9 @@ export const VictoryModal: React.FC<{
               <div className="text-t-highlight">Victory · {reason.replace('_', ' ')}</div>
               <div className="font-mono-num text-t-text-sub">{totalTurns} Turns</div>
             </div>
-            <h2 className="font-display text-2xl font-bold mt-1 text-balance">{formatText(summary)}</h2>
+            <h2 className="font-display text-2xl font-bold mt-1 text-balance">
+              <FormattedIconText text={summary} />
+            </h2>
           </div>
           {onInspectBoard && (
             <button
@@ -140,12 +155,13 @@ export const VictoryModal: React.FC<{
                         <TrendingUp className="w-3.5 h-3.5 shrink-0" />
                       )}
                       <span>
-                        {(() => {
-                          const label = formatText(ev.label);
-                          return label.startsWith(ev.playerName)
-                            ? label
-                            : `${ev.playerName} · ${label}`;
-                        })()}
+                        <FormattedIconText
+                          text={
+                            ev.label.startsWith(ev.playerName)
+                              ? ev.label
+                              : `${ev.playerName} · ${ev.label}`
+                          }
+                        />
                       </span>
                     </span>
                     <span className="font-mono-num text-[11px] text-t-text-sub shrink-0">

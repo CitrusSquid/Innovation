@@ -128,8 +128,14 @@ export function cloneGameState(state: GameState): GameState {
             })),
           }
         : {}),
+      ...(state.dogmaFailureEvents
+        ? { dogmaFailureEvents: state.dogmaFailureEvents.map((ev) => ({ ...ev })) }
+        : {}),
       ...(state.achievementPopupSeqs
         ? { achievementPopupSeqs: { ...state.achievementPopupSeqs } }
+        : {}),
+      ...(state.achievementActionLabels
+        ? { achievementActionLabels: { ...state.achievementActionLabels } }
         : {}),
       log: state.log,
       victory: state.victory
@@ -188,8 +194,14 @@ export function cloneGameState(state: GameState): GameState {
           })),
         }
       : {}),
+    ...(state.dogmaFailureEvents
+      ? { dogmaFailureEvents: state.dogmaFailureEvents.map((ev) => ({ ...ev })) }
+      : {}),
     ...(state.achievementPopupSeqs
       ? { achievementPopupSeqs: { ...state.achievementPopupSeqs } }
+      : {}),
+    ...(state.achievementActionLabels
+      ? { achievementActionLabels: { ...state.achievementActionLabels } }
       : {}),
     ...(state.highestAgeReachedByPlayer
       ? { highestAgeReachedByPlayer: { ...state.highestAgeReachedByPlayer } }
@@ -215,6 +227,13 @@ export function cloneGameState(state: GameState): GameState {
   };
 }
 
+export function getCurrentActionLabel(state: GameState): string | undefined {
+  if (state.phase === 'setup') return 'Setup';
+  if (state.actionsRemaining <= 0) return undefined;
+  const currentTotal = state.actionsTotalThisTurn ?? 2;
+  return `Action ${currentTotal - state.actionsRemaining + 1}`;
+}
+
 export function allocatePopupSeq(state: GameState): number {
   const next = (state.popupSeqCounter ?? 0) + 1;
   state.popupSeqCounter = next;
@@ -227,6 +246,13 @@ export function recordAchievementPopupSeq(state: GameState, achievementId: strin
     state.achievementPopupSeqs = {};
   }
   state.achievementPopupSeqs[achievementId] = allocatePopupSeq(state);
+  const actionLabel = getCurrentActionLabel(state);
+  if (actionLabel) {
+    if (!state.achievementActionLabels) {
+      state.achievementActionLabels = {};
+    }
+    state.achievementActionLabels[achievementId] = actionLabel;
+  }
 }
 
 const FAST_EMPTY_LOG_ENTRY: ActionLogEntry = {
@@ -255,13 +281,7 @@ export function appendLog(
     return FAST_EMPTY_LOG_ENTRY;
   }
   const actor = state.players.find((p) => p.id === actorId);
-  const currentTotal = state.actionsTotalThisTurn ?? 2;
-  const computedActionNum =
-    state.phase === 'setup'
-      ? 'Setup'
-      : state.actionsRemaining > 0
-      ? `Action ${currentTotal - state.actionsRemaining + 1}`
-      : undefined;
+  const computedActionNum = getCurrentActionLabel(state);
 
   const entry: ActionLogEntry = {
     id: `log_${state.turnNumber}_${state.log.length + 1}`,
@@ -994,6 +1014,7 @@ export function claimSpecialAchievement(
     id: achId,
     kind: 'special',
     specialId,
+    ...(options?.viaCardName ? { viaCardName: options.viaCardName } : {}),
   });
   recordAchievementPopupSeq(state, achId);
   recordChronologyAchievement(

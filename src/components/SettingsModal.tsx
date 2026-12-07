@@ -13,7 +13,10 @@ import { listAllCardsWithLocations } from '../engine/debug';
 import type {
   AppSettings,
   CardSizeMode,
+  ChronicleDirection,
+  IconNamesMode,
   LayoutMode,
+  PlayerTurnPopupsMode,
   ShowOpponentMovesMode,
 } from '../engine/settings';
 import { COLOR_SCHEME_OPTIONS, getColorSchemeOption } from '../engine/themes';
@@ -57,14 +60,23 @@ const ToggleRow: React.FC<{
   label: string;
   description?: string;
   checked: boolean;
+  disabled?: boolean;
   onChange: (next: boolean) => void;
-}> = ({ label, description, checked, onChange }) => (
+}> = ({ label, description, checked, disabled = false, onChange }) => (
   <button
     type="button"
     role="switch"
     aria-checked={checked}
-    onClick={() => onChange(!checked)}
-    className="w-full min-h-[72px] flex items-center justify-between gap-3 rounded-lg border border-t-border/18 bg-t-table px-3 py-2.5 text-left hover:border-t-highlight/60 cursor-pointer transition-colors"
+    aria-disabled={disabled}
+    disabled={disabled}
+    onClick={() => {
+      if (!disabled) onChange(!checked);
+    }}
+    className={`w-full min-h-[72px] flex items-center justify-between gap-3 rounded-lg border border-t-border/18 bg-t-table px-3 py-2.5 text-left transition-colors ${
+      disabled
+        ? 'opacity-55 cursor-not-allowed'
+        : 'hover:border-t-highlight/60 cursor-pointer'
+    }`}
   >
     <div className="min-w-0">
       <div className="text-[13px] sm:text-sm font-semibold text-t-text leading-snug">{label}</div>
@@ -74,12 +86,12 @@ const ToggleRow: React.FC<{
     </div>
     <span
       className={`shrink-0 inline-flex items-center w-11 h-6 rounded-full p-0.5 transition-colors ${
-        checked ? 'bg-t-accent' : 'bg-t-elevated'
+        checked && !disabled ? 'bg-t-accent' : 'bg-t-elevated'
       }`}
     >
       <span
         className={`w-5 h-5 rounded-full bg-t-text shadow transition-transform ${
-          checked ? 'translate-x-5' : 'translate-x-0'
+          checked && !disabled ? 'translate-x-5' : 'translate-x-0'
         }`}
       />
     </span>
@@ -91,12 +103,14 @@ const SegmentedRow = <T extends string>({
   description,
   value,
   options,
+  wideButtons = false,
   onChange,
 }: {
   label: string;
   description?: string;
   value: T;
   options: Array<{ value: T; label: string }>;
+  wideButtons?: boolean;
   onChange: (next: T) => void;
 }) => (
   <div className="min-h-[112px] sm:min-h-[72px] rounded-lg border border-t-border/18 bg-t-table px-3 py-3 sm:py-2.5 flex flex-col justify-center sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4">
@@ -107,7 +121,7 @@ const SegmentedRow = <T extends string>({
       )}
     </div>
     <div
-      className="grid gap-1.5 sm:shrink-0 sm:w-[276px]"
+      className={`grid gap-1.5 sm:shrink-0 ${wideButtons ? 'sm:w-[348px]' : 'sm:w-[276px]'}`}
       style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
     >
       {options.map((opt) => (
@@ -115,7 +129,11 @@ const SegmentedRow = <T extends string>({
           key={opt.value}
           type="button"
           onClick={() => onChange(opt.value)}
-          className={`min-h-[38px] sm:min-h-[36px] px-2.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+          className={`min-h-[38px] sm:min-h-[36px] ${
+            wideButtons
+              ? 'px-1.5 text-[11px] sm:text-xs whitespace-normal sm:whitespace-nowrap leading-tight text-center'
+              : 'px-2.5 text-xs whitespace-nowrap'
+          } rounded-md font-semibold border transition-colors cursor-pointer ${
             value === opt.value
               ? 'bg-t-accent text-t-on-accent border-t-accent'
               : 'bg-t-panel text-t-text-muted border-t-border/20 hover:text-t-text'
@@ -148,6 +166,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const { canInstall, installHint, triggerInstall } = usePwaInstall();
 
   const canUseFullscreen = useMemo(() => isFullscreenSupported(), []);
+  const isMultiHumanGame = useMemo(
+    () => Boolean(currentState && currentState.players.filter((p) => !p.isAI).length > 1),
+    [currentState]
+  );
 
   useEffect(() => {
     if (!open || typeof document === 'undefined') return;
@@ -297,13 +319,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </h3>
 
               <ToggleRow
-                label="Automatically End Turn"
-                checked={settings.autoEndTurn}
+                label="Automatically End Turn in AI games"
+                description={
+                  isMultiHumanGame
+                    ? 'Off in multi-human games (your preference is saved for solo AI games).'
+                    : undefined
+                }
+                checked={isMultiHumanGame ? false : settings.autoEndTurn}
+                disabled={isMultiHumanGame}
                 onChange={(next) => onUpdateSettings({ autoEndTurn: next })}
               />
 
               <SegmentedRow<ShowOpponentMovesMode>
                 label="Opponent Move Popups"
+                description="Popups shown after AI opponent actions."
                 value={settings.showOpponentMoves}
                 options={[
                   { value: 'off', label: 'Off' },
@@ -313,9 +342,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onChange={(next) => onUpdateSettings({ showOpponentMoves: next })}
               />
 
+              <SegmentedRow<ShowOpponentMovesMode>
+                label="Human Opponent Recap Pop-ups"
+                description="Recap pop-ups shown after human opponents act in face-to-face games."
+                value={settings.showHumanOpponentMoves}
+                options={[
+                  { value: 'off', label: 'Off' },
+                  { value: 'dogma', label: 'Dogma' },
+                  { value: 'full', label: 'Full' },
+                ]}
+                onChange={(next) => onUpdateSettings({ showHumanOpponentMoves: next })}
+              />
+
+              <SegmentedRow<PlayerTurnPopupsMode>
+                label="Player turn popups"
+                description="Informational-only popups during your turn (card action notices & repeat draws). Vertical shows them only in vertical layout."
+                value={settings.playerTurnPopups}
+                options={[
+                  { value: 'off', label: 'Off' },
+                  { value: 'vertical', label: 'Vertical' },
+                  { value: 'on', label: 'On' },
+                ]}
+                onChange={(next) => onUpdateSettings({ playerTurnPopups: next })}
+              />
+
               <ToggleRow
                 label="Achievement Popups"
-                description="Show popups when Standard, Chain, or Special achievements are claimed (Special Achievements still appear on winning)."
+                description="Show popups when achievements are claimed"
                 checked={settings.achievementPopups}
                 onChange={(next) => onUpdateSettings({ achievementPopups: next })}
               />
@@ -400,11 +453,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onChange={(next) => onUpdateSettings({ colorBlindMode: next })}
               />
 
-              <ToggleRow
-                label="Use Official Icon Names"
-                description="Use Authority, Prosperity, Health, Concept, Industry, and Efficiency (Persona stays Persona)."
-                checked={settings.useOfficialIconNames}
-                onChange={(next) => onUpdateSettings({ useOfficialIconNames: next })}
+              <SegmentedRow<IconNamesMode>
+                label="Icon names on cards"
+                description="Show in-game Icons, Descriptors (Crown, Leaf, Lightbulb, Tower, Factory, Clock, Persona), or Official names (Prosperity, Health, Concept, Authority, Industry, Efficiency, Persona)."
+                value={settings.iconNamesMode}
+                options={[
+                  { value: 'icons', label: 'Icons' },
+                  { value: 'descriptors', label: 'Descriptors' },
+                  { value: 'official', label: 'Official' },
+                ]}
+                onChange={(next) => onUpdateSettings({ iconNamesMode: next })}
+              />
+
+              <SegmentedRow<ChronicleDirection>
+                label="Chronical Direction"
+                value={settings.chronicleDirection}
+                wideButtons
+                options={[
+                  { value: 'chronological', label: 'Chronological' },
+                  { value: 'reverse', label: 'Reverse' },
+                  { value: 'turns_up_actions_down', label: 'Inverse' },
+                ]}
+                onChange={(next) => onUpdateSettings({ chronicleDirection: next })}
               />
             </section>
 

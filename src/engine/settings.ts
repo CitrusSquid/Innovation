@@ -1,7 +1,10 @@
 export type ShowOpponentMovesMode = 'off' | 'dogma' | 'full';
+export type PlayerTurnPopupsMode = 'off' | 'vertical' | 'on';
+export type IconNamesMode = 'icons' | 'descriptors' | 'official';
 export type LayoutMode = 'auto' | 'landscape' | 'portrait';
 export type CardSizeMode = 'small' | 'medium' | 'large';
 export type MobileViewMode = 'large_swipe' | 'compact' | 'large_vertical';
+export type ChronicleDirection = 'chronological' | 'reverse' | 'turns_up_actions_down';
 export type ColorSchemeId =
   | 'classic'
   | 'obsidian'
@@ -13,6 +16,8 @@ export type ColorSchemeId =
 export interface AppSettings {
   autoEndTurn: boolean;
   showOpponentMoves: ShowOpponentMovesMode;
+  showHumanOpponentMoves: ShowOpponentMovesMode;
+  playerTurnPopups: PlayerTurnPopupsMode;
   highlightOpponentLastTurn: boolean;
   achievementPopups: boolean;
   textSize: CardSizeMode;
@@ -23,7 +28,8 @@ export interface AppSettings {
   mobileViewMode: MobileViewMode;
   mobileNavBar: boolean;
   colorBlindMode: boolean;
-  useOfficialIconNames: boolean;
+  iconNamesMode: IconNamesMode;
+  chronicleDirection: ChronicleDirection;
   debugUnlocked: boolean;
   debugRevealHidden: boolean;
   debugShowFullChronicle: boolean;
@@ -33,6 +39,8 @@ export interface AppSettings {
 export const DEFAULT_SETTINGS: AppSettings = {
   autoEndTurn: true,
   showOpponentMoves: 'dogma',
+  showHumanOpponentMoves: 'dogma',
+  playerTurnPopups: 'vertical',
   highlightOpponentLastTurn: true,
   achievementPopups: true,
   textSize: 'small',
@@ -43,7 +51,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   mobileViewMode: 'compact',
   mobileNavBar: false,
   colorBlindMode: false,
-  useOfficialIconNames: false,
+  iconNamesMode: 'icons',
+  chronicleDirection: 'reverse',
   debugUnlocked: false,
   debugRevealHidden: false,
   debugShowFullChronicle: false,
@@ -60,6 +69,15 @@ export function loadSettings(): AppSettings {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    const rawLegacy = parsed as Partial<AppSettings> & { useOfficialIconNames?: boolean };
+    const parsedIconNamesMode: IconNamesMode =
+      parsed.iconNamesMode === 'icons' ||
+      parsed.iconNamesMode === 'descriptors' ||
+      parsed.iconNamesMode === 'official'
+        ? parsed.iconNamesMode
+        : rawLegacy.useOfficialIconNames === true
+        ? 'official'
+        : DEFAULT_SETTINGS.iconNamesMode;
     const parsedCardSize: CardSizeMode =
       parsed.cardSize === 'small' || parsed.cardSize === 'medium' || parsed.cardSize === 'large'
         ? parsed.cardSize
@@ -80,6 +98,18 @@ export function loadSettings(): AppSettings {
         parsed.showOpponentMoves === 'full'
           ? parsed.showOpponentMoves
           : DEFAULT_SETTINGS.showOpponentMoves,
+      showHumanOpponentMoves:
+        parsed.showHumanOpponentMoves === 'off' ||
+        parsed.showHumanOpponentMoves === 'dogma' ||
+        parsed.showHumanOpponentMoves === 'full'
+          ? parsed.showHumanOpponentMoves
+          : DEFAULT_SETTINGS.showHumanOpponentMoves,
+      playerTurnPopups:
+        parsed.playerTurnPopups === 'off' ||
+        parsed.playerTurnPopups === 'vertical' ||
+        parsed.playerTurnPopups === 'on'
+          ? parsed.playerTurnPopups
+          : DEFAULT_SETTINGS.playerTurnPopups,
       highlightOpponentLastTurn:
         typeof parsed.highlightOpponentLastTurn === 'boolean'
           ? parsed.highlightOpponentLastTurn
@@ -114,10 +144,13 @@ export function loadSettings(): AppSettings {
         typeof parsed.mobileNavBar === 'boolean' ? parsed.mobileNavBar : DEFAULT_SETTINGS.mobileNavBar,
       colorBlindMode:
         typeof parsed.colorBlindMode === 'boolean' ? parsed.colorBlindMode : DEFAULT_SETTINGS.colorBlindMode,
-      useOfficialIconNames:
-        typeof parsed.useOfficialIconNames === 'boolean'
-          ? parsed.useOfficialIconNames
-          : DEFAULT_SETTINGS.useOfficialIconNames,
+      iconNamesMode: parsedIconNamesMode,
+      chronicleDirection:
+        parsed.chronicleDirection === 'chronological' ||
+        parsed.chronicleDirection === 'reverse' ||
+        parsed.chronicleDirection === 'turns_up_actions_down'
+          ? parsed.chronicleDirection
+          : DEFAULT_SETTINGS.chronicleDirection,
       debugUnlocked:
         typeof parsed.debugUnlocked === 'boolean'
           ? parsed.debugUnlocked
@@ -165,4 +198,13 @@ export function computeIsHorizontalView(
     viewportWidth >= AUTO_HORIZONTAL_MIN_WIDTH &&
     aspectRatio >= AUTO_HORIZONTAL_MIN_ASPECT_RATIO
   );
+}
+
+export function shouldShowPlayerTurnPopups(
+  mode: PlayerTurnPopupsMode,
+  isHorizontalView: boolean
+): boolean {
+  if (mode === 'off') return false;
+  if (mode === 'vertical') return !isHorizontalView;
+  return true;
 }

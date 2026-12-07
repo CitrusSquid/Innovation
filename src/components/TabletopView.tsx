@@ -1,8 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown,
   ArrowRight,
-  ArrowUp,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -24,9 +22,10 @@ import {
 import {
   computeIsHorizontalView,
   type AppSettings,
+  type ChronicleDirection,
   type MobileViewMode,
 } from '../engine/settings';
-import { sortHandCards, type HandSortMode } from '../engine/tdBenchmark';
+import { sortHandCards } from '../engine/tdBenchmark';
 import { normalizeAIBackend } from '../engine/tdWeights';
 import {
   computeDogmaParticipantStatuses,
@@ -34,7 +33,7 @@ import {
   getSwipeModeOtherPlayers,
   groupLogEntries,
 } from '../engine/uiHelpers';
-import { useIconNaming } from '../contexts/IconNamingContext';
+import { FormattedIconText, useIconNaming } from '../contexts/IconNamingContext';
 import type {
   AIDecisionTrace,
   ActionLogEntry,
@@ -97,12 +96,11 @@ const MOBILE_VIEW_MODES: Array<{ value: MobileViewMode; label: string; title: st
   { value: 'large_vertical', label: 'Vertical', title: 'Mobile View: Large Vertical' },
 ];
 
-const GroupedChronicle: React.FC<{ log: ActionLogEntry[]; newestFirst: boolean }> = ({
+const GroupedChronicle: React.FC<{ log: ActionLogEntry[]; direction: ChronicleDirection }> = ({
   log,
-  newestFirst,
+  direction,
 }) => {
-  const { formatText } = useIconNaming();
-  const groupedTurns = useMemo(() => groupLogEntries(log, newestFirst), [log, newestFirst]);
+  const groupedTurns = useMemo(() => groupLogEntries(log, direction), [log, direction]);
 
   return (
     <div className="space-y-2">
@@ -130,7 +128,9 @@ const GroupedChronicle: React.FC<{ log: ActionLogEntry[]; newestFirst: boolean }
                             [{entry.actionTag}]
                           </span>
                         )}
-                        <span className="whitespace-pre-line">{formatText(entry.message)}</span>
+                        <span className="whitespace-pre-line">
+                          <FormattedIconText text={entry.message} />
+                        </span>
                       </div>
                       {subEntries.length > 0 && (
                         <div className="pl-2.5 space-y-0.5 border-l border-t-border/15">
@@ -141,7 +141,9 @@ const GroupedChronicle: React.FC<{ log: ActionLogEntry[]; newestFirst: boolean }
                                   [{sub.actionTag}]
                                 </span>
                               )}
-                              <span className="whitespace-pre-line">{formatText(sub.message)}</span>
+                              <span className="whitespace-pre-line">
+                                <FormattedIconText text={sub.message} />
+                              </span>
                             </div>
                           ))}
                         </div>
@@ -322,7 +324,6 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     ownerId: string;
   } | null>(null);
   const { iconLabels } = useIconNaming();
-  const [logNewestFirst, setLogNewestFirst] = useState(true);
   const [pileSummary, setPileSummary] = useState<PileSummaryTarget | null>(null);
   const [achievementsWonTarget, setAchievementsWonTarget] =
     useState<AchievementsWonTarget | null>(null);
@@ -334,7 +335,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   const [actionMode, setActionMode] = useState<ActionSelectionMode>('none');
   const [hoveredDogmaColor, setHoveredDogmaColor] = useState<CardColor | null>(null);
   const [setupMeldMode, setSetupMeldMode] = useState(false);
-  const [handSortMode, setHandSortMode] = useState<HandSortMode>('newest');
+  const [sortedHandOrder, setSortedHandOrder] = useState<string[] | null>(null);
   const [mobileHandCompact, setMobileHandCompact] = useState(false);
   const [pendingMobileConfirm, setPendingMobileConfirm] =
     useState<PendingMobileConfirm | null>(null);
@@ -343,7 +344,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   const carouselScrollTimerRef = useRef<number | null>(null);
   const desktopChronicleScrollRef = useRef<HTMLDivElement | null>(null);
   const mobileChronicleScrollRef = useRef<HTMLDivElement | null>(null);
-  const prevLogNewestFirstRef = useRef<boolean>(logNewestFirst);
+  const prevChronicleDirectionRef = useRef<ChronicleDirection>(settings.chronicleDirection);
   const handSectionRef = useRef<HTMLElement | null>(null);
   const handScrollRef = useRef<HTMLDivElement | null>(null);
   const handDragRef = useRef<{ active: boolean; startX: number; scrollLeft: number; moved: boolean }>({
@@ -357,12 +358,23 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   const isAllAI = view.players.every((p) => p.isAI);
   const viewerIdx = view.players.findIndex((p) => p.id === view.viewerId);
   const viewerPublic = viewerIdx >= 0 ? view.players[viewerIdx] : undefined;
-  const viewerIsHuman = !viewerPublic?.isAI;
+  const viewerIsHuman = !viewerPublic?.isAI && !view.viewerMasked;
+  const isViewerMasked = Boolean(view.viewerMasked);
 
-  const displayedHand = useMemo(
-    () => sortHandCards(view.viewer.hand, handSortMode),
-    [view.viewer.hand, handSortMode]
-  );
+  useEffect(() => {
+    setSortedHandOrder(null);
+  }, [view.viewer.id]);
+
+  const displayedHand = useMemo(() => {
+    const newest = sortHandCards(view.viewer.hand, 'newest');
+    if (!sortedHandOrder) return newest;
+    const orderIdx = new Map(sortedHandOrder.map((id, i) => [id, i]));
+    const newCards = newest.filter((c) => !orderIdx.has(c.instanceId));
+    const existingSorted = newest
+      .filter((c) => orderIdx.has(c.instanceId))
+      .sort((a, b) => (orderIdx.get(a.instanceId) ?? 0) - (orderIdx.get(b.instanceId) ?? 0));
+    return [...newCards, ...existingSorted];
+  }, [view.viewer.hand, sortedHandOrder]);
 
   useEffect(() => {
     if (
@@ -397,7 +409,10 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     setInspectCard(null);
     setInspectStack(null);
     setPileSummary(null);
-  }, [historyRevision]);
+    setAchievementsWonTarget(null);
+    setShowJunkModal(false);
+    setShowSpecialModal(false);
+  }, [historyRevision, view.viewerId, view.viewerMasked]);
 
   const renderUndoRedoButtons = (compact = false) => {
     if (view.undoMode === 'off') return null;
@@ -444,9 +459,10 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     !view.pendingPromptForViewer &&
     view.waitingOnPlayerId === null;
 
-  const canActOnTurn = isViewerTurn && view.actionsRemaining > 0 && viewerIsHuman;
+  const canActOnTurn = isViewerTurn && view.actionsRemaining > 0 && viewerIsHuman && !isViewerMasked;
   const canManualEndTurn =
-    !settings.autoEndTurn &&
+    view.manualEndTurn &&
+    !isViewerMasked &&
     view.phase === 'playing' &&
     view.actionsRemaining === 0 &&
     !view.pendingPromptForViewer &&
@@ -651,8 +667,10 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   }, [isLandscapeLayout, isSwipeCarousel, mobileTab]);
 
   useLayoutEffect(() => {
-    const toggledToNewestTop = !prevLogNewestFirstRef.current && logNewestFirst;
-    prevLogNewestFirstRef.current = logNewestFirst;
+    const prevDir = prevChronicleDirectionRef.current;
+    const curDir = settings.chronicleDirection;
+    const toggledToNewestTop = prevDir === 'chronological' && curDir !== 'chronological';
+    prevChronicleDirectionRef.current = curDir;
 
     const showingChronicle = sidebarTab !== 'ai' || !showAiTab;
     if (!showingChronicle) return;
@@ -667,13 +685,13 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
       }
     };
 
-    if (!logNewestFirst) {
+    if (curDir === 'chronological') {
       scrollToEdge(true);
     } else if (toggledToNewestTop) {
       scrollToEdge(false);
     }
   }, [
-    logNewestFirst,
+    settings.chronicleDirection,
     view.log.length,
     sidebarTab,
     showAiTab,
@@ -745,7 +763,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   };
 
   const onHandPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (settings.expandedHand || e.button !== 0) return;
+    if (settings.expandedHand || e.pointerType !== 'mouse' || e.button !== 0) return;
     const el = handScrollRef.current;
     if (!el) return;
     handDragRef.current = {
@@ -907,7 +925,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
               </span>
             </div>
             <div className="space-y-1">
-              {sortedSpecialAchievements.map(({ def: sa, available, ownerName }) => (
+              {sortedSpecialAchievements.map(({ def: sa, available, ownerName, viaCardName }) => (
                 <div
                   key={sa.id}
                   data-testid={`inline-special-${sa.id}`}
@@ -927,18 +945,28 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                       {sa.name}
                     </span>
                     <span className="font-mono-num text-[10.5px] text-t-text-sub shrink-0">
-                      {available
-                        ? getSpecialAchievementProgressLabel(view, sa.id)
-                        : ownerName
-                        ? `Claimed (${ownerName})`
-                        : 'Junked'}
+                      {available ? (
+                        <FormattedIconText
+                          text={getSpecialAchievementProgressLabel(view, sa.id)}
+                        />
+                      ) : ownerName ? (
+                        `Claimed (${ownerName})`
+                      ) : (
+                        'Junked'
+                      )}
                     </span>
                   </div>
-                  <p className="mt-0.5 text-[11px] text-t-text-muted leading-tight">
-                    {sa.description}
+                  <p
+                    className={`mt-0.5 leading-tight ${
+                      viaCardName ? 'text-[10.5px] text-t-text-faint/80' : 'text-[11px] text-t-text-muted'
+                    }`}
+                  >
+                    <FormattedIconText text={sa.description} />
                   </p>
                   <p className="mt-0.5 font-mono-num text-[10px] text-t-text-faint leading-tight">
-                    Card: {sa.altCardName} [{sa.altCardAge}]
+                    {viaCardName
+                      ? `Awarded by Dogma effect - ${viaCardName}`
+                      : `Card: ${sa.altCardName} [${sa.altCardAge}]`}
                   </p>
                 </div>
               ))}
@@ -1089,21 +1117,6 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
               {sidebarTab === 'ai' ? 'Chronicle' : 'AI'}
             </button>
           )}
-          {(sidebarTab !== 'ai' || !showAiTab) && (
-            <button
-              type="button"
-              onClick={() => setLogNewestFirst((prev) => !prev)}
-              aria-label={logNewestFirst ? 'Newest on top' : 'Newest on bottom'}
-              title={logNewestFirst ? 'Newest on top' : 'Newest on bottom'}
-              className="h-6 w-6 rounded border border-t-border/20 bg-t-table text-t-text-sub hover:text-t-text hover:border-t-border/45 inline-flex items-center justify-center cursor-pointer shrink-0"
-            >
-              {logNewestFirst ? (
-                <ArrowUp className="w-3.5 h-3.5" />
-              ) : (
-                <ArrowDown className="w-3.5 h-3.5" />
-              )}
-            </button>
-          )}
         </div>
       </div>
       {sidebarTab === 'ai' && showAiTab ? (
@@ -1114,7 +1127,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
           )}
         />
       ) : (
-        <GroupedChronicle log={view.log} newestFirst={logNewestFirst} />
+        <GroupedChronicle log={view.log} direction={settings.chronicleDirection} />
       )}
     </section>
   );
@@ -1353,10 +1366,12 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   ) => {
     const isOppTurn = opp.id === view.currentPlayerId && view.phase === 'playing';
     const oppHighlights = view.lastTurnActionsByPlayer[opp.id] ?? [];
-    const drewLastTurn =
-      settings.highlightOpponentLastTurn && oppHighlights.some((h) => h.kind === 'draw');
-    const achievedLastTurn =
-      settings.highlightOpponentLastTurn && oppHighlights.some((h) => h.kind === 'achieve');
+    const drawCountLastTurn = settings.highlightOpponentLastTurn
+      ? oppHighlights.filter((h) => h.kind === 'draw').length
+      : 0;
+    const achieveCountLastTurn = settings.highlightOpponentLastTurn
+      ? oppHighlights.filter((h) => h.kind === 'achieve').length
+      : 0;
 
     const useSixthSlotMobile = !isLandscapeLayout;
     const btnSizingClass = useSixthSlotMobile
@@ -1403,7 +1418,11 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
               : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate'
             : 'min-h-[26px] min-w-[56px] py-0.5 px-2 text-[11px]'
         } rounded border bg-t-table font-mono-num text-t-text-soft hover:border-t-highlight cursor-pointer text-center ${
-          achievedLastTurn ? 'border-t-highlight-dim/55' : 'border-t-border/20'
+          achieveCountLastTurn >= 2
+            ? 'border-t-highlight-dim/70 outline outline-1 outline-offset-[1.5px] outline-t-highlight-dim/60'
+            : achieveCountLastTurn === 1
+            ? 'border-t-highlight-dim/55'
+            : 'border-t-border/20'
         }`}
       >
         {isTwoLineHeader
@@ -1430,7 +1449,11 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
               : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1.5 text-[10.5px] truncate text-center'
             : 'min-h-[26px] py-0.5 px-2 text-[11px]'
         } rounded border bg-t-table font-mono-num text-t-text-soft hover:border-t-highlight cursor-pointer ${
-          drewLastTurn ? 'border-t-highlight-dim/55' : 'border-t-border/20'
+          drawCountLastTurn >= 2
+            ? 'border-t-highlight-dim/70 outline outline-1 outline-offset-[1.5px] outline-t-highlight-dim/60'
+            : drawCountLastTurn === 1
+            ? 'border-t-highlight-dim/55'
+            : 'border-t-border/20'
         }`}
       >
         H {opp.handCount}
@@ -1502,11 +1525,11 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
           }`}
         >
           {ALL_COLORS.map((color) => {
-            const stackHighlighted =
-              settings.highlightOpponentLastTurn &&
-              oppHighlights.some(
-                (h) => (h.kind === 'meld' || h.kind === 'dogma') && h.color === color
-              );
+            const stackHighlightCount = settings.highlightOpponentLastTurn
+              ? oppHighlights.filter(
+                  (h) => (h.kind === 'meld' || h.kind === 'dogma') && h.color === color
+                ).length
+              : 0;
             return (
               <ColorStackView
                 key={color}
@@ -1517,7 +1540,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 colorBlindMode={settings.colorBlindMode}
                 cardSize={settings.textSize}
                 textSize={settings.textSize}
-                highlightBorder={stackHighlighted}
+                highlightBorder={stackHighlightCount === 1}
+                highlightDouble={stackHighlightCount >= 2}
                 onInspectStack={(st) =>
                   setInspectStack({ stack: st, isOwnBoard: false, ownerId: opp.id })
                 }
@@ -1704,11 +1728,19 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    setPileSummary({
-                      title: `${view.viewer.name}'s Score Pile`,
-                      subtitle: `${view.viewer.scorePile.length} cards · ${view.viewer.scoreTotal} points total`,
-                      cards: view.viewer.scorePile,
-                    })
+                    setPileSummary(
+                      isViewerMasked
+                        ? {
+                            title: `${view.viewer.name}'s Score Pile`,
+                            subtitle: `${viewerPublic?.scoreCount ?? 0} cards · Hidden during AI turn`,
+                            backs: viewerPublic?.scoreBacks ?? [],
+                          }
+                        : {
+                            title: `${view.viewer.name}'s Score Pile`,
+                            subtitle: `${view.viewer.scorePile.length} cards · ${view.viewer.scoreTotal} points total`,
+                            cards: view.viewer.scorePile,
+                          }
+                    )
                   }
                   className={`${
                     isMobileInSixthSlot
@@ -2074,7 +2106,11 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                         >
                           <div className="flex items-center justify-between gap-2 min-h-[24px]">
                             <span className="text-[11px] font-semibold uppercase tracking-wider text-t-text-sub truncate min-w-0">
-                              {viewerPublic?.isAI ? `${view.viewer.name}'s Hand` : 'Your Hand'}
+                              {isViewerMasked
+                                ? `${view.viewer.name}'s Hand (Hidden during AI turn)`
+                                : viewerPublic?.isAI
+                                ? `${view.viewer.name}'s Hand`
+                                : 'Your Hand'}
                             </span>
                             <div className="flex items-center justify-end gap-1 sm:gap-1.5 shrink-0">
                               <button
@@ -2088,23 +2124,14 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() =>
-                                  setHandSortMode((prev) =>
-                                    prev === 'newest' ? 'sorted' : 'newest'
+                                  setSortedHandOrder(
+                                    sortHandCards(view.viewer.hand, 'sorted').map((c) => c.instanceId)
                                   )
                                 }
-                                aria-pressed={handSortMode === 'sorted'}
-                                title={
-                                  handSortMode === 'sorted'
-                                    ? 'Sorted by age, color, name (click for newest first)'
-                                    : 'Sort hand by highest age, color, then name'
-                                }
-                                className={`h-6 px-2 rounded border text-[11px] font-medium transition-colors cursor-pointer ${
-                                  handSortMode === 'sorted'
-                                    ? 'border-t-accent bg-t-accent-surface text-t-highlight'
-                                    : 'border-t-border/15 bg-t-table/80 text-t-text-sub hover:text-t-text hover:border-t-highlight/50'
-                                }`}
+                                title="Sort hand by highest age, color, then name"
+                                className="h-6 px-2 rounded border border-t-border/15 bg-t-table/80 text-[11px] font-medium text-t-text-sub hover:text-t-text hover:border-t-highlight/50 transition-colors cursor-pointer"
                               >
-                                {handSortMode === 'sorted' ? 'Sorted' : 'Sort'}
+                                Sort
                               </button>
                               {!settings.expandedHand && (
                                 <>
@@ -2130,7 +2157,11 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                           </div>
 
                           <div className={`${handContainerHeightClass} relative`}>
-                            {displayedHand.length === 0 ? (
+                            {isViewerMasked ? (
+                              <div className="h-full rounded-md border border-dashed border-t-border/25 bg-t-table/45 flex items-center justify-center px-4 text-center text-xs text-t-text-sub">
+                                Private hands are hidden while {currentPlayerPublic?.name ?? 'AI'} acts...
+                              </div>
+                            ) : displayedHand.length === 0 ? (
                               <div className="h-full rounded-md border border-dashed border-t-border/20 flex items-center justify-center text-xs text-t-text-faint">
                                 Hand is empty
                               </div>
@@ -2481,21 +2512,6 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                       {sidebarTab === 'ai' ? 'Chronicle' : 'AI'}
                     </button>
                   )}
-                  {(sidebarTab !== 'ai' || !showAiTab) && (
-                    <button
-                      type="button"
-                      onClick={() => setLogNewestFirst((prev) => !prev)}
-                      aria-label={logNewestFirst ? 'Newest on top' : 'Newest on bottom'}
-                      title={logNewestFirst ? 'Newest on top' : 'Newest on bottom'}
-                      className="h-6 w-6 rounded border border-t-border/20 bg-t-table text-t-text-sub hover:text-t-text hover:border-t-border/45 inline-flex items-center justify-center cursor-pointer shrink-0"
-                    >
-                      {logNewestFirst ? (
-                        <ArrowUp className="w-3.5 h-3.5" />
-                      ) : (
-                        <ArrowDown className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  )}
                 </div>
               </div>
               <div
@@ -2510,7 +2526,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                     )}
                   />
                 ) : (
-                  <GroupedChronicle log={view.log} newestFirst={logNewestFirst} />
+                  <GroupedChronicle log={view.log} direction={settings.chronicleDirection} />
                 )}
               </div>
             </section>

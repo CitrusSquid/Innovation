@@ -9,7 +9,7 @@
       "name": "INDUSTRIALIZATION",
       "color": "red",
       "icons": {
-        "tl": "coin",
+        "tl": "crown",
         "bl": "factory",
         "bc": "factory",
         "br": "hexagon"
@@ -19,7 +19,7 @@
           "index": 1,
           "icon": "factory",
           "isDemand": false,
-          "text": "Draw and tuck three [6]. Then, if you are the single player with the most clock, return your top red card."
+          "text": "Draw and tuck three [6]. Then, if you are the single player with the most {{clock}}, return your top red card."
         },
         {
           "index": 2,
@@ -67,7 +67,7 @@
           "index": 1,
           "icon": "factory",
           "isDemand": false,
-          "text": "You may draw and tuck a [6]. If you tuck a card, score a top card without factory of each color on your board."
+          "text": "You may draw and tuck a [6]. If you tuck a card, score a top card without {{factory}} of each color on your board."
         },
         {
           "index": 2,
@@ -134,19 +134,19 @@
       "icons": {
         "tl": "hexagon",
         "bl": "factory",
-        "bc": "coin",
-        "br": "coin"
+        "bc": "crown",
+        "br": "crown"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
           "text": "If your green cards are splayed right, you may splay any one color of your cards right."
         },
         {
           "index": 2,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
           "text": "You may splay your green cards right."
         }
@@ -187,20 +187,20 @@
       "color": "blue",
       "icons": {
         "tl": "hexagon",
-        "bl": "coin",
-        "bc": "coin",
-        "br": "coin"
+        "bl": "crown",
+        "bc": "crown",
+        "br": "crown"
       },
       "abilities": [
         {
           "index": 1,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
           "text": "Choose a value. You may meld all the cards of that value in your score pile."
         },
         {
           "index": 2,
-          "icon": "coin",
+          "icon": "crown",
           "isDemand": false,
           "text": "You may junk an available achievement of value 5, 6, or 7."
         }
@@ -213,7 +213,7 @@
       "name": "DEMOCRACY",
       "color": "purple",
       "icons": {
-        "tl": "coin",
+        "tl": "crown",
         "bl": "lightbulb",
         "bc": "lightbulb",
         "br": "hexagon"

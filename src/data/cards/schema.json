@@ -66,7 +66,7 @@
                 },
                 "icon": {
                   "type": "string",
-                  "enum": ["tower", "coin", "leaf", "lightbulb", "factory", "clock", "persona"]
+                  "enum": ["tower", "crown", "leaf", "lightbulb", "factory", "clock", "persona"]
                 },
                 "isDemand": {
                   "type": "boolean"
@@ -88,7 +88,7 @@
   "$defs": {
     "iconSlot": {
       "type": "string",
-      "enum": ["hexagon", "tower", "coin", "leaf", "lightbulb", "factory", "clock", "persona"]
+      "enum": ["hexagon", "tower", "crown", "leaf", "lightbulb", "factory", "clock", "persona"]
     }
   }
 }

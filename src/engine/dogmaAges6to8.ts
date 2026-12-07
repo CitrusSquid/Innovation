@@ -15,6 +15,7 @@ import {
   makePromptId,
   pickTopKWithTieSplit,
   promptSplayColor,
+  recordActionFailure,
   recordChange,
   recordDemandReturn,
   recordPlayerReturn,
@@ -257,7 +258,7 @@ function advanceRocketryStep(
       }
     }
     if (pairOptions.length === 0) {
-      logStep(state, ctx, execPlayer.id, isDemand, 'All opponents score piles empty.');
+      recordActionFailure(state, ctx, execPlayer.id, isDemand, 'All opponents score piles empty.');
       return 'completed';
     }
     if (pairOptions.length === 1) {
@@ -324,7 +325,7 @@ export function startDogmaStepAges6to8(
           execPlayer.id,
           isDemand,
           `Tucked ${res.drawn.map((c) => `${c.name} [${c.age}]`).join(', ')}${
-            returnedRed ? ` and returned top Red (${returnedRed}; single most Clock)` : ''
+            returnedRed ? ` and returned top Red (${returnedRed}; single most {{clock}})` : ''
           }.`
         );
         return 'completed';
@@ -368,7 +369,7 @@ export function startDogmaStepAges6to8(
     case 'B059': {
       if (ability.index === 1) {
         if (execPlayer.scorePile.length === 0) {
-          logStep(state, ctx, execPlayer.id, true, 'Score pile empty.');
+          recordActionFailure(state, ctx, execPlayer.id, true, 'Score pile empty.');
           return 'completed';
         }
         const ages = new Set(execPlayer.scorePile.map((c) => c.age));
@@ -421,7 +422,7 @@ export function startDogmaStepAges6to8(
     // (6) CLASSIFICATION [Green] B060
     case 'B060': {
       if (execPlayer.hand.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Hand empty (nothing to reveal).');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Hand empty (nothing to reveal).');
         return 'completed';
       }
       if (execPlayer.hand.length === 1) {
@@ -448,7 +449,7 @@ export function startDogmaStepAges6to8(
     case 'B061': {
       if (ability.index === 1) {
         if (execPlayer.board.green.splay !== 'right') {
-          logStep(state, ctx, execPlayer.id, isDemand, 'Green is not splayed right.');
+          recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Green is not splayed right.');
           return 'completed';
         }
         return promptSplayColor(state, ctx, execPlayer, isDemand, ability, 'right', cardName);
@@ -474,7 +475,7 @@ export function startDogmaStepAges6to8(
     case 'B063': {
       if (ability.index === 1) {
         if (execPlayer.scorePile.length === 0) {
-          logStep(state, ctx, execPlayer.id, isDemand, 'Score pile empty.');
+          recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Score pile empty.');
           return 'completed';
         }
         const distinctAges = Array.from(new Set(execPlayer.scorePile.map((c) => c.age))).sort(
@@ -504,7 +505,7 @@ export function startDogmaStepAges6to8(
         state.standardAchievements.some((c) => c.age === age)
       );
       if (availAges.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'No available achievement of value 5, 6, or 7 to junk.');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No available achievement of value 5, 6, or 7 to junk.');
         return 'completed';
       }
       ctx.subState = { phase: 'encyclopedia_junk' };
@@ -525,7 +526,7 @@ export function startDogmaStepAges6to8(
     // (6) DEMOCRACY [Purple] B064
     case 'B064': {
       if (execPlayer.hand.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Hand empty (returned 0 cards).');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Hand empty (returned 0 cards).');
         return 'completed';
       }
       ctx.subState = { phase: 'democracy_return' };
@@ -549,7 +550,7 @@ export function startDogmaStepAges6to8(
     case 'B065': {
       if (ability.index === 1) {
         if (execPlayer.hand.length === 0) {
-          logStep(state, ctx, execPlayer.id, true, 'Hand empty.');
+          recordActionFailure(state, ctx, execPlayer.id, true, 'Hand empty.');
           return 'completed';
         }
         if (execPlayer.hand.length === 1) {
@@ -598,10 +599,10 @@ export function startDogmaStepAges6to8(
     case 'B066': {
       if (ability.index === 1) {
         const actPlayer = getPlayer(state, ctx.activatingPlayerId);
-        const coinColors = countColorsWithIcon(actPlayer.board, 'coin');
-        const count = Math.min(coinColors, execPlayer.scorePile.length);
+        const crownColors = countColorsWithIcon(actPlayer.board, 'crown');
+        const count = Math.min(crownColors, execPlayer.scorePile.length);
         if (count === 0) {
-          logStep(state, ctx, execPlayer.id, true, 'Transferred 0 cards.');
+          recordActionFailure(state, ctx, execPlayer.id, true, 'Transferred 0 cards.');
           return 'completed';
         }
         if (execPlayer.scorePile.length <= count) {
@@ -647,7 +648,7 @@ export function startDogmaStepAges6to8(
         return 'awaiting_prompt';
       }
       if (execPlayer.board.red.cards.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'No Red card on board to return.');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No Red card on board to return.');
         return 'completed';
       }
       const bottom = removeBottomCardFromBoard(execPlayer, 'red');
@@ -660,7 +661,7 @@ export function startDogmaStepAges6to8(
     // (7) EXPLOSIVES [Red] B067
     case 'B067': {
       if (execPlayer.hand.length === 0) {
-        logStep(state, ctx, execPlayer.id, true, 'Hand empty.');
+        recordActionFailure(state, ctx, execPlayer.id, true, 'Hand empty.');
         return 'completed';
       }
       const { auto, tied, needFromTied } = pickTopKWithTieSplit(execPlayer.hand, 3);
@@ -719,7 +720,7 @@ export function startDogmaStepAges6to8(
     case 'B068': {
       if (ability.index === 1) {
         if (execPlayer.hand.length <= 1) {
-          logStep(state, ctx, execPlayer.id, true, `Has ${execPlayer.hand.length} card in hand (kept all).`);
+          recordActionFailure(state, ctx, execPlayer.id, true, `Has ${execPlayer.hand.length} card in hand (kept all).`);
           return 'completed';
         }
         ctx.subState = { phase: 'refrigeration_keep' };
@@ -801,7 +802,7 @@ export function startDogmaStepAges6to8(
     // (7) BICYCLE [Green] B070
     case 'B070': {
       if (execPlayer.hand.length === 0 && execPlayer.scorePile.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Hand and score pile both empty.');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Hand and score pile both empty.');
         return 'completed';
       }
       ctx.subState = { phase: 'bicycle_confirm' };
@@ -821,7 +822,7 @@ export function startDogmaStepAges6to8(
     case 'B071': {
       const noFactoryTops = getTopCards(execPlayer.board).filter((c) => !cardHasIcon(c, 'factory'));
       if (noFactoryTops.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'No top card without Factory to return.');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No top card without {{factory}} to return.');
         return 'completed';
       }
       const names: string[] = [];
@@ -881,7 +882,7 @@ export function startDogmaStepAges6to8(
       const avail = [...state.availableSpecialAchievements];
       const junked = getJunkedSpecialAchievements(state);
       if (avail.length === 0 && junked.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'No available or junked special achievements to move.');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No available or junked special achievements to move.');
         return 'completed';
       }
       ctx.subState = { phase: 'publications_special' };
@@ -909,7 +910,7 @@ export function startDogmaStepAges6to8(
     // (7) LIGHTING [Purple] B074
     case 'B074': {
       if (execPlayer.hand.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Hand empty (no cards to tuck).');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Hand empty (no cards to tuck).');
         return 'completed';
       }
       const maxPick = Math.min(3, execPlayer.hand.length);
@@ -934,7 +935,7 @@ export function startDogmaStepAges6to8(
     case 'B075': {
       if (ability.index === 1) {
         if (execPlayer.hand.length === 0) {
-          logStep(state, ctx, execPlayer.id, isDemand, 'Returned all 0 card(s) from hand.');
+          recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Returned all 0 card(s) from hand.');
           return 'completed';
         }
         const toReturn = [...execPlayer.hand].map((c) =>
@@ -960,7 +961,7 @@ export function startDogmaStepAges6to8(
     case 'B076': {
       if (ability.index === 1) {
         if (execPlayer.board.red.splay !== 'up') {
-          logStep(state, ctx, execPlayer.id, isDemand, 'Red is not splayed up.');
+          recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Red is not splayed up.');
           return 'completed';
         }
         return promptSplayColor(state, ctx, execPlayer, isDemand, ability, 'up', cardName);
@@ -974,7 +975,7 @@ export function startDogmaStepAges6to8(
         (c) => c.color !== 'red' && !cardHasIcon(c, 'factory')
       );
       if (eligible.length === 0) {
-        logStep(state, ctx, execPlayer.id, true, 'No qualifying non-red top card without Factory.');
+        recordActionFailure(state, ctx, execPlayer.id, true, 'No qualifying non-red top card without {{factory}}.');
         return 'completed';
       }
       const { auto, tied, needFromTied } = pickTopKWithTieSplit(eligible, 2);
@@ -1012,7 +1013,7 @@ export function startDogmaStepAges6to8(
         min: needFromTied,
         max: needFromTied,
         candidates: tied,
-        sourceLabel: 'Tied highest non-red top cards without Factory',
+        sourceLabel: 'Tied highest non-red top cards without {{factory}}',
         allowSkip: false,
       });
       return 'awaiting_prompt';
@@ -1021,7 +1022,7 @@ export function startDogmaStepAges6to8(
     // (8) ANTIBIOTICS [Yellow] B078
     case 'B078': {
       if (execPlayer.hand.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Hand empty.');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Hand empty.');
         return 'completed';
       }
       const maxPick = Math.min(3, execPlayer.hand.length);
@@ -1048,7 +1049,7 @@ export function startDogmaStepAges6to8(
         (c) => c.color !== 'yellow' && cardHasIcon(c, 'clock')
       );
       if (eligible.length === 0) {
-        logStep(state, ctx, execPlayer.id, true, 'No top non-yellow card with Clock on board.');
+        recordActionFailure(state, ctx, execPlayer.id, true, 'No top non-yellow card with {{clock}} on board.');
         return 'completed';
       }
       if (eligible.length === 1) {
@@ -1064,7 +1065,7 @@ export function startDogmaStepAges6to8(
         min: 1,
         max: 1,
         candidates: eligible,
-        sourceLabel: 'Top non-yellow cards with Clock',
+        sourceLabel: 'Top non-yellow cards with {{clock}}',
         allowSkip: false,
       });
       return 'awaiting_prompt';
@@ -1077,7 +1078,7 @@ export function startDogmaStepAges6to8(
           (c) => c.color !== 'green' && cardHasIcon(c, 'factory')
         );
         if (eligible.length === 0) {
-          logStep(state, ctx, execPlayer.id, true, 'No top non-green card with Factory on board.');
+          recordActionFailure(state, ctx, execPlayer.id, true, 'No top non-green card with {{factory}} on board.');
           return 'completed';
         }
         if (eligible.length === 1) {
@@ -1105,12 +1106,12 @@ export function startDogmaStepAges6to8(
           id: makePromptId(state, ctx, 'corp', execPlayer.id),
           kind: 'choose_cards',
           playerId: execPlayer.id,
-          title: `Demand (CORPORATIONS): Transfer Factory Card`,
+          title: `Demand (CORPORATIONS): Transfer {{factory}} Card`,
           subtitle: ability.text,
           min: 1,
           max: 1,
           candidates: eligible,
-          sourceLabel: 'Top non-green cards with Factory',
+          sourceLabel: 'Top non-green cards with {{factory}}',
           allowSkip: false,
         });
         return 'awaiting_prompt';
@@ -1128,7 +1129,7 @@ export function startDogmaStepAges6to8(
     case 'B081': {
       if (ability.index === 1) {
         if (execPlayer.hand.length === 0) {
-          logStep(state, ctx, execPlayer.id, isDemand, 'Hand empty (no card to return).');
+          recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Hand empty (no card to return).');
           return 'completed';
         }
         ctx.subState = { phase: 'mass_media_return' };
@@ -1153,7 +1154,7 @@ export function startDogmaStepAges6to8(
     // (8) QUANTUM THEORY [Blue] B082
     case 'B082': {
       if (execPlayer.hand.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'Hand empty.');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'Hand empty.');
         return 'completed';
       }
       const maxPick = Math.min(2, execPlayer.hand.length);
@@ -1178,7 +1179,7 @@ export function startDogmaStepAges6to8(
     case 'B083': {
       const clockColors = countColorsWithIcon(execPlayer.board, 'clock');
       if (clockColors === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'No board color has Clock.');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No board color has {{clock}}.');
         return 'completed';
       }
       return advanceRocketryStep(state, ctx, execPlayer, isDemand, clockColors, ability);
@@ -1204,11 +1205,11 @@ export function startDogmaStepAges6to8(
         resolveCardEffectVictory(
           state,
           [execPlayer.id],
-          `${execPlayer.name} wins via Empiricism (${bulbCount} Lightbulb icons)!`
+          `${execPlayer.name} wins via Empiricism (${bulbCount} {{lightbulb}} icons)!`
         );
         return 'gameover';
       }
-      logStep(state, ctx, execPlayer.id, isDemand, `Has ${bulbCount}/20 Lightbulb icons.`);
+      logStep(state, ctx, execPlayer.id, isDemand, `Has ${bulbCount}/20 {{lightbulb}} icons.`);
       return 'completed';
     }
 
@@ -1217,7 +1218,7 @@ export function startDogmaStepAges6to8(
       if (ability.index === 1) {
         const tops = getTopCards(execPlayer.board);
         if (tops.length === 0) {
-          logStep(state, ctx, execPlayer.id, isDemand, 'No top cards on board to tuck.');
+          recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No top cards on board to tuck.');
           return 'completed';
         }
         ctx.subState = { phase: 'socialism_tuck' };
@@ -1240,7 +1241,7 @@ export function startDogmaStepAges6to8(
         state.standardAchievements.some((c) => c.age === age)
       );
       if (availAges.length === 0) {
-        logStep(state, ctx, execPlayer.id, isDemand, 'No available achievement of value 8, 9, or 10 to junk.');
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No available achievement of value 8, 9, or 10 to junk.');
         return 'completed';
       }
       ctx.subState = { phase: 'socialism_junk' };
@@ -1299,7 +1300,7 @@ export function resolvePromptAges6to8(
         ctx,
         stepExecPlayer.id,
         isDemand,
-        `Tucked ${drawRes.card.name} [${drawRes.card.age}] and scored top card(s) without Factory: ${
+        `Tucked ${drawRes.card.name} [${drawRes.card.age}] and scored top card(s) without {{factory}}: ${
           scoredNames.join(', ') || 'none'
         }.`
       );

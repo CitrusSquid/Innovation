@@ -62,16 +62,18 @@ export const COLOR_THEMES: Record<
 
 export const IconGlyph: React.FC<{
   slot: IconSlot;
-  size?: number;
+  size?: number | string;
+  tight?: boolean;
   className?: string;
-}> = ({ slot, size = 22, className = '' }) => {
+}> = ({ slot, size = 22, tight = false, className = '' }) => {
+  const iconViewBox = tight ? '1.2 1.2 21.6 21.6' : '0 0 24 24';
   switch (slot) {
     case 'tower':
       return (
         <svg
           width={size}
           height={size}
-          viewBox="0 0 24 24"
+          viewBox={iconViewBox}
           shapeRendering="geometricPrecision"
           className={className}
           aria-hidden="true"
@@ -87,12 +89,12 @@ export const IconGlyph: React.FC<{
           <rect x="6.5" y="10" width="11" height="1.2" fill="#4A2D28" />
         </svg>
       );
-    case 'coin':
+    case 'crown':
       return (
         <svg
           width={size}
           height={size}
-          viewBox="0 0 24 24"
+          viewBox={iconViewBox}
           shapeRendering="geometricPrecision"
           className={className}
           aria-hidden="true"
@@ -113,7 +115,7 @@ export const IconGlyph: React.FC<{
         <svg
           width={size}
           height={size}
-          viewBox="0 0 24 24"
+          viewBox={iconViewBox}
           shapeRendering="geometricPrecision"
           className={className}
           aria-hidden="true"
@@ -134,7 +136,7 @@ export const IconGlyph: React.FC<{
         <svg
           width={size}
           height={size}
-          viewBox="0 0 24 24"
+          viewBox={iconViewBox}
           shapeRendering="geometricPrecision"
           className={className}
           aria-hidden="true"
@@ -154,7 +156,7 @@ export const IconGlyph: React.FC<{
         <svg
           width={size}
           height={size}
-          viewBox="0 0 24 24"
+          viewBox={iconViewBox}
           shapeRendering="geometricPrecision"
           className={className}
           aria-hidden="true"
@@ -174,7 +176,7 @@ export const IconGlyph: React.FC<{
         <svg
           width={size}
           height={size}
-          viewBox="0 0 24 24"
+          viewBox={iconViewBox}
           shapeRendering="geometricPrecision"
           className={className}
           aria-hidden="true"
@@ -189,7 +191,7 @@ export const IconGlyph: React.FC<{
         <svg
           width={size}
           height={size}
-          viewBox="0 0 24 24"
+          viewBox={iconViewBox}
           shapeRendering="geometricPrecision"
           className={className}
           aria-hidden="true"
@@ -210,7 +212,7 @@ export const IconGlyph: React.FC<{
         <svg
           width={size}
           height={size}
-          viewBox="0 0 24 24"
+          viewBox={iconViewBox}
           shapeRendering="geometricPrecision"
           className={className}
           aria-hidden="true"

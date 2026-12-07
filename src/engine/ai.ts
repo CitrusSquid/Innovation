@@ -356,7 +356,7 @@ export function assessSituation(view: PlayerView): SituationAssessment {
 
   const iconNeedWeights: Record<FunctionalIcon, number> = {
     tower: 1,
-    coin: 1,
+    crown: 1,
     leaf: 1,
     lightbulb: 1,
     factory: 1,
@@ -364,7 +364,7 @@ export function assessSituation(view: PlayerView): SituationAssessment {
     persona: 1,
   };
 
-  for (const ic of ['tower', 'coin', 'leaf', 'lightbulb', 'factory', 'clock', 'persona'] as FunctionalIcon[]) {
+  for (const ic of ['tower', 'crown', 'leaf', 'lightbulb', 'factory', 'clock', 'persona'] as FunctionalIcon[]) {
     let w = 1.0;
     const maxOppIc = opponents.reduce((m, o) => Math.max(m, o.visibleIcons[ic]), 0);
     if (maxOppIc > 0 && myIcons[ic] <= maxOppIc && maxOppIc - myIcons[ic] <= 2) {
@@ -542,7 +542,7 @@ function hashViewDeterministic(view: PlayerView): number {
 
 function makeNeutralCardFromBack(back: CardBack, idx: number): CardInstance {
   const color = ALL_COLORS[(back.age + idx) % ALL_COLORS.length];
-  const iconsList: FunctionalIcon[] = ['tower', 'coin', 'leaf', 'lightbulb', 'factory', 'clock'];
+  const iconsList: FunctionalIcon[] = ['tower', 'crown', 'leaf', 'lightbulb', 'factory', 'clock'];
   const featured = iconsList[(back.age + idx) % iconsList.length];
   return {
     instanceId: back.instanceId || `sim_back_${back.age}_${idx}`,
@@ -2916,13 +2916,13 @@ export function getSpecialAchievementProgressLabel(
   const icons = view.viewer.visibleIcons;
   switch (id) {
     case 'empire': {
-      const met = ['tower', 'coin', 'leaf', 'lightbulb', 'factory', 'clock'].filter(
+      const met = ['tower', 'crown', 'leaf', 'lightbulb', 'factory', 'clock'].filter(
         (ic) => icons[ic as keyof typeof icons] >= 3
       ).length;
       return `${met}/6 icons >= 3`;
     }
     case 'world':
-      return `${icons.clock}/12 Clock`;
+      return `${icons.clock}/12 {{clock}}`;
     case 'monument': {
       const demandTops = countDemandTopCards(view.viewer.board);
       return `${demandTops}/4 Demand tops`;

@@ -1,20 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { debugTakeAnyCard, debugTriggerEndGame } from './engine/debug';
 import { applyAction, createGame, setManualEndTurn } from './engine/engine';
+import { getCurrentActionLabel } from './engine/keywords';
 import { projectPlayerView } from './engine/playerView';
 import { generateRandomSeed } from './engine/rng';
-import { loadSettings, saveSettings, type AppSettings } from './engine/settings';
+import {
+  computeIsHorizontalView,
+  loadSettings,
+  saveSettings,
+  shouldShowPlayerTurnPopups,
+  type AppSettings,
+} from './engine/settings';
 import { applyColorSchemeToDocument } from './engine/themes';
 import { getHighestTopCardAge, getVisibleIconCounts } from './engine/splay';
 import { clearAutoMatch, clearUndoHistory, loadAutoMatch, loadUndoHistory, saveAutoMatch, saveUndoHistory } from './engine/storage';
 import { chooseActionForBackend } from './engine/tdWeights';
 import { shouldInvalidateFairUndo } from './engine/undo';
 import {
+  collectCompletedDogmaFailures,
   collectSequentialPopupEvents,
   computeDogmaParticipantStatuses,
+  computePrivacyCurtainContext,
   createSequentialPopupBaseline,
   flushPendingDogmaNotice,
   formatMatchChronicleText,
+  type DogmaFailureNoticeSummary,
   type PendingDogmaNoticeTracker,
   type SequentialPopupEvent,
 } from './engine/uiHelpers';
@@ -35,6 +45,7 @@ import {
   AboutModal,
   AchievementPopupModal,
   AllAISetupModal,
+  CardActionNoticeModal,
   CardBrowserModal,
   OpponentMoveModal,
   RepeatDrawModal,
@@ -52,9 +63,23 @@ import { UIGuideModal } from './components/UIGuideModal';
 
 type AppPopupItem =
   | { id: string; kind: 'opponent_move'; notice: OpponentMoveNotice }
-  | { id: string; kind: 'self_execute'; event: SelfExecuteEvent }
-  | { id: string; kind: 'repeat_draw'; event: RepeatDrawStepEvent }
+  | { id: string; kind: 'self_execute'; event: SelfExecuteEvent; isRecap?: boolean }
+  | { id: string; kind: 'repeat_draw'; event: RepeatDrawStepEvent; isRecap?: boolean }
+  | { id: string; kind: 'action_notice'; notice: DogmaFailureNoticeSummary }
   | { id: string; kind: 'achievement'; notice: AchievementPopupNotice };
+
+function markPopupAsRecap(item: AppPopupItem): AppPopupItem {
+  if (item.kind === 'opponent_move') {
+    return { ...item, notice: { ...item.notice, isRecap: true } };
+  }
+  if (item.kind === 'self_execute' || item.kind === 'repeat_draw') {
+    return { ...item, isRecap: true };
+  }
+  if (item.kind === 'action_notice') {
+    return { ...item, notice: { ...item.notice, isRecap: true } };
+  }
+  return { ...item, notice: { ...item.notice, isRecap: true } };
+}
 
 function toAppPopupItems(events: SequentialPopupEvent[]): AppPopupItem[] {
   return events.map((item) => {
@@ -83,9 +108,26 @@ function collectPopupItemsFromBaseline(
   );
 }
 
+function filterTurnRepeatDraws(
+  items: AppPopupItem[],
+  state: GameState,
+  showPlayerTurnPopups: boolean
+): AppPopupItem[] {
+  if (showPlayerTurnPopups) return items;
+  return items.filter((item) => {
+    if (item.kind !== 'repeat_draw') return true;
+    const actor = state.players.find((p) => p.id === item.event.actorId);
+    // AI repeat draws remain governed by AI Opponent Move popups; only human-turn repeat draws obey Player turn popups.
+    return Boolean(actor?.isAI);
+  });
+}
+
 function isPopupForActor(item: AppPopupItem, actorId: string, actorName: string): boolean {
   if (item.kind === 'self_execute' || item.kind === 'repeat_draw') {
     return item.event.actorId === actorId;
+  }
+  if (item.kind === 'action_notice') {
+    return item.notice.activatingPlayerId === actorId;
   }
   if (item.kind === 'opponent_move') {
     return item.notice.actorName === actorName;
@@ -97,10 +139,11 @@ function buildDogmaNoticeTracker(
   prevState: GameState,
   nextState: GameState,
   actorId: string,
-  color: Extract<TurnAction, { type: 'dogma' }>['color']
+  color: Extract<TurnAction, { type: 'dogma' }>['color'],
+  includeHumanActors = false
 ): PendingDogmaNoticeTracker | null {
   const actorBefore = prevState.players.find((p) => p.id === actorId);
-  if (!actorBefore || !actorBefore.isAI) return null;
+  if (!actorBefore || (!includeHumanActors && !actorBefore.isAI)) return null;
 
   const stack = actorBefore.board[color];
   const topCard = stack.cards[stack.cards.length - 1];
@@ -122,9 +165,11 @@ function buildDogmaNoticeTracker(
 
   const parentLogId =
     nextState.activeDogma?.parentLogId ?? nextState.log[prevState.log.length]?.id ?? '';
+  const actionLabel = getCurrentActionLabel(prevState);
 
   return {
     parentLogId,
+    ...(actionLabel ? { actionLabel } : {}),
     actorId: actorBefore.id,
     actorName: actorBefore.name,
     title: `Dogma - ${topCard.name}`,
@@ -141,13 +186,14 @@ function trackerToNotice(
   nextState: GameState
 ): OpponentMoveNotice {
   return {
-    id: `opp_move_${nextState.turnNumber}_${nextState.log.length}_${tracker.shownLogIds.size}`,
+    id: `opp_move_${tracker.actorId}_${nextState.turnNumber}_${nextState.log.length}_${tracker.shownLogIds.size}`,
     actorName: tracker.actorName,
     kind: 'dogma',
     title: tracker.title,
     card: tracker.card,
     featuredIcon: tracker.featuredIcon,
     dogmaParticipants: tracker.dogmaParticipants,
+    ...(tracker.actionLabel ? { actionLabel: tracker.actionLabel } : {}),
     details,
   };
 }
@@ -159,28 +205,37 @@ function buildOpponentMoveNotice(
   action: TurnAction,
   mode: AppSettings['showOpponentMoves'],
   suppressPopups: boolean,
-  singleHumanViewerId?: string | null
+  viewerId?: string | null,
+  includeHumanActors = false
 ): OpponentMoveNotice | null {
   const actorBefore = prevState.players.find((p) => p.id === actorId);
   const actorAfter = nextState.players.find((p) => p.id === actorId);
-  if (mode !== 'full' || suppressPopups || !actorBefore || !actorAfter || !actorBefore.isAI) {
+  if (
+    mode !== 'full' ||
+    suppressPopups ||
+    !actorBefore ||
+    !actorAfter ||
+    (!includeHumanActors && !actorBefore.isAI)
+  ) {
     return null;
   }
 
   const newLogs = nextState.log
     .slice(prevState.log.length)
     .filter((e) => !e.fullOnly)
-    .map((e) => (singleHumanViewerId ? e.viewerMessages?.[singleHumanViewerId] : undefined) ?? e.message);
+    .map((e) => (viewerId ? e.viewerMessages?.[viewerId] : undefined) ?? e.message);
+  const actionLabel = getCurrentActionLabel(prevState);
 
   if (action.type === 'meld') {
     const card = actorBefore.hand.find((c) => c.instanceId === action.cardInstanceId);
     if (!card) return null;
     return {
-      id: `opp_move_${nextState.turnNumber}_${nextState.log.length}`,
+      id: `opp_move_${actorBefore.id}_${nextState.turnNumber}_${nextState.log.length}`,
       actorName: actorBefore.name,
       kind: 'meld',
       title: `Meld - ${card.name}`,
       card,
+      ...(actionLabel ? { actionLabel } : {}),
       details: newLogs,
     };
   }
@@ -191,27 +246,41 @@ function buildOpponentMoveNotice(
       .filter((c) => !beforeIds.has(c.instanceId))
       .map((c) => c.age);
     return {
-      id: `opp_move_${nextState.turnNumber}_${nextState.log.length}`,
+      id: `opp_move_${actorBefore.id}_${nextState.turnNumber}_${nextState.log.length}`,
       actorName: actorBefore.name,
       kind: 'draw',
       title: `${actorBefore.name} Drew Card`,
       drawnAges: drawnAges.length > 0 ? drawnAges : undefined,
+      ...(actionLabel ? { actionLabel } : {}),
       details: newLogs,
     };
   }
 
   if (action.type === 'achieve') {
     return {
-      id: `opp_move_${nextState.turnNumber}_${nextState.log.length}`,
+      id: `opp_move_${actorBefore.id}_${nextState.turnNumber}_${nextState.log.length}`,
       actorName: actorBefore.name,
       kind: 'achieve',
       title: `${actorBefore.name} Achieved`,
       achievedAge: action.age,
+      ...(actionLabel ? { actionLabel } : {}),
       details: newLogs,
     };
   }
 
   return null;
+}
+
+function getActiveActorId(state: GameState | null): string | null {
+  if (!state || state.phase === 'gameover') return null;
+  if (state.pendingPrompts.length > 0) {
+    return state.pendingPrompts[0].playerId;
+  }
+  return state.players[state.currentPlayerIndex]?.id ?? null;
+}
+
+function isMultiHumanState(state: GameState | null): boolean {
+  return Boolean(state && state.players.filter((p) => !p.isAI).length > 1);
 }
 
 export function App() {
@@ -247,7 +316,7 @@ export function App() {
   const [undoStack, setUndoStack] = useState<GameState[]>([]);
   const [redoStack, setRedoStack] = useState<GameState[]>([]);
   const [historyRevision, setHistoryRevision] = useState(0);
-  const [handoffRevealedForKey, setHandoffRevealedForKey] = useState<string>('');
+  const [revealedHumanId, setRevealedHumanId] = useState<string | null>(null);
   const [lastHumanViewerId, setLastHumanViewerId] = useState<string | null>(null);
   const [showRulesModal, setShowRulesModal] = useState(false);
   const [showUIGuideModal, setShowUIGuideModal] = useState(false);
@@ -263,10 +332,20 @@ export function App() {
   const [aiPaused, setAiPaused] = useState<boolean>(false);
   const [victoryHiddenForInspect, setVictoryHiddenForInspect] = useState<boolean>(false);
   const [popupQueue, setPopupQueue] = useState<AppPopupItem[]>([]);
+  const [isHorizontalView, setIsHorizontalView] = useState<boolean>(() =>
+    computeIsHorizontalView(
+      settings.layoutMode,
+      typeof window !== 'undefined' ? window.innerWidth : 1280,
+      typeof window !== 'undefined' ? window.innerHeight : 800
+    )
+  );
   const [aiTraces, setAiTraces] = useState<AIDecisionTrace[]>([]);
   const [debugToast, setDebugToast] = useState<string | null>(null);
   const debugToastTimerRef = useRef<number | null>(null);
   const activeAIDogmaTrackerRef = useRef<PendingDogmaNoticeTracker | null>(null);
+  const multiHumanTrackersRef = useRef<Record<string, PendingDogmaNoticeTracker | null>>({});
+  const pendingPopupsByHumanRef = useRef<Record<string, AppPopupItem[]>>({});
+  const emittedFailureIdsRef = useRef<Set<string>>(new Set());
   const aiTracesByStateRef = useRef<WeakMap<GameState, AIDecisionTrace[]>>(new WeakMap());
   const aiTracesRef = useRef<AIDecisionTrace[]>(aiTraces);
   aiTracesRef.current = aiTraces;
@@ -311,6 +390,17 @@ export function App() {
   }, [settings.colorScheme]);
 
   useEffect(() => {
+    const syncLayout = () => {
+      setIsHorizontalView(
+        computeIsHorizontalView(settings.layoutMode, window.innerWidth, window.innerHeight)
+      );
+    };
+    syncLayout();
+    window.addEventListener('resize', syncLayout);
+    return () => window.removeEventListener('resize', syncLayout);
+  }, [settings.layoutMode]);
+
+  useEffect(() => {
     return () => {
       if (debugToastTimerRef.current !== null) {
         window.clearTimeout(debugToastTimerRef.current);
@@ -331,6 +421,36 @@ export function App() {
     setPopupQueue((prev) => prev.slice(1));
   }, []);
 
+  const resetPopupTracking = useCallback((seedState?: GameState | null) => {
+    setPopupQueue([]);
+    activeAIDogmaTrackerRef.current = null;
+    multiHumanTrackersRef.current = {};
+    pendingPopupsByHumanRef.current = {};
+    emittedFailureIdsRef.current = new Set(
+      (seedState?.dogmaFailureEvents ?? []).map((ev) => ev.id)
+    );
+  }, []);
+
+  const queueCatchUpForHuman = useCallback((humanId: string, items: AppPopupItem[]) => {
+    if (items.length === 0) return;
+    const prev = pendingPopupsByHumanRef.current[humanId] ?? [];
+    const seen = new Set(prev.map((item) => item.id));
+    const fresh = items.filter((item) => !seen.has(item.id)).map(markPopupAsRecap);
+    if (fresh.length > 0) {
+      pendingPopupsByHumanRef.current[humanId] = [...prev, ...fresh];
+    }
+  }, []);
+
+  const flushCatchUpForHuman = useCallback(
+    (humanId: string) => {
+      const queued = pendingPopupsByHumanRef.current[humanId];
+      if (!queued || queued.length === 0) return;
+      delete pendingPopupsByHumanRef.current[humanId];
+      enqueuePopups(queued);
+    },
+    [enqueuePopups]
+  );
+
   const handleUpdateSettings = useCallback(
     (patch: Partial<AppSettings>) => {
       setSettings((prev) => {
@@ -339,9 +459,9 @@ export function App() {
         return next;
       });
       if (patch.autoEndTurn !== undefined) {
-        const manual = !patch.autoEndTurn;
         const prev = gameStateRef.current;
         if (prev) {
+          const manual = isMultiHumanState(prev) || !patch.autoEndTurn;
           const next = setManualEndTurn(prev, manual, !aiAutoMode && manual);
           if (
             (next.undoMode ?? 'off') === 'fair' &&
@@ -422,6 +542,335 @@ export function App() {
   const isAllAI = gameState !== null && humanPlayers.length === 0;
   const isMultiHuman = humanPlayers.length > 1;
 
+  const deliverActionPopups = useCallback(
+    (prevState: GameState, nextState: GameState, actorId: string, action: TurnAction) => {
+      const actorBefore = prevState.players.find((p) => p.id === actorId);
+      if (!actorBefore) return;
+
+      const humans = nextState.players.filter((p) => !p.isAI);
+      const allAI = humans.length === 0;
+      const multiHuman = humans.length > 1;
+      const suppressAll = allAI && aiAutoMode;
+      if (suppressAll) {
+        activeAIDogmaTrackerRef.current = null;
+        return;
+      }
+
+      const showPlayerTurnPopups = shouldShowPlayerTurnPopups(
+        settings.playerTurnPopups,
+        isHorizontalView
+      );
+      const completedFailures = collectCompletedDogmaFailures(
+        nextState,
+        emittedFailureIdsRef.current
+      );
+      const humanFailures = showPlayerTurnPopups
+        ? completedFailures.filter(
+            (notice) => !nextState.players.find((p) => p.id === notice.activatingPlayerId)?.isAI
+          )
+        : [];
+      const makeFailureItems = (notices: DogmaFailureNoticeSummary[]): AppPopupItem[] =>
+        notices.map((notice) => ({ id: notice.id, kind: 'action_notice', notice }));
+
+      if (!multiHuman) {
+        const singleHumanViewerId = humans.length === 1 ? humans[0].id : null;
+        const defaultBaseline = createSequentialPopupBaseline(prevState);
+
+        if (actorBefore.isAI) {
+          const tracker =
+            action.type === 'dogma' && settings.showOpponentMoves !== 'off'
+              ? buildDogmaNoticeTracker(prevState, nextState, actorId, action.color)
+              : action.type === 'answer_prompt' && settings.showOpponentMoves !== 'off'
+              ? activeAIDogmaTrackerRef.current
+              : null;
+
+          if (tracker && !tracker.popupBaseline) {
+            tracker.popupBaseline = defaultBaseline;
+          }
+
+          const batch: AppPopupItem[] = [];
+          if (tracker) {
+            const flushed = flushPendingDogmaNotice(tracker, nextState, {
+              excludeSelfExecuteSubEntries: true,
+              viewerId: singleHumanViewerId ?? undefined,
+            });
+            if (flushed.details !== null) {
+              const notice = trackerToNotice(tracker, flushed.details, nextState);
+              batch.push({ id: `opp_${notice.id}`, kind: 'opponent_move', notice });
+              batch.push(
+                ...filterTurnRepeatDraws(
+                  collectPopupItemsFromBaseline(
+                    tracker.popupBaseline ?? defaultBaseline,
+                    nextState,
+                    settings,
+                    false
+                  ),
+                  nextState,
+                  showPlayerTurnPopups
+                )
+              );
+              tracker.popupBaseline = createSequentialPopupBaseline(nextState);
+            }
+            activeAIDogmaTrackerRef.current = flushed.done ? null : tracker;
+          } else {
+            if (action.type === 'dogma' || settings.showOpponentMoves === 'off') {
+              activeAIDogmaTrackerRef.current = null;
+            }
+            const seqItems = filterTurnRepeatDraws(
+              collectPopupItemsFromBaseline(defaultBaseline, nextState, settings, false),
+              nextState,
+              showPlayerTurnPopups
+            );
+            const rawNotice = buildOpponentMoveNotice(
+              prevState,
+              nextState,
+              actorId,
+              action,
+              settings.showOpponentMoves,
+              false,
+              singleHumanViewerId
+            );
+            const hasAch = seqItems.some((item) => item.kind === 'achievement');
+            const notice = rawNotice && rawNotice.kind === 'achieve' && hasAch ? null : rawNotice;
+            if (notice) {
+              batch.push({ id: `opp_${notice.id}`, kind: 'opponent_move', notice });
+            }
+            batch.push(...seqItems);
+          }
+          batch.push(...makeFailureItems(humanFailures));
+          if (batch.length > 0) enqueuePopups(batch);
+        } else {
+          const seqItems = filterTurnRepeatDraws(
+            collectPopupItemsFromBaseline(defaultBaseline, nextState, settings, false),
+            nextState,
+            showPlayerTurnPopups
+          );
+          const batch: AppPopupItem[] = [...seqItems, ...makeFailureItems(humanFailures)];
+
+          if (action.type === 'answer_prompt' && activeAIDogmaTrackerRef.current) {
+            const tracker = activeAIDogmaTrackerRef.current;
+            if (settings.showOpponentMoves !== 'off') {
+              const flushed = flushPendingDogmaNotice(tracker, nextState, {
+                excludeSelfExecuteSubEntries: true,
+                skipEmitIfOnlyActorId: action.playerId,
+                viewerId: singleHumanViewerId ?? undefined,
+              });
+              if (flushed.details !== null && flushed.details.length > 0) {
+                const notice = trackerToNotice(tracker, flushed.details, nextState);
+                const oppPopup: AppPopupItem = {
+                  id: `opp_${notice.id}`,
+                  kind: 'opponent_move',
+                  notice,
+                };
+                const oppStartIdx = batch.findIndex((item) =>
+                  isPopupForActor(item, tracker.actorId, tracker.actorName)
+                );
+                if (oppStartIdx === -1) {
+                  batch.push(oppPopup);
+                } else {
+                  batch.splice(oppStartIdx, 0, oppPopup);
+                }
+              }
+              tracker.popupBaseline = createSequentialPopupBaseline(nextState);
+              if (flushed.done) {
+                activeAIDogmaTrackerRef.current = null;
+              }
+            } else {
+              activeAIDogmaTrackerRef.current = null;
+            }
+          }
+          if (batch.length > 0) enqueuePopups(batch);
+        }
+        return;
+      }
+
+      // Multi-human pass-and-play (including mixed Human + AI teams)
+      const defaultBaseline = createSequentialPopupBaseline(prevState);
+      const nextActorId = getActiveActorId(nextState);
+      const actorOppMode = actorBefore.isAI
+        ? settings.showOpponentMoves
+        : settings.showHumanOpponentMoves;
+      const actorRetainsControl =
+        !actorBefore.isAI &&
+        (nextState.phase === 'gameover' || nextActorId === actorBefore.id);
+
+      // 1) Acting human's own turn notices (achievements, repeat draws, self-executes, or returning prompt results)
+      if (!actorBefore.isAI) {
+        const ownBatch: AppPopupItem[] = [];
+        const ownTracker = multiHumanTrackersRef.current[actorBefore.id] ?? null;
+        if (
+          action.type === 'answer_prompt' &&
+          ownTracker &&
+          actorOppMode !== 'off' &&
+          (nextState.activeDogma === null || nextActorId === actorBefore.id)
+        ) {
+          const flushed = flushPendingDogmaNotice(ownTracker, nextState, {
+            excludeSelfExecuteSubEntries: true,
+            skipEmitIfOnlyActorId: actorBefore.id,
+            viewerId: actorBefore.id,
+          });
+          if (flushed.details !== null && flushed.details.length > 0) {
+            const notice = trackerToNotice(ownTracker, flushed.details, nextState);
+            ownBatch.push({ id: `opp_${notice.id}_${actorBefore.id}`, kind: 'opponent_move', notice });
+          }
+          if (flushed.done) {
+            multiHumanTrackersRef.current[actorBefore.id] = null;
+          }
+        }
+        if (action.type === 'dogma' && nextState.activeDogma && nextActorId !== actorBefore.id) {
+          const activatorTracker = buildDogmaNoticeTracker(
+            prevState,
+            nextState,
+            actorBefore.id,
+            action.color,
+            true
+          );
+          if (activatorTracker) {
+            for (const e of nextState.log.slice(prevState.log.length)) {
+              activatorTracker.shownLogIds.add(e.id);
+            }
+            activatorTracker.hasEmittedInitialNotice = true;
+            activatorTracker.popupBaseline = createSequentialPopupBaseline(nextState);
+            multiHumanTrackersRef.current[actorBefore.id] = activatorTracker;
+          }
+        }
+
+        const seqForActor = filterTurnRepeatDraws(
+          collectPopupItemsFromBaseline(defaultBaseline, nextState, settings, false),
+          nextState,
+          showPlayerTurnPopups
+        );
+        ownBatch.push(...seqForActor);
+        ownBatch.push(
+          ...makeFailureItems(
+            humanFailures.filter((notice) => notice.activatingPlayerId === actorBefore.id)
+          )
+        );
+
+        if (ownBatch.length > 0) {
+          if (actorRetainsControl || nextState.phase === 'gameover') {
+            enqueuePopups(ownBatch);
+          } else {
+            queueCatchUpForHuman(actorBefore.id, ownBatch);
+          }
+        }
+      }
+
+      const deferredHumanFailures = humanFailures.filter(
+        (notice) => actorBefore.isAI || notice.activatingPlayerId !== actorBefore.id
+      );
+      for (const notice of deferredHumanFailures) {
+        const items = makeFailureItems([notice]);
+        if (nextState.phase === 'gameover') {
+          enqueuePopups(items);
+        } else {
+          queueCatchUpForHuman(notice.activatingPlayerId, items);
+        }
+      }
+
+      if (nextState.phase === 'gameover') {
+        multiHumanTrackersRef.current = {};
+        return;
+      }
+
+      // 2) Queue viewer-safe summaries & sequential notices for every other human player
+      for (const human of humans) {
+        if (human.id === actorBefore.id) continue;
+
+        const viewerItems: AppPopupItem[] = [];
+        let tracker = multiHumanTrackersRef.current[human.id] ?? null;
+        if (action.type === 'dogma') {
+          if (actorOppMode !== 'off') {
+            tracker = buildDogmaNoticeTracker(prevState, nextState, actorBefore.id, action.color, true);
+            if (tracker) {
+              tracker.popupBaseline = defaultBaseline;
+            }
+          } else {
+            tracker = null;
+          }
+          multiHumanTrackersRef.current[human.id] = tracker;
+        }
+
+        const readyForHuman =
+          tracker !== null && (nextState.activeDogma === null || nextActorId === human.id);
+
+        if (tracker && readyForHuman) {
+          if (actorOppMode !== 'off') {
+            const flushed = flushPendingDogmaNotice(tracker, nextState, {
+              excludeSelfExecuteSubEntries: true,
+              skipEmitIfOnlyActorId: action.type === 'answer_prompt' ? human.id : undefined,
+              viewerId: human.id,
+            });
+            if (flushed.details !== null) {
+              const notice = trackerToNotice(tracker, flushed.details, nextState);
+              viewerItems.push({ id: `opp_${notice.id}_${human.id}`, kind: 'opponent_move', notice });
+              const seqEvents = collectPopupItemsFromBaseline(
+                tracker.popupBaseline ?? defaultBaseline,
+                nextState,
+                {
+                  showOpponentMoves: actorOppMode,
+                  achievementPopups: settings.achievementPopups,
+                },
+                false
+              ).filter((item) => item.kind !== 'repeat_draw');
+              viewerItems.push(...seqEvents);
+              tracker.popupBaseline = createSequentialPopupBaseline(nextState);
+            }
+            if (flushed.done) {
+              multiHumanTrackersRef.current[human.id] = null;
+            }
+          } else {
+            multiHumanTrackersRef.current[human.id] = null;
+          }
+        } else if (!tracker || nextState.activeDogma === null) {
+          if (nextState.activeDogma === null) {
+            multiHumanTrackersRef.current[human.id] = null;
+          }
+          const seqItems = collectPopupItemsFromBaseline(
+            defaultBaseline,
+            nextState,
+            {
+              showOpponentMoves: actorOppMode,
+              achievementPopups: settings.achievementPopups,
+            },
+            false
+          ).filter((item) => item.kind !== 'repeat_draw');
+
+          const rawNotice =
+            action.type === 'answer_prompt'
+              ? null
+              : buildOpponentMoveNotice(
+                  prevState,
+                  nextState,
+                  actorBefore.id,
+                  action,
+                  actorOppMode,
+                  false,
+                  human.id,
+                  true
+                );
+          const hasAch = seqItems.some((item) => item.kind === 'achievement');
+          const notice = rawNotice && rawNotice.kind === 'achieve' && hasAch ? null : rawNotice;
+          if (notice) {
+            viewerItems.push({ id: `opp_${notice.id}_${human.id}`, kind: 'opponent_move', notice });
+          }
+          viewerItems.push(...seqItems);
+        }
+
+        if (viewerItems.length > 0) {
+          queueCatchUpForHuman(human.id, viewerItems);
+        }
+      }
+    },
+    [
+      aiAutoMode,
+      isHorizontalView,
+      settings,
+      enqueuePopups,
+      queueCatchUpForHuman,
+    ]
+  );
+
   // Fair AI turn loop (strictly reads ONLY sanitized PlayerView, pauses while popups or Pause active)
   useEffect(() => {
     if (
@@ -470,73 +919,7 @@ export function App() {
         setAiTraces(nextTraces);
       }
 
-      const humansInGame = nextState.players.filter((p) => !p.isAI);
-      const singleHumanViewerId = humansInGame.length === 1 ? humansInGame[0].id : null;
-      const suppressPopups = isAllAI && aiAutoMode;
-      const batch: AppPopupItem[] = [];
-
-      if (!suppressPopups) {
-        const defaultBaseline = createSequentialPopupBaseline(gameState);
-        const tracker =
-          aiAction.type === 'dogma' && settings.showOpponentMoves !== 'off'
-            ? buildDogmaNoticeTracker(gameState, nextState, actor.id, aiAction.color)
-            : aiAction.type === 'answer_prompt' && settings.showOpponentMoves !== 'off'
-            ? activeAIDogmaTrackerRef.current
-            : null;
-
-        if (tracker && !tracker.popupBaseline) {
-          tracker.popupBaseline = defaultBaseline;
-        }
-
-        if (tracker) {
-          const flushed = flushPendingDogmaNotice(tracker, nextState, {
-            excludeSelfExecuteSubEntries: true,
-            viewerId: singleHumanViewerId ?? undefined,
-          });
-          if (flushed.details !== null) {
-            const notice = trackerToNotice(tracker, flushed.details, nextState);
-            batch.push({ id: `opp_${notice.id}`, kind: 'opponent_move', notice });
-            batch.push(
-              ...collectPopupItemsFromBaseline(
-                tracker.popupBaseline ?? defaultBaseline,
-                nextState,
-                settings,
-                suppressPopups
-              )
-            );
-            tracker.popupBaseline = createSequentialPopupBaseline(nextState);
-          }
-          activeAIDogmaTrackerRef.current = flushed.done ? null : tracker;
-        } else {
-          if (aiAction.type === 'dogma' || settings.showOpponentMoves === 'off') {
-            activeAIDogmaTrackerRef.current = null;
-          }
-          const seqItems = collectPopupItemsFromBaseline(
-            defaultBaseline,
-            nextState,
-            settings,
-            suppressPopups
-          );
-          const rawNotice = buildOpponentMoveNotice(
-            gameState,
-            nextState,
-            actor.id,
-            aiAction,
-            settings.showOpponentMoves,
-            suppressPopups,
-            singleHumanViewerId
-          );
-          const hasAch = seqItems.some((item) => item.kind === 'achievement');
-          const notice =
-            rawNotice && rawNotice.kind === 'achieve' && hasAch ? null : rawNotice;
-          if (notice) {
-            batch.push({ id: `opp_${notice.id}`, kind: 'opponent_move', notice });
-          }
-          batch.push(...seqItems);
-        }
-      } else {
-        activeAIDogmaTrackerRef.current = null;
-      }
+      deliverActionPopups(gameState, nextState, actor.id, aiAction);
 
       const mode = gameState.undoMode ?? 'off';
       if (mode === 'fair') {
@@ -552,9 +935,6 @@ export function App() {
       saveAutoMatch(nextState);
       setAutoSavedGame(nextState);
       setGameState(nextState);
-      if (batch.length > 0) {
-        enqueuePopups(batch);
-      }
     }, 420);
 
     return () => window.clearTimeout(timer);
@@ -565,29 +945,29 @@ export function App() {
     aiAutoMode,
     aiPaused,
     popupQueue.length,
-    enqueuePopups,
+    deliverActionPopups,
     persistUndoHistory,
     showSettingsModal,
     showSaveModal,
     settings.debugUnlocked,
     settings.debugShowAiDecisions,
-    settings.showOpponentMoves,
-    settings.achievementPopups,
   ]);
 
   const launchGame = useCallback(
     (config: GameConfig, useAutoMode: boolean) => {
       setLastConfig(config);
       const allAI = Boolean(config.playerIsAI?.length && config.playerIsAI.every(Boolean));
-      const manual = !settings.autoEndTurn;
+      const humanCount = config.playerIsAI
+        ? config.playerIsAI.filter((flag) => !flag).length
+        : config.playerNames.length;
+      const manual = humanCount > 1 || !settings.autoEndTurn;
       const fresh = createGame({
         ...config,
         manualEndTurn: manual,
         manualEndTurnForAI: allAI && !useAutoMode && manual,
       });
-      setHandoffRevealedForKey('');
-      setPopupQueue([]);
-      activeAIDogmaTrackerRef.current = null;
+      setRevealedHumanId(null);
+      resetPopupTracking(fresh);
       aiTracesByStateRef.current = new WeakMap([[fresh, []]]);
       setAiTraces([]);
       setAiPaused(false);
@@ -598,7 +978,7 @@ export function App() {
       setAutoSavedGame(fresh);
       setGameState(fresh);
     },
-    [settings.autoEndTurn, persistUndoHistory]
+    [settings.autoEndTurn, persistUndoHistory, resetPopupTracking]
   );
 
   const handleStartGame = useCallback(
@@ -633,14 +1013,13 @@ export function App() {
         playerIsAI: saved.players.map((p) => p.isAI),
         playerAIBackends: saved.players.map((p) => p.aiBackend ?? 'heuristic'),
       });
-      setHandoffRevealedForKey('');
-      setPopupQueue([]);
-      activeAIDogmaTrackerRef.current = null;
+      setRevealedHumanId(null);
+      resetPopupTracking(saved);
       aiTracesByStateRef.current = new WeakMap();
       setAiTraces([]);
       setVictoryHiddenForInspect(false);
       setAiPaused(false);
-      const manual = !settings.autoEndTurn;
+      const manual = isMultiHumanState(saved) || !settings.autoEndTurn;
       const savedAllAI = saved.players.every((p) => p.isAI);
       const next = setManualEndTurn(saved, manual, savedAllAI && !aiAutoMode && manual);
       const isFairOnOpponentTurn =
@@ -656,7 +1035,7 @@ export function App() {
       setAutoSavedGame(next);
       setGameState(next);
     }
-  }, [settings.autoEndTurn, aiAutoMode, persistUndoHistory]);
+  }, [settings.autoEndTurn, aiAutoMode, persistUndoHistory, resetPopupTracking]);
 
   const handleAction = useCallback(
     (action: TurnAction) => {
@@ -681,64 +1060,24 @@ export function App() {
         } else if (undoStackRef.current.length > 0 || redoStackRef.current.length > 0) {
           persistUndoHistory(next, [], []);
         }
-        saveAutoMatch(next);
-        setAutoSavedGame(next);
-        setGameState(next);
-        const humansInGame = next.players.filter((p) => !p.isAI);
-        const singleHumanViewerId = humansInGame.length === 1 ? humansInGame[0].id : null;
-        const suppressPopups = next.players.every((p) => p.isAI) && aiAutoMode;
-        const seqItems = collectPopupItemsFromBaseline(
-          createSequentialPopupBaseline(prev),
-          next,
-          {
-            showOpponentMoves: settings.showOpponentMoves,
-            achievementPopups: settings.achievementPopups,
-          },
-          suppressPopups
-        );
-        const batch: AppPopupItem[] = [...seqItems];
 
-        if (action.type === 'answer_prompt' && activeAIDogmaTrackerRef.current && !suppressPopups) {
-          const tracker = activeAIDogmaTrackerRef.current;
-          if (settings.showOpponentMoves !== 'off') {
-            const flushed = flushPendingDogmaNotice(tracker, next, {
-              excludeSelfExecuteSubEntries: true,
-              skipEmitIfOnlyActorId: action.playerId,
-              viewerId: singleHumanViewerId ?? undefined,
-            });
-            if (flushed.details !== null && flushed.details.length > 0) {
-              const notice = trackerToNotice(tracker, flushed.details, next);
-              const oppPopup: AppPopupItem = {
-                id: `opp_${notice.id}`,
-                kind: 'opponent_move',
-                notice,
-              };
-              const oppStartIdx = batch.findIndex((item) =>
-                isPopupForActor(item, tracker.actorId, tracker.actorName)
-              );
-              if (oppStartIdx === -1) {
-                batch.push(oppPopup);
-              } else {
-                batch.splice(oppStartIdx, 0, oppPopup);
-              }
-            }
-            tracker.popupBaseline = createSequentialPopupBaseline(next);
-            if (flushed.done) {
-              activeAIDogmaTrackerRef.current = null;
-            }
-          } else {
-            activeAIDogmaTrackerRef.current = null;
+        if (isMultiHumanState(next)) {
+          const nextActorId = getActiveActorId(next);
+          const nextActor = next.players.find((p) => p.id === nextActorId) ?? null;
+          if (!nextActor || nextActor.isAI) {
+            setRevealedHumanId(null);
           }
         }
 
-        if (batch.length > 0) {
-          enqueuePopups(batch);
-        }
+        saveAutoMatch(next);
+        setAutoSavedGame(next);
+        setGameState(next);
+        deliverActionPopups(prev, next, action.playerId, action);
       } catch (err) {
         console.error('Action rejected:', err);
       }
     },
-    [aiAutoMode, settings.achievementPopups, settings.showOpponentMoves, enqueuePopups, persistUndoHistory]
+    [deliverActionPopups, persistUndoHistory]
   );
 
   const restoreHistorySnapshot = useCallback(
@@ -748,32 +1087,28 @@ export function App() {
       nextUndo: GameState[],
       nextRedo: GameState[]
     ) => {
-      const manual = !settings.autoEndTurn;
       const targetAllAI = targetState.players.every((p) => p.isAI);
+      const targetMultiHuman = isMultiHumanState(targetState);
+      const manual = targetMultiHuman || !settings.autoEndTurn;
       const synced = setManualEndTurn(targetState, manual, targetAllAI && !aiAutoMode && manual);
 
-      const currentActorId =
-        currentState.pendingPrompts[0]?.playerId ??
-        currentState.players[currentState.currentPlayerIndex]?.id ??
-        null;
-      const nextActorId =
-        synced.pendingPrompts[0]?.playerId ??
-        synced.players[synced.currentPlayerIndex]?.id ??
-        null;
-      const targetHumans = synced.players.filter((p) => !p.isAI);
-      const nextHandoffKey =
-        targetHumans.length > 1 && nextActorId
-          ? `${synced.phase}_${synced.turnNumber}_${nextActorId}`
-          : '';
+      const currentActorId = getActiveActorId(currentState);
+      const nextActorId = getActiveActorId(synced);
+      const nextActor = synced.players.find((p) => p.id === nextActorId) ?? null;
 
-      if (targetHumans.length > 1 && nextActorId && nextActorId === currentActorId) {
-        setHandoffRevealedForKey(nextHandoffKey);
+      if (
+        targetMultiHuman &&
+        nextActor &&
+        !nextActor.isAI &&
+        nextActor.id === currentActorId &&
+        revealedHumanId === nextActor.id
+      ) {
+        setRevealedHumanId(nextActor.id);
       } else {
-        setHandoffRevealedForKey('');
+        setRevealedHumanId(null);
       }
 
-      setPopupQueue([]);
-      activeAIDogmaTrackerRef.current = null;
+      resetPopupTracking(synced);
       aiTracesByStateRef.current.set(currentState, aiTracesRef.current);
       const restoredTraces =
         aiTracesByStateRef.current.get(targetState) ??
@@ -790,7 +1125,7 @@ export function App() {
       setGameState(synced);
       setHistoryRevision((r) => r + 1);
     },
-    [settings.autoEndTurn, aiAutoMode, persistUndoHistory]
+    [settings.autoEndTurn, aiAutoMode, revealedHumanId, persistUndoHistory, resetPopupTracking]
   );
 
   const isFairOpponentTurnLocked = useCallback((state: GameState | null): boolean => {
@@ -838,8 +1173,10 @@ export function App() {
   useEffect(() => {
     if (activeActor && !activeActor.isAI) {
       setLastHumanViewerId(activeActor.id);
+    } else if (isMultiHuman && activeActor?.isAI && revealedHumanId !== null) {
+      setRevealedHumanId(null);
     }
-  }, [activeActor]);
+  }, [activeActor, isMultiHuman, revealedHumanId]);
 
   // Determine which player's PlayerView to render
   const viewerId = useMemo(() => {
@@ -855,18 +1192,14 @@ export function App() {
     return humanPlayers[0]?.id ?? gameState.players[0].id;
   }, [gameState, isAllAI, isMultiHuman, activeActor, lastHumanViewerId, humanPlayers]);
 
-  const handoffKey = useMemo(() => {
-    if (!gameState || !isMultiHuman || !activeActorId) return '';
-    return `${gameState.phase}_${gameState.turnNumber}_${activeActorId}`;
-  }, [gameState, isMultiHuman, activeActorId]);
+  const curtainContext = useMemo(
+    () => computePrivacyCurtainContext(gameState, revealedHumanId),
+    [gameState, revealedHumanId]
+  );
 
-  const needsPrivacyCurtain =
-    gameState !== null &&
-    isMultiHuman &&
-    gameState.phase !== 'gameover' &&
-    activeActor !== null &&
-    !activeActor.isAI &&
-    handoffRevealedForKey !== handoffKey;
+  const maskViewerSecrets = Boolean(
+    isMultiHuman && gameState && gameState.phase !== 'gameover' && activeActor?.isAI
+  );
 
   const playerView = useMemo(() => {
     if (!gameState || !viewerId) return null;
@@ -878,11 +1211,13 @@ export function App() {
       showFullChronicle:
         gameState.phase === 'gameover' ||
         (settings.debugUnlocked && settings.debugShowFullChronicle),
+      maskViewerSecrets,
     });
   }, [
     gameState,
     viewerId,
     isAllAI,
+    maskViewerSecrets,
     settings.debugUnlocked,
     settings.debugRevealHidden,
     settings.debugShowFullChronicle,
@@ -925,9 +1260,10 @@ export function App() {
   );
 
   const activePopup = popupQueue[0] ?? null;
+  const visiblePopup = curtainContext.needsCurtain ? null : activePopup;
 
   return (
-    <IconNamingProvider useOfficialIconNames={settings.useOfficialIconNames}>
+    <IconNamingProvider iconNamesMode={settings.iconNamesMode}>
       {!gameState || !playerView ? (
         <TitleScreen
           autoSavedGame={autoSavedGame}
@@ -959,7 +1295,7 @@ export function App() {
             aiTraces={aiTraces}
             aiAutoMode={aiAutoMode}
             isAiPaused={aiPaused}
-            suppressPrompts={activePopup !== null}
+            suppressPrompts={visiblePopup !== null || curtainContext.needsCurtain}
             canUndo={
               (gameState.undoMode ?? 'off') !== 'off' &&
               !isFairOpponentTurnLocked(gameState) &&
@@ -981,20 +1317,25 @@ export function App() {
             onToggleDebugUnlock={handleToggleDebugUnlock}
           />
 
-          {needsPrivacyCurtain && activeActor && (
+          {curtainContext.needsCurtain && (
             <PrivacyCurtain
-              playerName={activeActor.name}
-              phaseLabel={
-                gameState.phase === 'setup' ? 'Starting Card Selection' : `Turn ${gameState.turnNumber}`
-              }
-              onReveal={() => setHandoffRevealedForKey(handoffKey)}
+              playerName={curtainContext.actorName}
+              phaseLabel={curtainContext.phaseLabel}
+              teamLabel={curtainContext.teamLabel}
+              detailLabel={curtainContext.detailLabel}
+              onReveal={() => {
+                setRevealedHumanId(curtainContext.actorId);
+                if (curtainContext.actorId) {
+                  flushCatchUpForHuman(curtainContext.actorId);
+                }
+              }}
             />
           )}
 
           {gameState.phase === 'gameover' &&
             gameState.victory &&
             !victoryHiddenForInspect &&
-            activePopup === null && (
+            visiblePopup === null && (
             <VictoryModal
               summary={gameState.victory.summary}
               reason={gameState.victory.reason}
@@ -1036,7 +1377,7 @@ export function App() {
                   players: playersSummary,
                   chronology: gameState.chronologyEvents ?? [],
                   log: gameState.log,
-                  useOfficialIconNames: settings.useOfficialIconNames,
+                  iconNamesMode: settings.iconNamesMode,
                   useFullChronicle: true,
                 });
                 const stamp = new Date().toISOString().slice(0, 10);
@@ -1059,8 +1400,8 @@ export function App() {
                 setUndoStack([]);
                 setRedoStack([]);
                 setAutoSavedGame(null);
-                setPopupQueue([]);
-                activeAIDogmaTrackerRef.current = null;
+                setRevealedHumanId(null);
+                resetPopupTracking();
                 setVictoryHiddenForInspect(false);
                 setGameState(null);
               }}
@@ -1122,8 +1463,8 @@ export function App() {
             saveAutoMatch(gameState);
             setAutoSavedGame(gameState);
           }
-          setPopupQueue([]);
-          activeAIDogmaTrackerRef.current = null;
+          setRevealedHumanId(null);
+          resetPopupTracking();
           setVictoryHiddenForInspect(false);
           setAiPaused(false);
           setGameState(null);
@@ -1136,27 +1477,34 @@ export function App() {
       />
 
       <OpponentMoveModal
-        notice={activePopup?.kind === 'opponent_move' ? activePopup.notice : null}
+        notice={visiblePopup?.kind === 'opponent_move' ? visiblePopup.notice : null}
         onDismiss={dismissActivePopup}
       />
 
       <SelfExecuteModal
-        event={activePopup?.kind === 'self_execute' ? activePopup.event : null}
+        event={visiblePopup?.kind === 'self_execute' ? visiblePopup.event : null}
+        isRecap={visiblePopup?.kind === 'self_execute' ? Boolean(visiblePopup.isRecap) : false}
         onDismiss={dismissActivePopup}
       />
 
       <RepeatDrawModal
-        event={activePopup?.kind === 'repeat_draw' ? activePopup.event : null}
+        event={visiblePopup?.kind === 'repeat_draw' ? visiblePopup.event : null}
+        isRecap={visiblePopup?.kind === 'repeat_draw' ? Boolean(visiblePopup.isRecap) : false}
         remainingCount={
-          activePopup?.kind === 'repeat_draw'
+          visiblePopup?.kind === 'repeat_draw'
             ? popupQueue.slice(1).filter((item) => item.kind === 'repeat_draw').length
             : 0
         }
         onDismiss={dismissActivePopup}
       />
 
+      <CardActionNoticeModal
+        notice={visiblePopup?.kind === 'action_notice' ? visiblePopup.notice : null}
+        onDismiss={dismissActivePopup}
+      />
+
       <AchievementPopupModal
-        notice={activePopup?.kind === 'achievement' ? activePopup.notice : null}
+        notice={visiblePopup?.kind === 'achievement' ? visiblePopup.notice : null}
         onDismiss={dismissActivePopup}
       />
 
@@ -1172,14 +1520,13 @@ export function App() {
               playerIsAI: loaded.players.map((p) => p.isAI),
               playerAIBackends: loaded.players.map((p) => p.aiBackend ?? 'heuristic'),
             });
-            setHandoffRevealedForKey('');
-            setPopupQueue([]);
-            activeAIDogmaTrackerRef.current = null;
+            setRevealedHumanId(null);
+            resetPopupTracking(loaded);
             aiTracesByStateRef.current = new WeakMap();
             setAiTraces([]);
             setVictoryHiddenForInspect(false);
             setAiPaused(false);
-            const manual = !settings.autoEndTurn;
+            const manual = isMultiHumanState(loaded) || !settings.autoEndTurn;
             const loadedAllAI = loaded.players.every((p) => p.isAI);
             const next = setManualEndTurn(loaded, manual, loadedAllAI && !aiAutoMode && manual);
             persistUndoHistory(next, [], []);
