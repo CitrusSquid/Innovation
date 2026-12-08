@@ -1,13 +1,20 @@
+import { BASE_CARD_DATABASE } from '../data/cards/catalog';
 import { ALL_AGES, ALL_COLORS } from './constants';
 import { getAllSpecialAchievementStatuses } from './keywords';
 import type { CanonicalAIBackend } from './tdWeights';
 import type {
+  CardAbility,
+  CardDefinition,
   CardInstance,
   FunctionalIcon,
   GameState,
   IconSlot,
   PendingPrompt,
 } from './types';
+
+const CARD_DEF_BY_ID = new Map<string, CardDefinition>(
+  BASE_CARD_DATABASE.map((def) => [def.id, def])
+);
 
 const AUTO_SAVE_KEY = 'innovation_4e_autosave_v1';
 const SLOTS_KEY = 'innovation_4e_saveslots_v1';
@@ -52,6 +59,23 @@ function normalizeLegacyIconSlot<T extends string>(icon: T): T {
   return (icon === 'coin' ? 'crown' : icon) as T;
 }
 
+function hydrateCardAbilityFromDef(
+  ability: CardAbility,
+  def: CardDefinition | undefined
+): CardAbility {
+  const normalizedIcon = normalizeLegacyIconSlot(ability.icon) as FunctionalIcon;
+  const canonical = def?.abilities.find((entry) => entry.index === ability.index);
+  if (!canonical) {
+    return ability.icon === normalizedIcon ? ability : { ...ability, icon: normalizedIcon };
+  }
+  return {
+    ...ability,
+    icon: canonical.icon,
+    isDemand: canonical.isDemand,
+    text: canonical.text,
+  };
+}
+
 function normalizeLegacyCardInstance(card: CardInstance | undefined): void {
   if (!card || typeof card !== 'object') return;
   if (card.featuredIcon) {
@@ -64,12 +88,11 @@ function normalizeLegacyCardInstance(card: CardInstance | undefined): void {
       }
     }
   }
+  const def = !card.isPlaceholder && card.defId ? CARD_DEF_BY_ID.get(card.defId) : undefined;
   if (Array.isArray(card.abilities)) {
-    for (const ab of card.abilities) {
-      if (ab?.icon) {
-        ab.icon = normalizeLegacyIconSlot(ab.icon) as FunctionalIcon;
-      }
-    }
+    card.abilities = card.abilities.map((ab) => hydrateCardAbilityFromDef(ab, def));
+  } else if (def) {
+    card.abilities = def.abilities.map((ab) => ({ ...ab }));
   }
 }
 
@@ -80,6 +103,16 @@ function normalizeLegacyPrompt(prompt: PendingPrompt | undefined): void {
   }
   if ('secondaryCandidates' in prompt && Array.isArray(prompt.secondaryCandidates)) {
     for (const c of prompt.secondaryCandidates) normalizeLegacyCardInstance(c);
+  }
+  if ('cards' in prompt && Array.isArray(prompt.cards)) {
+    for (const c of prompt.cards) normalizeLegacyCardInstance(c);
+  }
+  if ('options' in prompt && Array.isArray(prompt.options)) {
+    for (const opt of prompt.options) {
+      if (opt && typeof opt === 'object' && 'defId' in opt) {
+        normalizeLegacyCardInstance(opt as CardInstance);
+      }
+    }
   }
 }
 
@@ -122,17 +155,34 @@ function migrateLegacyCoinIcons(state: GameState): void {
     }
   }
   if (state.activeDogma) {
+    const activeDef = state.activeDogma.sourceCardDefId
+      ? CARD_DEF_BY_ID.get(state.activeDogma.sourceCardDefId)
+      : undefined;
     if (state.activeDogma.featuredIcon) {
       state.activeDogma.featuredIcon = normalizeLegacyIconSlot(
         state.activeDogma.featuredIcon
       ) as FunctionalIcon;
     }
+    if (Array.isArray(state.activeDogma.lockedAbilities)) {
+      state.activeDogma.lockedAbilities = state.activeDogma.lockedAbilities.map((ab) =>
+        hydrateCardAbilityFromDef(ab, activeDef)
+      );
+    }
     for (const step of state.activeDogma.steps ?? []) {
       if (step && typeof step === 'object' && 'ability' in step) {
-        const ability = (step as { ability?: { icon?: FunctionalIcon } }).ability;
-        if (ability?.icon) {
-          ability.icon = normalizeLegacyIconSlot(ability.icon) as FunctionalIcon;
+        const ability = (step as { ability?: CardAbility }).ability;
+        if (ability) {
+          (step as { ability?: CardAbility }).ability = hydrateCardAbilityFromDef(
+            ability,
+            activeDef
+          );
         }
+      }
+      if (step && typeof step === 'object' && step.sourceAbility) {
+        const stepDef = step.sourceCardDefId
+          ? CARD_DEF_BY_ID.get(step.sourceCardDefId)
+          : activeDef;
+        step.sourceAbility = hydrateCardAbilityFromDef(step.sourceAbility, stepDef);
       }
     }
   }

@@ -23,10 +23,33 @@ if (typeof window !== 'undefined') {
     window.location.hostname === '127.0.0.1';
 
   if (isSecurePwaOrigin && 'serviceWorker' in navigator) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let reloadingForSwUpdate = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (
+        hadController &&
+        !reloadingForSwUpdate &&
+        document.body?.dataset?.state === 'title'
+      ) {
+        reloadingForSwUpdate = true;
+        window.location.reload();
+      }
+    });
+
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
-        // Ignore registration errors in restricted contexts
-      });
+      navigator.serviceWorker
+        .register('./sw.js', { scope: './', updateViaCache: 'none' })
+        .then((registration) => {
+          registration.update().catch(() => {});
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+              registration.update().catch(() => {});
+            }
+          });
+        })
+        .catch(() => {
+          // Ignore registration errors in restricted contexts
+        });
     });
   }
 

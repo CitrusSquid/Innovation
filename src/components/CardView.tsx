@@ -18,7 +18,7 @@ import type {
   SplayDirection,
 } from '../engine/types';
 import { COLOR_THEMES, ColorShapeMark, IconGlyph } from './IconGlyph';
-import { FormattedIconText } from '../contexts/IconNamingContext';
+import { FormattedIconText, useIconNaming } from '../contexts/IconNamingContext';
 
 const SPLAY_LABELS: Record<SplayDirection, string> = {
   none: 'Unsplayed',
@@ -260,6 +260,105 @@ export function formatAgeCountsCompact(items: ReadonlyArray<{ age: Age }>): stri
   return grouped.map((g) => `[${g.age}]×${g.count}`).join(' · ');
 }
 
+export interface AbilityMeasureInput {
+  naturalHeight: number;
+  naturalLines: number;
+  padBorderY: number;
+  iconOuterHeight: number;
+  lineHeight: number;
+}
+
+/**
+ * Dynamically allocates per-ability line-clamp budgets inside a dense card body:
+ * - When all abilities fit within `availHeight`, none are truncated (`null`).
+ * - Otherwise, every ability receives at least 1 line and remaining height is
+ *   distributed via water-filling (equalizing lower line counts first, breaking ties
+ *   toward earlier abilities) so short effects cede unused space to longer ones.
+ */
+export function allocateAbilityLineClamps(
+  availHeight: number,
+  gapY: number,
+  items: ReadonlyArray<AbilityMeasureInput>
+): Array<number | null> {
+  const count = items.length;
+  if (count === 0) return [];
+  const totalGap = (count - 1) * gapY;
+  const totalNatural = items.reduce((sum, item) => sum + item.naturalHeight, 0) + totalGap;
+  if (totalNatural <= availHeight + 0.25) {
+    return items.map(() => null);
+  }
+
+  const rowHeight = (idx: number, lines: number): number => {
+    const item = items[idx];
+    if (lines >= item.naturalLines) return item.naturalHeight;
+    return item.padBorderY + Math.max(item.iconOuterHeight, lines * item.lineHeight);
+  };
+
+  const alloc = items.map(() => 1);
+  let currentTotal =
+    alloc.reduce((sum, lines, idx) => sum + rowHeight(idx, lines), 0) + totalGap;
+
+  while (true) {
+    let bestIdx = -1;
+    let bestLines = Number.POSITIVE_INFINITY;
+    let bestDelta = 0;
+
+    for (let i = 0; i < count; i++) {
+      if (alloc[i] >= items[i].naturalLines) continue;
+      const delta = rowHeight(i, alloc[i] + 1) - rowHeight(i, alloc[i]);
+      if (currentTotal + delta <= availHeight + 0.25 && alloc[i] < bestLines) {
+        bestLines = alloc[i];
+        bestIdx = i;
+        bestDelta = delta;
+      }
+    }
+
+    if (bestIdx === -1) break;
+    alloc[bestIdx] += 1;
+    currentTotal += bestDelta;
+  }
+
+  return alloc.map((lines, idx) => (lines >= items[idx].naturalLines ? null : lines));
+}
+
+function getFallbackLineClampClass(
+  mode: 'board' | 'hand' | 'full',
+  effectiveTextSize: CardSizeMode,
+  ultraCompact: boolean,
+  count: number
+): string {
+  if (mode === 'full') return '';
+  if (mode === 'hand') {
+    if (effectiveTextSize === 'large') {
+      if (count >= 3) return 'line-clamp-2';
+      if (count === 2) return 'line-clamp-3 sm:line-clamp-4';
+      return 'line-clamp-8';
+    }
+    if (effectiveTextSize === 'medium') {
+      if (count >= 3) return 'line-clamp-2';
+      if (count === 2) return 'line-clamp-3';
+      return 'line-clamp-7 sm:line-clamp-8';
+    }
+    if (count >= 3) return 'line-clamp-2';
+    if (count === 2) return 'line-clamp-3';
+    return 'line-clamp-7';
+  }
+  // mode === 'board'
+  if (effectiveTextSize === 'large') {
+    if (count >= 3) return ultraCompact ? 'line-clamp-1' : 'line-clamp-2';
+    if (count === 2) return ultraCompact ? 'line-clamp-2 sm:line-clamp-3' : 'line-clamp-3';
+    return ultraCompact ? 'line-clamp-6' : 'line-clamp-7';
+  }
+  if (effectiveTextSize === 'medium') {
+    if (count >= 3) return ultraCompact ? 'line-clamp-1' : 'line-clamp-1 sm:line-clamp-2';
+    if (count === 2) return ultraCompact ? 'line-clamp-2' : 'line-clamp-3';
+    return ultraCompact ? 'line-clamp-5 sm:line-clamp-6' : 'line-clamp-6';
+  }
+  if (count >= 3) return 'line-clamp-1';
+  if (count === 2) return 'line-clamp-2';
+  return 'line-clamp-5';
+}
+
 export const AbilityRows: React.FC<{
   abilities: CardInstance['abilities'];
   defId: string;
@@ -279,10 +378,139 @@ export const AbilityRows: React.FC<{
   ultraCompact = false,
   isMobileLayout = false,
 }) => {
+  const { iconNamesMode } = useIconNaming();
   const effectiveTextSize = textSize ?? cardSize;
+  const isDense = mode !== 'full';
+  const count = abilities.length;
 
-  if (abilities.length === 0) {
-    const isDense = mode !== 'full';
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const rowRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const iconRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const textRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const [dynamicClamps, setDynamicClamps] = useState<Array<number | null> | null>(null);
+  const dynamicClampsRef = useRef<Array<number | null> | null>(dynamicClamps);
+  dynamicClampsRef.current = dynamicClamps;
+
+  useLayoutEffect(() => {
+    if (!isDense || count === 0) {
+      if (dynamicClampsRef.current !== null) {
+        setDynamicClamps(null);
+      }
+      return;
+    }
+
+    const recalc = () => {
+      const root = rootRef.current;
+      const list = listRef.current;
+      if (!root || !list) return;
+
+      const availHeight = root.getBoundingClientRect().height;
+      if (availHeight < 4) return;
+
+      const rows = rowRefs.current.slice(0, count);
+      const icons = iconRefs.current.slice(0, count);
+      const texts = textRefs.current.slice(0, count);
+      if (rows.some((r) => !r) || icons.some((ic) => !ic) || texts.some((t) => !t)) {
+        return;
+      }
+
+      const savedStyles = texts.map((t) => ({
+        display: t!.style.display,
+        boxOrient: t!.style.webkitBoxOrient,
+        lineClamp: t!.style.webkitLineClamp,
+        overflow: t!.style.overflow,
+      }));
+
+      for (const t of texts) {
+        t!.style.display = 'block';
+        t!.style.webkitBoxOrient = '';
+        t!.style.webkitLineClamp = '';
+        t!.style.overflow = '';
+      }
+
+      const gapY =
+        rows.length >= 2
+          ? Math.max(
+              0,
+              rows[1]!.getBoundingClientRect().top - rows[0]!.getBoundingClientRect().bottom
+            )
+          : 0;
+
+      const metrics: AbilityMeasureInput[] = rows.map((rowEl, idx) => {
+        const r = rowEl!;
+        const t = texts[idx]!;
+        const ic = icons[idx]!;
+        const rowRect = r.getBoundingClientRect();
+        const textRect = t.getBoundingClientRect();
+        const iconRect = ic.getBoundingClientRect();
+        const rowStyle = window.getComputedStyle(r);
+        const textStyle = window.getComputedStyle(t);
+        const iconStyle = window.getComputedStyle(ic);
+        const padBorderY =
+          (parseFloat(rowStyle.paddingTop) || 0) +
+          (parseFloat(rowStyle.paddingBottom) || 0) +
+          (parseFloat(rowStyle.borderTopWidth) || 0) +
+          (parseFloat(rowStyle.borderBottomWidth) || 0);
+        const cssLineHeight =
+          parseFloat(textStyle.lineHeight) ||
+          (parseFloat(textStyle.fontSize) || 12) * 1.2;
+        const iconOuterHeight =
+          iconRect.height + (parseFloat(iconStyle.marginTop) || 0);
+        const naturalLines = Math.max(1, Math.round(textRect.height / cssLineHeight));
+        const lineHeight =
+          naturalLines > 0 && textRect.height > 0
+            ? textRect.height / naturalLines
+            : cssLineHeight;
+
+        return {
+          naturalHeight: rowRect.height,
+          naturalLines,
+          padBorderY,
+          iconOuterHeight,
+          lineHeight,
+        };
+      });
+
+      for (let i = 0; i < texts.length; i++) {
+        const saved = savedStyles[i];
+        texts[i]!.style.display = saved.display;
+        texts[i]!.style.webkitBoxOrient = saved.boxOrient;
+        texts[i]!.style.webkitLineClamp = saved.lineClamp;
+        texts[i]!.style.overflow = saved.overflow;
+      }
+
+      const nextClamps = allocateAbilityLineClamps(availHeight, gapY, metrics);
+      const prevClamps = dynamicClampsRef.current;
+      const unchanged =
+        prevClamps !== null &&
+        prevClamps.length === nextClamps.length &&
+        prevClamps.every((v, idx) => v === nextClamps[idx]);
+
+      if (!unchanged) {
+        setDynamicClamps(nextClamps);
+      }
+    };
+
+    recalc();
+    if (typeof ResizeObserver !== 'undefined' && rootRef.current) {
+      const ro = new ResizeObserver(recalc);
+      ro.observe(rootRef.current);
+      return () => ro.disconnect();
+    }
+  }, [
+    isDense,
+    count,
+    abilities,
+    mode,
+    cardSize,
+    effectiveTextSize,
+    ultraCompact,
+    isMobileLayout,
+    iconNamesMode,
+  ]);
+
+  if (count === 0) {
     const denseEmptyTextClass =
       effectiveTextSize === 'large'
         ? 'text-[13.5px] leading-tight'
@@ -302,42 +530,6 @@ export const AbilityRows: React.FC<{
       </div>
     );
   }
-
-  const isDense = mode !== 'full';
-  const count = abilities.length;
-
-  const getLineClampClass = () => {
-    if (mode === 'full') return '';
-    if (mode === 'hand') {
-      if (effectiveTextSize === 'large') {
-        if (count >= 3) return 'line-clamp-2';
-        if (count === 2) return 'line-clamp-3 sm:line-clamp-4';
-        return 'line-clamp-8';
-      }
-      if (effectiveTextSize === 'medium') {
-        if (count >= 3) return 'line-clamp-2';
-        if (count === 2) return 'line-clamp-3';
-        return 'line-clamp-7 sm:line-clamp-8';
-      }
-      if (count >= 3) return 'line-clamp-2';
-      if (count === 2) return 'line-clamp-3';
-      return 'line-clamp-7';
-    }
-    // mode === 'board'
-    if (effectiveTextSize === 'large') {
-      if (count >= 3) return ultraCompact ? 'line-clamp-1' : 'line-clamp-2';
-      if (count === 2) return ultraCompact ? 'line-clamp-2 sm:line-clamp-3' : 'line-clamp-3';
-      return ultraCompact ? 'line-clamp-6' : 'line-clamp-7';
-    }
-    if (effectiveTextSize === 'medium') {
-      if (count >= 3) return ultraCompact ? 'line-clamp-1' : 'line-clamp-1 sm:line-clamp-2';
-      if (count === 2) return ultraCompact ? 'line-clamp-2' : 'line-clamp-3';
-      return ultraCompact ? 'line-clamp-5 sm:line-clamp-6' : 'line-clamp-6';
-    }
-    if (count >= 3) return 'line-clamp-1';
-    if (count === 2) return 'line-clamp-2';
-    return 'line-clamp-5';
-  };
 
   const densePaddingClass = ultraCompact
     ? 'px-0.5 py-[1px] gap-0.5'
@@ -373,15 +565,46 @@ export const AbilityRows: React.FC<{
     : effectiveTextSize === 'medium'
     ? 14
     : 12;
-  const clampClass = getLineClampClass();
+  const fallbackClampClass = getFallbackLineClampClass(
+    mode,
+    effectiveTextSize,
+    ultraCompact,
+    count
+  );
+  const hasMeasuredClamps =
+    isDense && dynamicClamps !== null && dynamicClamps.length === count;
 
-  return (
-    <div className={`w-full ${isDense ? 'space-y-0.5' : 'space-y-2'}`}>
-      {abilities.map((ab) => {
+  const listContent = (
+    <div
+      ref={isDense ? listRef : undefined}
+      className={`w-full ${isDense ? 'space-y-0.5' : 'space-y-2'}`}
+    >
+      {abilities.map((ab, idx) => {
         const demandBody = ab.text.replace(/^I DEMAND\s*/i, '');
+        const measuredClamp = hasMeasuredClamps ? dynamicClamps[idx] : undefined;
+        const textClassName = !isDense
+          ? 'break-words block'
+          : hasMeasuredClamps
+          ? measuredClamp === null
+            ? 'break-words block'
+            : 'break-words'
+          : `break-words ${fallbackClampClass || 'block'}`;
+        const textStyle: React.CSSProperties | undefined =
+          hasMeasuredClamps && measuredClamp !== null && measuredClamp !== undefined
+            ? {
+                display: '-webkit-box',
+                WebkitBoxOrient: 'vertical',
+                WebkitLineClamp: measuredClamp,
+                overflow: 'hidden',
+              }
+            : undefined;
+
         return (
           <div
             key={ab.index}
+            ref={(el) => {
+              rowRefs.current[idx] = el;
+            }}
             className={`w-full rounded flex items-start overflow-hidden ${
               isDense ? denseTextClass : 'px-2.5 py-2 gap-2 text-[12.5px] leading-[1.35]'
             } ${
@@ -390,13 +613,22 @@ export const AbilityRows: React.FC<{
                 : 'bg-[#E9DFC9] text-[#1F1A17] border border-[#1F1A17]/10'
             }`}
           >
-            <IconGlyph
-              slot={ab.icon}
-              size={isDense ? denseGlyphSize : 18}
-              className="shrink-0 mt-[1px]"
-            />
+            <span
+              ref={(el) => {
+                iconRefs.current[idx] = el;
+              }}
+              className="shrink-0 mt-[1px] inline-flex leading-none"
+            >
+              <IconGlyph slot={ab.icon} size={isDense ? denseGlyphSize : 18} />
+            </span>
             <span className="min-w-0 flex-1">
-              <span className={`break-words ${clampClass || 'block'}`}>
+              <span
+                ref={(el) => {
+                  textRefs.current[idx] = el;
+                }}
+                className={textClassName}
+                style={textStyle}
+              >
                 {ab.isDemand ? (
                   <>
                     <strong
@@ -421,6 +653,16 @@ export const AbilityRows: React.FC<{
           </div>
         );
       })}
+    </div>
+  );
+
+  if (!isDense) {
+    return listContent;
+  }
+
+  return (
+    <div ref={rootRef} className="w-full h-full flex-1 min-h-0 overflow-hidden">
+      {listContent}
     </div>
   );
 };
@@ -612,7 +854,7 @@ export const CardTile: React.FC<{
                     <IconGlyph slot={card.icons.tl} size={iconSize} />
                   </div>
                   <div
-                    className={`flex-1 min-w-0 bg-[#F5EFE2] rounded-bl-md border-l border-b border-[#1F1A17]/15 p-1 ${bodyHeightClass} overflow-hidden flex flex-col justify-start`}
+                    className={`flex-1 min-w-0 min-h-0 bg-[#F5EFE2] rounded-bl-md border-l border-b border-[#1F1A17]/15 p-1 ${bodyHeightClass} overflow-hidden flex flex-col justify-start`}
                   >
                     <AbilityRows
                       abilities={card.abilities}
@@ -1133,9 +1375,9 @@ export const ColorStackView: React.FC<{
             <IconGlyph slot={topCard.icons.tl} size={iconSize} />
           </div>
           <div
-            className={`flex-1 min-w-0 bg-[#F5EFE2] rounded-bl-[4px] border-l border-b border-[#1F1A17]/15 ${
+            className={`flex-1 min-w-0 min-h-0 bg-[#F5EFE2] rounded-bl-[4px] border-l border-b border-[#1F1A17]/15 ${
               ultraCompact ? 'p-0.5' : isMobileLayout ? 'px-1 py-0.5' : 'p-1'
-            } overflow-hidden h-full`}
+            } overflow-hidden h-full flex flex-col`}
           >
             <AbilityRows
               abilities={topCard.abilities}

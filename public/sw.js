@@ -1,4 +1,4 @@
-const CACHE_NAME = 'innovation-4e-v1.9.5';
+const CACHE_NAME = 'innovation-4e-v1.11.3';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -11,7 +11,14 @@ const PRECACHE_URLS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).then(() => self.skipWaiting())
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        cache.addAll(
+          PRECACHE_URLS.map((url) => new Request(url, { cache: 'reload' }))
+        )
+      )
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -33,6 +40,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
+  if (request.cache === 'only-if-cached' && request.mode !== 'same-origin') return;
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
@@ -42,11 +50,17 @@ self.addEventListener('fetch', (event) => {
 
   if (isNavigation) {
     event.respondWith(
-      fetch(request)
+      fetch(request.url, { cache: 'no-cache', credentials: 'same-origin' })
         .then((response) => {
           if (response && response.status === 200) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
+            const copyForIndex = response.clone();
+            const copyForRoot = response.clone();
+            caches.open(CACHE_NAME).then((cache) =>
+              Promise.all([
+                cache.put('./index.html', copyForIndex),
+                cache.put('./', copyForRoot),
+              ])
+            );
           }
           return response;
         })
@@ -59,15 +73,24 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) return cached;
-      return fetch(request).then((response) => {
-        if (response && response.status === 200) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      });
+    caches.open(CACHE_NAME).then(async (cache) => {
+      const cached = await cache.match(request);
+      if (cached) {
+        void fetch(request)
+          .then((response) => {
+            if (response && response.status === 200) {
+              return cache.put(request, response.clone());
+            }
+            return undefined;
+          })
+          .catch(() => {});
+        return cached;
+      }
+      const response = await fetch(request);
+      if (response && response.status === 200) {
+        await cache.put(request, response.clone());
+      }
+      return response;
     })
   );
 });
