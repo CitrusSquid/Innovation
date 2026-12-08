@@ -207,3 +207,46 @@ export const SPECIAL_ACHIEVEMENTS: Record<SpecialAchievementId, SpecialAchieveme
     altCardAge: 5,
   },
 };
+
+export interface AgeCountItem {
+  age: Age;
+  count: number;
+}
+
+/** Groups items by age, ordered highest age on the left to lowest on the right. */
+export function groupCountByAge(items: ReadonlyArray<{ age: Age }>): AgeCountItem[] {
+  const map = new Map<Age, number>();
+  for (const item of items) {
+    map.set(item.age, (map.get(item.age) ?? 0) + 1);
+  }
+  return Array.from(map.entries())
+    .sort((a, b) => b[0] - a[0])
+    .map(([age, count]) => ({ age, count }));
+}
+
+export function formatAgeCountsCompact(items: ReadonlyArray<{ age: Age }>): string {
+  const grouped = groupCountByAge(items);
+  if (grouped.length === 0) return 'Empty';
+  return grouped.map((g) => `[${g.age}]×${g.count}`).join(' · ');
+}
+
+/** Formats age counts compactly without a card-count prefix (`[2]`, `3 [1]`, or `[5]×2 · [1]×1`). */
+export function formatAgeBadgesSummary(items: ReadonlyArray<{ age: Age }>): string {
+  if (items.length === 0) return 'none';
+  if (items.length === 1) return `[${items[0].age}]`;
+  const grouped = groupCountByAge(items);
+  if (grouped.length === 1) return `${items.length} [${grouped[0].age}]`;
+  return grouped.map((g) => `[${g.age}]×${g.count}`).join(' · ');
+}
+
+/** Formats an age-based notice phrase (`[2]`, `3 [1]`, or `3 card(s) ([5]×2 · [1]×1)`). */
+export function formatAgeNoticeSummary(
+  items: ReadonlyArray<{ age: Age }>,
+  nounPlural = 'card(s)'
+): string {
+  if (items.length === 0) return `0 ${nounPlural}`;
+  if (items.length === 1) return `[${items[0].age}]`;
+  const grouped = groupCountByAge(items);
+  if (grouped.length === 1) return `${items.length} [${grouped[0].age}]`;
+  return `${items.length} ${nounPlural} (${grouped.map((g) => `[${g.age}]×${g.count}`).join(' · ')})`;
+}

@@ -151,6 +151,8 @@ export type ZoneRef =
   | { kind: 'standard_achievements' }
   | { kind: 'junk' };
 
+export type CardOrderMode = 'meld' | 'tuck' | 'return';
+
 export type PendingPrompt =
   | {
       id: string;
@@ -171,6 +173,7 @@ export type PendingPrompt =
       sourceLabel: string;
       allowSkip?: boolean;
       skipLabel?: string;
+      orderMode?: CardOrderMode | 'none';
     }
   | {
       id: string;
@@ -215,6 +218,7 @@ export type PendingPrompt =
       title: string;
       subtitle?: string;
       cards: CardInstance[];
+      orderMode?: CardOrderMode;
     };
 
 export interface DogmaStep {

@@ -6,7 +6,12 @@ import {
   ArrowUpRight,
   Layers,
 } from 'lucide-react';
-import { ALL_FUNCTIONAL_ICONS } from '../engine/constants';
+import {
+  ALL_FUNCTIONAL_ICONS,
+  formatAgeCountsCompact,
+  groupCountByAge,
+  type AgeCountItem,
+} from '../engine/constants';
 import type { CardSizeMode } from '../engine/settings';
 import { getExposedSlots } from '../engine/splay';
 import type {
@@ -239,26 +244,7 @@ const ExposedIconsStrip: React.FC<{
   );
 };
 
-export interface AgeCountItem {
-  age: Age;
-  count: number;
-}
-
-export function groupCountByAge(items: ReadonlyArray<{ age: Age }>): AgeCountItem[] {
-  const map = new Map<Age, number>();
-  for (const item of items) {
-    map.set(item.age, (map.get(item.age) ?? 0) + 1);
-  }
-  return Array.from(map.entries())
-    .sort((a, b) => b[0] - a[0])
-    .map(([age, count]) => ({ age, count }));
-}
-
-export function formatAgeCountsCompact(items: ReadonlyArray<{ age: Age }>): string {
-  const grouped = groupCountByAge(items);
-  if (grouped.length === 0) return 'Empty';
-  return grouped.map((g) => `[${g.age}]×${g.count}`).join(' · ');
-}
+export { formatAgeCountsCompact, groupCountByAge, type AgeCountItem };
 
 export interface AbilityMeasureInput {
   naturalHeight: number;

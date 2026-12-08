@@ -66,8 +66,12 @@ import type {
 } from '../engine/types';
 import {
   formatSpecialAwardCardName,
+  getChooseCardsOrderHint,
+  getChooseOrderInstruction,
   getSortedSpecialAchievements,
   getZeroSelectionSkipLabels,
+  resolveChooseCardsOrderMode,
+  resolveChooseOrderMode,
   sortCardsByAge,
   type CardAgeSortOrder,
   type DogmaFailureNoticeSummary,
@@ -372,7 +376,9 @@ export const DogmaPromptModal: React.FC<{
       selectedCardIds.length > 0 &&
       selectedCardIds.length >= prompt.min &&
       selectedCardIds.length <= prompt.max;
-    const isMultiOrder = prompt.max > 1;
+    const resolvedOrderMode = resolveChooseCardsOrderMode(prompt);
+    const isOrderedMulti = resolvedOrderMode !== 'none';
+    const orderHint = isOrderedMulti ? getChooseCardsOrderHint(resolvedOrderMode) : '';
 
     const sortedCandidates = sortCardsByAge(prompt.candidates, cardSortOrder);
 
@@ -407,7 +413,7 @@ export const DogmaPromptModal: React.FC<{
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-t-text-sub font-mono-num">
                 <span>
                   <FormattedIconText text={prompt.sourceLabel} />
-                  {isMultiOrder ? ' · Click in order (#1 = top → bottom)' : ''}
+                  {orderHint ? ` · ${orderHint}` : ''}
                   {prompt.candidates.length > 0 ? ' · Double-tap to inspect' : ''}
                 </span>
                 <div className="flex items-center gap-2 shrink-0">
@@ -434,7 +440,7 @@ export const DogmaPromptModal: React.FC<{
                     <div key={card.instanceId} className="relative">
                       {isSelected && (
                         <span className="absolute -top-2 -right-2 z-10 w-6 h-6 rounded-full bg-t-highlight text-t-on-accent font-mono-num text-xs font-bold flex items-center justify-center shadow-md pointer-events-none">
-                          {orderIdx + 1}
+                          {isOrderedMulti ? `#${orderIdx + 1}` : '✓'}
                         </span>
                       )}
                       <CardTile
@@ -667,6 +673,9 @@ export const DogmaPromptModal: React.FC<{
       toggleOrderCard(instanceId);
     };
 
+    const orderMode = resolveChooseOrderMode(prompt);
+    const orderInstruction = getChooseOrderInstruction(orderMode, prompt.cards.length);
+
     return (
       <>
         <div
@@ -680,7 +689,7 @@ export const DogmaPromptModal: React.FC<{
               {renderPromptHeader(prompt.title, prompt.subtitle)}
               <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-t-text-sub">
-                  Click cards in order from #1 (first / top) to #{prompt.cards.length} (last / bottom). Double-tap to inspect.
+                  {orderInstruction} Double-tap to inspect.
                 </p>
                 {prompt.cards.length > 1 && (
                   <CardSortOrderButton

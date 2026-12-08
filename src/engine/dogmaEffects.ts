@@ -1,4 +1,4 @@
-import { ALL_COLORS } from './constants';
+import { ALL_COLORS, formatAgeBadgesSummary, formatAgeNoticeSummary } from './constants';
 import { resolvePromptAges3to5, startDogmaStepAges3to5 } from './dogmaAges3to5';
 import { resolvePromptAges6to8, startDogmaStepAges6to8 } from './dogmaAges6to8';
 import { resolvePromptAges9to11, startDogmaStepAges9to11 } from './dogmaAges9to11';
@@ -455,9 +455,10 @@ export function startDogmaStep(
           min: 0,
           max: towerCards.length,
           candidates: towerCards,
-          sourceLabel: 'Hand cards with {{tower}} (click order = meld order)',
+          sourceLabel: 'Hand cards with {{tower}}',
           allowSkip: true,
           skipLabel: 'Meld None',
+          orderMode: 'meld',
         });
         return 'awaiting_prompt';
       }
@@ -541,7 +542,7 @@ export function startDogmaStep(
         {
           fullMessage: ownerMsg,
           viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], ownerMsg),
-          cards: scoredCards.map((c) => privateNoticeCard(c, [execPlayer.id])),
+          noticeMessage: `Scored ${formatAgeNoticeSummary(scoredCards)} for exclusive colors (${exclusive.join(', ')}).`,
         }
       );
       return 'completed';
@@ -612,9 +613,10 @@ export function startDogmaStep(
           min: 0,
           max: maxPick,
           candidates: execPlayer.hand,
-          sourceLabel: 'Your Hand (click order = return order; scores card of value = count)',
+          sourceLabel: 'Your Hand (scores card of value = count)',
           allowSkip: true,
           skipLabel: 'Return None',
+          orderMode: 'return',
         });
         return 'awaiting_prompt';
       }
@@ -649,9 +651,10 @@ export function startDogmaStep(
           min: 3,
           max: 3,
           candidates: execPlayer.hand,
-          sourceLabel: 'Select 3 cards (click order = return order) or Decline',
+          sourceLabel: 'Your Hand (select 3 or Decline)',
           allowSkip: true,
           skipLabel: 'Decline',
+          orderMode: 'return',
         });
         return 'awaiting_prompt';
       }
@@ -893,6 +896,7 @@ export function startDogmaStep(
           candidates: execPlayer.hand,
           sourceLabel: 'Your Hand (choose 2)',
           allowSkip: false,
+          orderMode: 'none',
         });
         return 'awaiting_prompt';
       }
@@ -942,8 +946,9 @@ export function startDogmaStep(
         min: 1,
         max: 2,
         candidates: execPlayer.hand,
-        sourceLabel: 'Your Hand (click order = meld order)',
+        sourceLabel: 'Your Hand',
         allowSkip: false,
+        orderMode: 'meld',
       });
       return 'awaiting_prompt';
     }
@@ -1055,9 +1060,10 @@ export function startDogmaStep(
         min: 0,
         max: execPlayer.hand.length,
         candidates: execPlayer.hand,
-        sourceLabel: 'Your Hand (click order = return order; scores [2] per distinct value)',
+        sourceLabel: 'Your Hand (scores [2] per distinct value)',
         allowSkip: true,
         skipLabel: 'Return None',
+        orderMode: 'return',
       });
       return 'awaiting_prompt';
     }
@@ -1121,7 +1127,7 @@ export function startDogmaStep(
         logStepWithNotice(state, ctx, execPlayer.id, isDemand, `Drew and scored [${drawRes.drawnFromAge}].`, {
           fullMessage: ownerMsg,
           viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], ownerMsg),
-          cards: drawRes.card ? [privateNoticeCard(drawRes.card, [execPlayer.id])] : undefined,
+          noticeMessage: `Drew and scored [${drawRes.drawnFromAge}].`,
         });
       }
       return 'completed';
@@ -1500,7 +1506,7 @@ export function resolveDogmaPromptAnswer(
         {
           fullMessage: ownerMsg,
           viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], ownerMsg),
-          cards: drawRes.card ? [privateNoticeCard(drawRes.card, [execPlayer.id])] : undefined,
+          noticeMessage: `Returned [${card.age}] and scored [${drawRes.drawnFromAge}].`,
         }
       );
       return 'completed';
@@ -1578,7 +1584,7 @@ export function resolveDogmaPromptAnswer(
         {
           fullMessage: ownerMsg,
           viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], ownerMsg),
-          cards: drawRes.card ? [privateNoticeCard(drawRes.card, [execPlayer.id])] : undefined,
+          noticeMessage: `Returned ${formatAgeNoticeSummary(returnedCards)} and scored [${drawRes.drawnFromAge}].`,
         }
       );
       return 'completed';
@@ -1970,7 +1976,7 @@ export function resolveDogmaPromptAnswer(
         {
           fullMessage: ownerMsg,
           viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], ownerMsg),
-          cards: drawnCards.map((c) => privateNoticeCard(c, [execPlayer.id])),
+          noticeMessage: `Returned ${returnedCards.length} card(s) (${formatAgeBadgesSummary(returnedCards)}; ${distinctAges.size} distinct value(s)) and scored ${formatAgeNoticeSummary(drawnCards)}.`,
         }
       );
       return 'completed';
@@ -2021,6 +2027,7 @@ export function resolveDogmaPromptAnswer(
         {
           fullMessage: ownerMsg,
           viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], ownerMsg),
+          noticeMessage: `Returned [${card.age}] and drew & melded ${drawRes.card?.name ?? ''} [${drawRes.drawnFromAge}].`,
           cards: drawRes.card ? [publicNoticeCard(drawRes.card)] : undefined,
         }
       );

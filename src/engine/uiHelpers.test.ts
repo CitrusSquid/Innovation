@@ -9,6 +9,8 @@ import {
   pickRandomBotName,
 } from './botNames';
 import {
+  formatAgeBadgesSummary,
+  formatAgeNoticeSummary,
   formatIconText,
   getIconLabels,
   SPECIAL_ACHIEVEMENTS,
@@ -55,11 +57,15 @@ import {
   flushPendingDogmaNotice,
   formatMatchChronicleText,
   formatSpecialAwardCardName,
+  getChooseCardsOrderHint,
+  getChooseOrderInstruction,
   getSortedSpecialAchievements,
   getSwipeModeOtherPlayers,
   getZeroSelectionSkipLabels,
   groupLogEntries,
   projectDogmaNoticeGroupForViewer,
+  resolveChooseCardsOrderMode,
+  resolveChooseOrderMode,
   sortCardsByAge,
   type PendingDogmaNoticeTracker,
 } from './uiHelpers';
@@ -2473,12 +2479,12 @@ test('Writing pure hand draw, Sharing Free Draw aggregation, secrecy projection,
     promptId: afterAgri.pendingPrompts[0].id,
     selectedCardIds: [bobRet.instanceId],
   });
-  // Alice still has her prompt pending, while Bob's post-prompt notice record is already marked afterPrompt: true
+  // Alice still has her prompt pending, while Bob's post-prompt notice record uses compact Text + Age Summary
   const bobRecords = (afterAgri.dogmaFailureEvents ?? []).filter((r) => r.stepActorId === 'p2');
   assert.equal(bobRecords.length, 1);
   assert.equal(bobRecords[0].afterPrompt, true);
   assert.equal(bobRecords[0].kind, 'info');
-  assert.ok(bobRecords[0].cards?.some((e) => e.card.defId === 'B020' && e.visibleToPlayerIds?.includes('p2')));
+  assert.equal(bobRecords[0].cards, undefined);
 
   // Complete Alice's prompt too, then project for Bob with includeDirectOpponentSteps: false -> still shows Bob's afterPrompt step
   afterAgri = applyAction(afterAgri, {
@@ -2491,7 +2497,9 @@ test('Writing pure hand draw, Sharing Free Draw aggregation, secrecy projection,
   assert.equal(agriGroups.length, 1);
   const bobPostPrompt = projectDogmaNoticeGroupForViewer(agriGroups[0], 'p2', { includeDirectOpponentSteps: false });
   assert.ok(bobPostPrompt);
-  assert.ok(bobPostPrompt.details.some((d) => d.line.includes('CURRENCY')));
+  assert.equal(bobPostPrompt.cards, undefined);
+  assert.ok(bobPostPrompt.details.some((d) => d.line === 'Returned [1] and scored [2].'));
+  assert.ok(afterAgri.log.some((e) => e.viewerMessages?.p2?.includes('CURRENCY [2]')));
 });
 
 test('deserializeGameState hydrates legacy untokenized card ability texts across hand, prompts, and activeDogma', () => {
@@ -2616,5 +2624,419 @@ test('allocateAbilityLineClamps distributes vertical space sensibly across 1, 2,
       [mkRow(5, 14, 4, 20), mkRow(1, 14, 4, 20)]
     ),
     [4, null]
+  );
+});
+
+test('choose_order and multi-select choose_cards prompts resolve unambiguous orderMode and instructions', () => {
+  // 1. Encyclopedia (B063): choose_order for melding same-color cards -> orderMode 'meld', no contradictory subtitle
+  const sEnc = makePlayingState(701);
+  sEnc.players[0].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [instantiateCard(getCardDefById('B063'), 'enc_top')], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sEnc.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sEnc.players[0].scorePile = [
+    instantiateCard(getCardDefById('B014'), 'enc_p1'), // Code of Laws [1] purple
+    instantiateCard(getCardDefById('B015'), 'enc_p2'), // Mysticism [1] purple
+  ];
+  let rEnc = applyAction(sEnc, { type: 'dogma', playerId: 'p1', color: 'blue' });
+  assert.equal(rEnc.pendingPrompts[0]?.kind, 'choose_option');
+  rEnc = applyAction(rEnc, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: rEnc.pendingPrompts[0].id,
+    selectedOptionId: 'age_1',
+  });
+  const encOrderPrompt = rEnc.pendingPrompts[0];
+  assert.equal(encOrderPrompt?.kind, 'choose_order');
+  if (encOrderPrompt?.kind === 'choose_order') {
+    assert.equal(encOrderPrompt.orderMode, 'meld');
+    assert.equal(resolveChooseOrderMode(encOrderPrompt), 'meld');
+    assert.ok(!/Click cards in order/i.test(encOrderPrompt.subtitle ?? ''));
+    const inst = getChooseOrderInstruction('meld', encOrderPrompt.cards.length);
+    assert.ok(inst.includes('melded first (goes under)'));
+    assert.ok(inst.includes('#2 = melded last (ends on top)'));
+  }
+
+  // 2. Reformation (B045): choose_cards pick is unordered ('none'), then choose_order is 'tuck'
+  const sRef = makePlayingState(702);
+  sRef.players[0].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: {
+      color: 'yellow',
+      cards: [instantiateCard(getCardDefById('B004'), 'ref_y0'), instantiateCard(getCardDefById('B005'), 'ref_y1')],
+      splay: 'left',
+    },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: {
+      color: 'purple',
+      cards: [instantiateCard(getCardDefById('B014'), 'ref_p0'), instantiateCard(getCardDefById('B045'), 'ref_top')],
+      splay: 'left',
+    },
+  };
+  sRef.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sRef.players[0].hand = [
+    instantiateCard(getCardDefById('B001'), 'ref_r1'),
+    instantiateCard(getCardDefById('B002'), 'ref_r2'),
+  ];
+  let rRef = applyAction(sRef, { type: 'dogma', playerId: 'p1', color: 'purple' });
+  rRef = applyAction(rRef, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: rRef.pendingPrompts[0].id,
+    selectedColor: 'purple',
+  });
+  const refPickPrompt = rRef.pendingPrompts[0];
+  assert.equal(refPickPrompt?.kind, 'choose_cards');
+  if (refPickPrompt?.kind === 'choose_cards') {
+    assert.equal(refPickPrompt.orderMode, 'none');
+    assert.equal(resolveChooseCardsOrderMode(refPickPrompt), 'none');
+  }
+  rRef = applyAction(rRef, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: rRef.pendingPrompts[0].id,
+    selectedCardIds: refPickPrompt?.kind === 'choose_cards' ? refPickPrompt.candidates.map((c) => c.instanceId) : [],
+  });
+  const refOrderPrompt = rRef.pendingPrompts[0];
+  assert.equal(refOrderPrompt?.kind, 'choose_order');
+  if (refOrderPrompt?.kind === 'choose_order') {
+    assert.equal(refOrderPrompt.orderMode, 'tuck');
+    assert.equal(resolveChooseOrderMode(refOrderPrompt), 'tuck');
+    assert.ok(!/Click cards in order/i.test(refOrderPrompt.subtitle ?? ''));
+    const inst = getChooseOrderInstruction('tuck', refOrderPrompt.cards.length);
+    assert.ok(inst.includes('tucked first (higher in stack)'));
+    assert.ok(inst.includes('#2 = tucked last (at bottom)'));
+  }
+
+  // 3. Alchemy (B032): choose_order for returning same-age cards -> orderMode 'return'
+  const sAlch = makePlayingState(703);
+  sAlch.players[0].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [instantiateCard(getCardDefById('B032'), 'alch_top')], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sAlch.players[0].hand = [
+    instantiateCard(getCardDefById('B004'), 'alch_h1'),
+    instantiateCard(getCardDefById('B008'), 'alch_h2'),
+  ];
+  sAlch.decks[4].unshift(instantiateCard(getCardDefById('B036'), 'alch_red4'));
+  const rAlch = applyAction(sAlch, { type: 'dogma', playerId: 'p1', color: 'blue' });
+  const alchOrderPrompt = rAlch.pendingPrompts[0];
+  assert.equal(alchOrderPrompt?.kind, 'choose_order');
+  if (alchOrderPrompt?.kind === 'choose_order') {
+    assert.equal(alchOrderPrompt.orderMode, 'return');
+    assert.equal(resolveChooseOrderMode(alchOrderPrompt), 'return');
+    assert.ok(!/#1 =/.test(alchOrderPrompt.subtitle ?? ''));
+    const inst = getChooseOrderInstruction('return', alchOrderPrompt.cards.length);
+    assert.ok(inst.includes('higher in deck, drawn sooner'));
+    assert.ok(inst.includes('#2 = returned last (at bottom)'));
+  }
+
+  // 4. choose_cards multi-select orderMode checks: Masonry ('meld'), Road Building ('meld'),
+  // Lighting ('tuck'), Currency ('return'), Construction ('none')
+  const sMas = makePlayingState(704);
+  sMas.players[0].board.yellow = {
+    color: 'yellow',
+    cards: [instantiateCard(getCardDefById('B006'), 'mas_top')],
+    splay: 'none',
+  };
+  sMas.players[0].hand = [
+    instantiateCard(getCardDefById('B001'), 'mas_h1'),
+    instantiateCard(getCardDefById('B002'), 'mas_h2'),
+  ];
+  const rMas = applyAction(sMas, { type: 'dogma', playerId: 'p1', color: 'yellow' });
+  const masPrompt = rMas.pendingPrompts[0];
+  assert.equal(masPrompt?.kind, 'choose_cards');
+  if (masPrompt?.kind === 'choose_cards') {
+    assert.equal(masPrompt.orderMode, 'meld');
+    assert.equal(resolveChooseCardsOrderMode(masPrompt), 'meld');
+    assert.ok(!/click order/i.test(masPrompt.sourceLabel));
+    assert.ok(getChooseCardsOrderHint('meld').includes('melded first / goes under'));
+    assert.ok(getChooseCardsOrderHint('meld').includes('ends on top'));
+  }
+
+  const sRoad = makePlayingState(705);
+  sRoad.players[0].board.red = {
+    color: 'red',
+    cards: [instantiateCard(getCardDefById('B017'), 'road_top')],
+    splay: 'none',
+  };
+  sRoad.players[0].hand = [
+    instantiateCard(getCardDefById('B004'), 'road_h1'),
+    instantiateCard(getCardDefById('B008'), 'road_h2'),
+  ];
+  const rRoad = applyAction(sRoad, { type: 'dogma', playerId: 'p1', color: 'red' });
+  assert.equal(
+    rRoad.pendingPrompts[0]?.kind === 'choose_cards' && resolveChooseCardsOrderMode(rRoad.pendingPrompts[0]),
+    'meld'
+  );
+
+  const sLight = makePlayingState(706);
+  sLight.players[0].board.purple = {
+    color: 'purple',
+    cards: [instantiateCard(getCardDefById('B074'), 'light_top')],
+    splay: 'none',
+  };
+  sLight.players[0].hand = [
+    instantiateCard(getCardDefById('B004'), 'light_h1'),
+    instantiateCard(getCardDefById('B008'), 'light_h2'),
+  ];
+  const rLight = applyAction(sLight, { type: 'dogma', playerId: 'p1', color: 'purple' });
+  assert.equal(
+    rLight.pendingPrompts[0]?.kind === 'choose_cards' && resolveChooseCardsOrderMode(rLight.pendingPrompts[0]),
+    'tuck'
+  );
+  assert.ok(getChooseCardsOrderHint('tuck').includes('tucked first / higher in stack → last = at bottom'));
+
+  const sCurr = makePlayingState(707);
+  sCurr.players[0].board.green = {
+    color: 'green',
+    cards: [instantiateCard(getCardDefById('B020'), 'curr_top')],
+    splay: 'none',
+  };
+  sCurr.players[0].hand = [
+    instantiateCard(getCardDefById('B004'), 'curr_h1'),
+    instantiateCard(getCardDefById('B008'), 'curr_h2'),
+  ];
+  const rCurr = applyAction(sCurr, { type: 'dogma', playerId: 'p1', color: 'green' });
+  assert.equal(
+    rCurr.pendingPrompts[0]?.kind === 'choose_cards' && resolveChooseCardsOrderMode(rCurr.pendingPrompts[0]),
+    'return'
+  );
+  assert.ok(getChooseCardsOrderHint('return').includes('returned first / higher in deck → last = at bottom'));
+
+  const sCon = makePlayingState(708);
+  sCon.players[0].board.red = {
+    color: 'red',
+    cards: [instantiateCard(getCardDefById('B016'), 'con_top')],
+    splay: 'none',
+  };
+  sCon.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sCon.players[1].hand = [
+    instantiateCard(getCardDefById('B001'), 'con_h1'),
+    instantiateCard(getCardDefById('B004'), 'con_h2'),
+    instantiateCard(getCardDefById('B008'), 'con_h3'),
+  ];
+  const rCon = applyAction(sCon, { type: 'dogma', playerId: 'p1', color: 'red' });
+  assert.equal(
+    rCon.pendingPrompts[0]?.kind === 'choose_cards' && resolveChooseCardsOrderMode(rCon.pendingPrompts[0]),
+    'none'
+  );
+
+  // 5. Legacy prompt fallback (missing orderMode) + single-candidate choose_cards suppression
+  const legacyOrderMeld: Extract<PendingPrompt, { kind: 'choose_order' }> = {
+    id: 'leg_1',
+    kind: 'choose_order',
+    playerId: 'p1',
+    title: 'Dogma (ENCYCLOPEDIA): Order purple Cards to Meld',
+    cards: [instantiateCard(getCardDefById('B014'), 'l1'), instantiateCard(getCardDefById('B015'), 'l2')],
+  };
+  assert.equal(resolveChooseOrderMode(legacyOrderMeld), 'meld');
+
+  const legacyOrderTuck: Extract<PendingPrompt, { kind: 'choose_order' }> = {
+    id: 'leg_2',
+    kind: 'choose_order',
+    playerId: 'p1',
+    title: 'Dogma (REFORMATION): Order red Cards to Tuck',
+    cards: [instantiateCard(getCardDefById('B001'), 'l3'), instantiateCard(getCardDefById('B002'), 'l4')],
+  };
+  assert.equal(resolveChooseOrderMode(legacyOrderTuck), 'tuck');
+
+  const legacyOrderReturn: Extract<PendingPrompt, { kind: 'choose_order' }> = {
+    id: 'leg_3',
+    kind: 'choose_order',
+    playerId: 'p1',
+    title: 'Dogma (ALCHEMY): Return Age 1 Cards in Order',
+    cards: [instantiateCard(getCardDefById('B004'), 'l5'), instantiateCard(getCardDefById('B008'), 'l6')],
+  };
+  assert.equal(resolveChooseOrderMode(legacyOrderReturn), 'return');
+
+  const singleCandidateMasonry: Extract<PendingPrompt, { kind: 'choose_cards' }> = {
+    id: 'single_mas',
+    kind: 'choose_cards',
+    playerId: 'p1',
+    title: 'Dogma (MASONRY)',
+    min: 0,
+    max: 3,
+    candidates: [instantiateCard(getCardDefById('B001'), 's1')],
+    sourceLabel: 'Hand cards with {{tower}}',
+    orderMode: 'meld',
+  };
+  assert.equal(resolveChooseCardsOrderMode(singleCandidateMasonry), 'none');
+});
+
+test('Option 2: Score and Return notices use compact Text + Age Summary without tile dumps while Chronicle keeps card names', () => {
+  // 1. formatAgeNoticeSummary / formatAgeBadgesSummary helpers
+  const oneCard = [instantiateCard(getCardDefById('B001'), 'a1')];
+  const threeSame = [
+    instantiateCard(getCardDefById('B001'), 's1'),
+    instantiateCard(getCardDefById('B002'), 's2'),
+    instantiateCard(getCardDefById('B003'), 's3'),
+  ];
+  const threeMixed = [
+    instantiateCard(getCardDefById('B001'), 'm1'),
+    instantiateCard(getCardDefById('B020'), 'm2'),
+    instantiateCard(getCardDefById('B099'), 'm3'),
+  ];
+  assert.equal(formatAgeNoticeSummary([]), '0 card(s)');
+  assert.equal(formatAgeNoticeSummary(oneCard), '[1]');
+  assert.equal(formatAgeNoticeSummary(threeSame), '3 [1]');
+  assert.equal(formatAgeNoticeSummary(threeMixed), '3 card(s) ([10]×1 · [2]×1 · [1]×1)');
+  assert.equal(formatAgeBadgesSummary(threeSame), '3 [1]');
+  assert.equal(formatAgeBadgesSummary(threeMixed), '[10]×1 · [2]×1 · [1]×1');
+
+  // 2. Clothing (B007 Ab2): 3 exclusive colors -> compact "Scored 3 [1]...", zero CardTiles, Chronicle still has full names
+  const sCloth = makePlayingState(801, false);
+  sCloth.players[0].board = {
+    red: { color: 'red', cards: [instantiateCard(getCardDefById('B001'), 'p1_r')], splay: 'none' },
+    yellow: { color: 'yellow', cards: [instantiateCard(getCardDefById('B004'), 'p1_y')], splay: 'none' },
+    green: { color: 'green', cards: [instantiateCard(getCardDefById('B007'), 'p1_g')], splay: 'none' },
+    blue: { color: 'blue', cards: [instantiateCard(getCardDefById('B010'), 'p1_b')], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sCloth.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [instantiateCard(getCardDefById('B008'), 'p2_g')], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sCloth.players[0].hand = [instantiateCard(getCardDefById('B009'), 'p1_h_cloth')]; // B009 green already on board -> skips Ab1 meld
+  sCloth.decks[1] = [
+    instantiateCard(getCardDefById('B002'), 'd_cloth1'),
+    instantiateCard(getCardDefById('B005'), 'd_cloth2'),
+    instantiateCard(getCardDefById('B006'), 'd_cloth3'),
+    ...sCloth.decks[1],
+  ];
+  const afterCloth = applyAction(sCloth, { type: 'dogma', playerId: 'p1', color: 'green' });
+  const clothNotices = collectCompletedCardActionNotices(afterCloth, new Set(), 'p1');
+  assert.equal(clothNotices.length, 1);
+  assert.equal(clothNotices[0].cards, undefined);
+  assert.ok(
+    clothNotices[0].details.some(
+      (d) => d.line === 'Scored 3 [1] for exclusive colors (red, yellow, blue).'
+    )
+  );
+  assert.ok(afterCloth.log.some((e) => e.viewerMessages?.p1?.includes('METALWORKING [1]')));
+
+  // 3. Pottery (B010): Ab1 return + score uses Text + Age Summary, while Ab2 hand draw keeps ONLY its CardTile
+  const sPot = makePlayingState(802, false);
+  sPot.players[0].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [instantiateCard(getCardDefById('B010'), 'p1_pot')], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sPot.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  const potH1 = instantiateCard(getCardDefById('B001'), 'pot_h1');
+  const potH2 = instantiateCard(getCardDefById('B002'), 'pot_h2');
+  sPot.players[0].hand = [potH1, potH2];
+  sPot.decks[2].unshift(instantiateCard(getCardDefById('B018'), 'pot_sc2'));
+  sPot.decks[1].unshift(instantiateCard(getCardDefById('B005'), 'pot_hand1'));
+  let afterPot = applyAction(sPot, { type: 'dogma', playerId: 'p1', color: 'blue' });
+  afterPot = applyAction(afterPot, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: afterPot.pendingPrompts[0].id,
+    selectedCardIds: [potH1.instanceId, potH2.instanceId],
+  });
+  const potNotices = collectCompletedCardActionNotices(afterPot, new Set(), 'p1');
+  assert.equal(potNotices.length, 1);
+  assert.deepEqual(potNotices[0].cards?.map((c) => c.defId), ['B005']);
+  assert.ok(potNotices[0].details.some((d) => d.line === 'Returned 2 [1] and scored [2].'));
+  assert.ok(potNotices[0].details.some((d) => d.line.includes('DOMESTICATION [1]')));
+
+  // 4. Whataboutism (B115): Demand keeps transferred top board CardTile(s), summarizes score-pile exchange with counts & ages
+  const sWhat = makePlayingState(803, false);
+  sWhat.players[0].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [instantiateCard(getCardDefById('B115'), 'p1_what')], splay: 'none' },
+  };
+  const oppRedTop = instantiateCard(getCardDefById('B001'), 'p2_arch_top');
+  sWhat.players[1].board = {
+    red: { color: 'red', cards: [oppRedTop], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sWhat.players[0].scorePile = [instantiateCard(getCardDefById('B020'), 'p1_sc2')];
+  sWhat.players[1].scorePile = [
+    instantiateCard(getCardDefById('B004'), 'p2_sc1'),
+    instantiateCard(getCardDefById('B026'), 'p2_sc3'),
+  ];
+  const afterWhat = applyAction(sWhat, { type: 'dogma', playerId: 'p1', color: 'purple' });
+  const whatNoticesP1 = collectCompletedCardActionNotices(afterWhat, new Set(), 'p1');
+  assert.equal(whatNoticesP1.length, 1);
+  assert.deepEqual(whatNoticesP1[0].cards?.map((c) => c.defId), ['B001']);
+  assert.ok(
+    whatNoticesP1[0].details[0].line.includes('exchanged score piles (2 card(s) ([3]×1 · [1]×1) ↔ [2])')
+  );
+
+  // 5. Genetics (B093): Keeps only melded [11] CardTile and summarizes buried scored cards by age
+  const sGen = makePlayingState(804, false);
+  sGen.players[0].board = {
+    red: {
+      color: 'red',
+      cards: [
+        instantiateCard(getCardDefById('B001'), 'g_buried1'),
+        instantiateCard(getCardDefById('B016'), 'g_buried2'),
+      ],
+      splay: 'none',
+    },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [instantiateCard(getCardDefById('B093'), 'p1_gen')], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sGen.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sGen.decks[11].unshift(instantiateCard(getCardDefById('B107'), 'gen_red11')); // Fusion (red)
+  const afterGen = applyAction(sGen, { type: 'dogma', playerId: 'p1', color: 'blue' });
+  const genNotices = collectCompletedCardActionNotices(afterGen, new Set(), 'p1');
+  assert.equal(genNotices.length, 1);
+  assert.deepEqual(genNotices[0].cards?.map((c) => c.defId), ['B107']);
+  assert.ok(
+    genNotices[0].details[0].line.includes('scored 2 card(s) ([2]×1 · [1]×1) beneath it')
   );
 });

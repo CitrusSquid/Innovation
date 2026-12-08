@@ -5,6 +5,7 @@ import type {
   Age,
   CardColor,
   CardInstance,
+  CardOrderMode,
   DogmaFailureRecord,
   FunctionalIcon,
   GameState,
@@ -138,6 +139,71 @@ export function getZeroSelectionSkipLabels(
     idleLabel: 'Skip',
     confirmLabel: 'Confirm Skip',
   };
+}
+
+/**
+ * Resolves the effective ordering mode for a `choose_order` prompt,
+ * falling back to title/subtitle cues for legacy saved states.
+ */
+export function resolveChooseOrderMode(
+  prompt: Extract<PendingPrompt, { kind: 'choose_order' }>
+): CardOrderMode {
+  if (prompt.orderMode) return prompt.orderMode;
+  const text = `${prompt.title} ${prompt.subtitle ?? ''}`;
+  if (/\bto Tuck\b|\bfurthest bottom\b/i.test(text)) return 'tuck';
+  if (/\bReturn\b/i.test(text)) return 'return';
+  return 'meld';
+}
+
+/**
+ * Resolves whether click order matters on a multi-card `choose_cards` prompt,
+ * falling back to title/sourceLabel cues for legacy saved states.
+ */
+export function resolveChooseCardsOrderMode(
+  prompt: Extract<PendingPrompt, { kind: 'choose_cards' }>
+): CardOrderMode | 'none' {
+  if (prompt.max <= 1 || prompt.candidates.length <= 1) return 'none';
+  if (prompt.orderMode) return prompt.orderMode;
+  const text = `${prompt.title} ${prompt.sourceLabel}`;
+  if (/\bmeld order\b|\bMASONRY\b|\bROAD BUILDING\b/i.test(text)) return 'meld';
+  if (/\bLIGHTING\b|\bSUBURBIA\b/i.test(text)) return 'tuck';
+  if (
+    /\breturn order\b|\bPOTTERY\b|\bTOOLS\b|\bCURRENCY\b|\bDEMOCRACY\b|\bANTIBIOTICS\b|\bQUANTUM THEORY\b|\bHYPERSONICS\b|\bDATABASES\b|\bCLIMATOLOGY\b/i.test(
+      text
+    )
+  ) {
+    return 'return';
+  }
+  return 'none';
+}
+
+/**
+ * Unambiguous click-order instruction for dedicated `choose_order` prompts.
+ */
+export function getChooseOrderInstruction(mode: CardOrderMode, cardCount: number): string {
+  const lastIdx = Math.max(2, cardCount);
+  switch (mode) {
+    case 'meld':
+      return `Click in meld order: #1 = melded first (goes under) → #${lastIdx} = melded last (ends on top).`;
+    case 'tuck':
+      return `Click in tuck order: #1 = tucked first (higher in stack) → #${lastIdx} = tucked last (at bottom).`;
+    case 'return':
+      return `Click in return order: #1 = returned first (higher in deck, drawn sooner) → #${lastIdx} = returned last (at bottom).`;
+  }
+}
+
+/**
+ * Unambiguous inline click-order hint for ordered multi-select `choose_cards` prompts.
+ */
+export function getChooseCardsOrderHint(mode: CardOrderMode): string {
+  switch (mode) {
+    case 'meld':
+      return 'Click in meld order (#1 = melded first / goes under → last = ends on top)';
+    case 'tuck':
+      return 'Click in tuck order (#1 = tucked first / higher in stack → last = at bottom)';
+    case 'return':
+      return 'Click in return order (#1 = returned first / higher in deck → last = at bottom)';
+  }
 }
 
 export interface GroupedLogItem {

@@ -1,4 +1,9 @@
-import { ALL_COLORS, COLOR_LABELS, SPECIAL_ACHIEVEMENTS } from './constants';
+import {
+  ALL_COLORS,
+  COLOR_LABELS,
+  formatAgeNoticeSummary,
+  SPECIAL_ACHIEVEMENTS,
+} from './constants';
 import {
   allocatePopupSeq,
   appendLog,
@@ -193,7 +198,9 @@ export function logStepWithNotice(
 ): void {
   logStep(state, ctx, execPlayerId, isDemand, message, options);
   recordActionInfo(state, ctx, execPlayerId, isDemand, options?.noticeMessage ?? message, {
-    viewerMessages: options?.noticeViewerMessages ?? options?.viewerMessages,
+    viewerMessages:
+      options?.noticeViewerMessages ??
+      (options?.noticeMessage !== undefined ? undefined : options?.viewerMessages),
     cards: options?.cards,
   });
 }
@@ -671,10 +678,12 @@ export function applyMultiZoneWithOrderCheck(
       title: `${getTagPrefix(ctx, execPlayer.id, isDemand)} (${cardLabel}): Order ${firstMultiColor} Cards to ${
         mode === 'meld' ? 'Meld' : 'Tuck'
       }`,
-      subtitle: `Click cards in order (#1 = first, #${currentBatch.length} = ${
-        mode === 'meld' ? 'top' : 'furthest bottom'
-      }).`,
+      subtitle:
+        mode === 'meld'
+          ? `Melding ${currentBatch.length} ${firstMultiColor} cards onto your pile.`
+          : `Tucking ${currentBatch.length} ${firstMultiColor} cards beneath your pile.`,
       cards: currentBatch,
+      orderMode: mode,
     });
     return 'awaiting_prompt';
   }
@@ -818,12 +827,13 @@ export function applyMultiReturnWithOrderCheck(
       }
     );
     if (options?.notifyAutoReturn && firstMultiAge === null) {
-      recordActionInfo(state, ctx, execPlayer.id, isDemand, `Returned ${publicList} from hand.`, {
-        viewerMessages: buildViewerMessagesForParticipants(
-          [execPlayer.id],
-          `Returned ${fullList} from hand.`
-        ),
-      });
+      recordActionInfo(
+        state,
+        ctx,
+        execPlayer.id,
+        isDemand,
+        `Returned ${formatAgeNoticeSummary(returnedCards)} from hand.`
+      );
     }
   }
 
@@ -843,8 +853,9 @@ export function applyMultiReturnWithOrderCheck(
       title: `${getTagPrefix(ctx, execPlayer.id, isDemand)} (${cardLabel}): Return Age ${firstMultiAge} Cards in Order`,
       subtitle: `${
         pubPrefix ? `${pubPrefix} ` : ''
-      }Choose the return order for Age ${firstMultiAge} (#1 = first / nearer top, #${currentBatch.length} = last / bottom).`,
+      }Returning ${currentBatch.length} Age ${firstMultiAge} cards to the bottom of the Age ${firstMultiAge} deck.`,
       cards: currentBatch,
+      orderMode: 'return',
     });
     return 'awaiting_prompt';
   }
