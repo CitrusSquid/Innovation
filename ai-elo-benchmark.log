@@ -232,3 +232,196 @@ Full v3 (Fixes + Widened + Max^n) vs Old Full TD (x2) | 82-63-54-1D | Win 41.3% 
   Card Effect (Globalization)          5 (2.5%)
   Card Effect (Self Service)           4 (2.0%)
   Card Effect (Collaboration)          1 (0.5%)
+
+================================================================================
+[2026-12-08 00:31:28] 6-AI 1v1 Round-Robin (2,000 games/AI, 400g/pair = 6,000 games): Easy, Medium, Heuristic, Hard, Old Full, New Full
+Mode: round-robin | Variant: 1v1 | Games/Pair: 400 | Seed: 910200 | Workers: 28
+Contestants: Easy TD AI (td_easy, td_easy) | Medium TD AI (td_medium, td_medium) | Heuristic (heuristic, heuristic) | Hard TD AI (td_hard, td_hard) | Old Full TD (old_full, td_full) | New Full TD (v3) (new_full, td_full)
+--------------------------------------------------------------------------------
+Easy TD AI vs Medium TD AI | 83W-317L-0D | Win 20.8% (±4.0%) | Avg 52.2t | 6.6 vs 6.7 ms/move | 18.4s | [Achievements=313, Score (Age 12+)=34, Card Effect (Globalization)=14, Card Effect (Self Service)=12, Card Effect (Empiricism)=8, Card Effect (Bioengineering)=5]
+Easy TD AI vs Heuristic | 99W-301L-0D | Win 24.8% (±4.2%) | Avg 44.9t | 5.0 vs 22.9 ms/move | 32.6s | [Achievements=312, Score (Age 12+)=72, Card Effect (Self Service)=6, Card Effect (Bioengineering)=4, Card Effect (Collaboration)=2, Card Effect (Globalization)=1]
+Easy TD AI vs Hard TD AI | 0W-400L-0D | Win 0.0% (±0.0%) | Avg 33.8t | 4.1 vs 39.7 ms/move | 35.5s | [Achievements=398, Score (Age 12+)=1, Card Effect (Globalization)=1]
+Easy TD AI vs Old Full TD | 1W-399L-0D | Win 0.3% (±0.5%) | Avg 32.6t | 4.1 vs 149.1 ms/move | 122.1s | [Achievements=396, Card Effect (Self Service)=2, Score (Age 12+)=1, Card Effect (Globalization)=1]
+Easy TD AI vs New Full TD (v3) | 0W-400L-0D | Win 0.0% (±0.0%) | Avg 32.6t | 4.7 vs 886.2 ms/move | 689.9s | [Achievements=398, Card Effect (Globalization)=1, Card Effect (Self Service)=1]
+Medium TD AI vs Heuristic | 147W-253L-0D | Win 36.8% (±4.7%) | Avg 43.7t | 10.4 vs 35.6 ms/move | 48.1s | [Achievements=304, Score (Age 12+)=62, Card Effect (Globalization)=13, Card Effect (Bioengineering)=5, Card Effect (Astrogeology)=4, Card Effect (Collaboration)=3]
+Medium TD AI vs Hard TD AI | 4W-396L-0D | Win 1.0% (±1.0%) | Avg 34.6t | 8.9 vs 82.2 ms/move | 70.5s | [Achievements=395, Score (Age 12+)=2, Card Effect (Collaboration)=2, Card Effect (Empiricism)=1]
+Medium TD AI vs Old Full TD | 2W-398L-0D | Win 0.5% (±0.7%) | Avg 32.5t | 9.7 vs 316.8 ms/move | 234.2s | [Achievements=396, Score (Age 12+)=1, Card Effect (Collaboration)=1, Card Effect (Bioengineering)=1, Card Effect (Globalization)=1]
+Medium TD AI vs New Full TD (v3) | 0W-400L-0D | Win 0.0% (±0.0%) | Avg 32.4t | 8.4 vs 1548.1 ms/move | 1117.1s | [Achievements=394, Score (Age 12+)=4, Card Effect (Self Service)=2]
+Heuristic vs Hard TD AI | 38W-362L-0D | Win 9.5% (±2.9%) | Avg 37.5t | 29.6 vs 80.9 ms/move | 95.5s | [Achievements=377, Score (Age 12+)=10, Card Effect (Globalization)=5, Card Effect (Bioengineering)=4, Card Effect (Self Service)=1, Card Effect (Astrogeology)=1]
+Heuristic vs Old Full TD | 31W-369L-0D | Win 7.8% (±2.6%) | Avg 37.2t | 28.0 vs 303.6 ms/move | 290.5s | [Achievements=368, Score (Age 12+)=12, Card Effect (Globalization)=7, Card Effect (Self Service)=5, Card Effect (Bioengineering)=5, Card Effect (Astrogeology)=1]
+Heuristic vs New Full TD (v3) | 14W-386L-0D | Win 3.5% (±1.8%) | Avg 35.3t | 26.1 vs 1525.2 ms/move | 1279.1s | [Achievements=373, Score (Age 12+)=11, Card Effect (Globalization)=6, Card Effect (Bioengineering)=6, Card Effect (Self Service)=2, Elimination=1]
+Hard TD AI vs Old Full TD | 162W-238L-0D | Win 40.5% (±4.8%) | Avg 39.6t | 81.7 vs 302.7 ms/move | 374.2s | [Achievements=325, Score (Age 12+)=25, Card Effect (Bioengineering)=16, Card Effect (Globalization)=16, Card Effect (Astrogeology)=6, Card Effect (Self Service)=4]
+Hard TD AI vs New Full TD (v3) | 132W-268L-0D | Win 33.0% (±4.6%) | Avg 39.6t | 70.5 vs 1362.0 ms/move | 1380.6s | [Achievements=330, Score (Age 12+)=23, Card Effect (Globalization)=16, Card Effect (Bioengineering)=12, Card Effect (Self Service)=9, Elimination=3]
+Old Full TD vs New Full TD (v3) | 177W-223L-0D | Win 44.3% (±4.9%) | Avg 39.4t | 279.5 vs 1478.2 ms/move | 1676.1s | [Achievements=329, Score (Age 12+)=28, Card Effect (Globalization)=11, Card Effect (Self Service)=10, Card Effect (Bioengineering)=10, Elimination=7]
+
+=== Bradley-Terry MLE Elo Ratings (Anchor: td_hard = 1500, exact unregularized MLE) ===
+#1 New Full TD (v3)             | Elo 1622.2 ( ±27.7) | 1677W-323L-0D (83.9%) | 1359.9 ms/move
+#2 Old Full TD                  | Elo 1569.2 ( ±27.0) | 1581W-419L-0D (79.0%) | 270.3 ms/move
+#3 Hard TD AI                   | Elo 1500.0 (anchor) | 1452W-548L-0D (72.6%) | 71.0 ms/move
+#4 Heuristic                    | Elo 1013.0 ( ±40.5) | 637W-1363L-0D (31.9%) | 28.4 ms/move
+#5 Medium TD AI                 | Elo  916.1 ( ±42.5) | 470W-1530L-0D (23.5%) | 8.9 ms/move
+#6 Easy TD AI                   | Elo  736.3 ( ±46.4) | 183W-1817L-0D (9.2%) | 4.9 ms/move
+
+=== Win-Rate Matrix (Row vs Column) ===
+Contestant                         td_easy     td_medium     heuristic       td_hard      old_full      new_full
+Easy TD AI                             ---         20.8%         24.8%          0.0%          0.3%          0.0%
+Medium TD AI                         79.3%           ---         36.8%          1.0%          0.5%          0.0%
+Heuristic                            75.3%         63.2%           ---          9.5%          7.8%          3.5%
+Hard TD AI                          100.0%         99.0%         90.5%           ---         40.5%         33.0%
+Old Full TD                          99.8%         99.5%         92.3%         59.5%           ---         44.3%
+New Full TD (v3)                    100.0%        100.0%         96.5%         67.0%         55.8%           ---
+
+=== Elo Goodness-of-Fit (Observed vs Expected Pair Win%) ===
+  td_easy vs td_medium: obs 20.8% vs exp 26.2% (diff -5.5%) [400g]
+  td_easy vs heuristic: obs 24.8% vs exp 16.9% (diff +7.9%) [400g]
+  td_easy vs td_hard: obs 0.0% vs exp 1.2% (diff -1.2%) [400g]
+  td_easy vs old_full: obs 0.3% vs exp 0.8% (diff -0.6%) [400g]
+  td_easy vs new_full: obs 0.0% vs exp 0.6% (diff -0.6%) [400g]
+  td_medium vs heuristic: obs 36.8% vs exp 36.4% (diff +0.4%) [400g]
+  td_medium vs td_hard: obs 1.0% vs exp 3.4% (diff -2.4%) [400g]
+  td_medium vs old_full: obs 0.5% vs exp 2.3% (diff -1.8%) [400g]
+  td_medium vs new_full: obs 0.0% vs exp 1.7% (diff -1.7%) [400g]
+  heuristic vs td_hard: obs 9.5% vs exp 5.7% (diff +3.8%) [400g]
+  heuristic vs old_full: obs 7.8% vs exp 3.9% (diff +3.8%) [400g]
+  heuristic vs new_full: obs 3.5% vs exp 2.9% (diff +0.6%) [400g]
+  td_hard vs old_full: obs 40.5% vs exp 40.2% (diff +0.3%) [400g]
+  td_hard vs new_full: obs 33.0% vs exp 33.1% (diff -0.1%) [400g]
+  old_full vs new_full: obs 44.3% vs exp 42.4% (diff +1.8%) [400g]
+
+=== Victory Methods Summary (6000 games) ===
+  Achievements                      5408 (90.1%)
+  Score (Age 12+)                    286 (4.8%)
+  Card Effect (Globalization)         93 (1.6%)
+  Card Effect (Bioengineering)        68 (1.1%)
+  Card Effect (Self Service)          56 (0.9%)
+  Card Effect (Astrogeology)          23 (0.4%)
+  Card Effect (Empiricism)            22 (0.4%)
+  Elimination                         21 (0.4%)
+  Card Effect (Collaboration)         18 (0.3%)
+  Card Effect (A.I)                    5 (0.1%)
+
+================================================================================
+Grand Pooled 1v1 Elo Summary (All 4 1v1 Campaigns = 18,600 games, Anchor: old_hard = 1500, exact unregularized MLE)
+--------------------------------------------------------------------------------
+#1 New Full TD (v3)       | Elo 1629.5 ( ±15.0) | 2757W-1041L-2D (72.6% over 3800g)
+#2 Full v2 (Bug Fixes)    | Elo 1602.1 ( ±12.8) | 2162W-1637L-1D (56.9% over 3800g)
+#3 Old Full TD            | Elo 1577.1 ( ±11.0) | 5688W-2510L-2D (69.4% over 8200g)
+#4 Hard TD AI             | Elo 1500.0 (anchor) | 4813W-3386L-1D (58.7% over 8200g)
+#5 Heuristic              | Elo  996.1 ( ±27.5) | 1540W-2859L-1D (35.0% over 4400g)
+#6 Medium TD AI           | Elo  905.5 ( ±28.7) | 1156W-3244L-0D (26.3% over 4400g)
+#7 Easy TD AI             | Elo  736.8 ( ±30.8) | 480W-3919L-1D (10.9% over 4400g)
+
+================================================================================
+[2026-12-08 03:01:44] Tier Stability Check (1v1): Old vs New Easy, Medium, Hard + Cross-Tier Elo vs Others
+Mode: pairs | Variant: 1v1 | Games/Pair: 400 | Seed: 950200 | Workers: 28
+Contestants: Old Easy TD (f8ef817) (old_easy, td_easy) | New Easy TD (v3) (new_easy, td_easy) | Old Medium TD (f8ef817) (old_medium, td_medium) | New Medium TD (v3) (new_medium, td_medium) | Heuristic (heuristic, heuristic) | Old Hard TD (f8ef817) (old_hard, td_hard) | New Hard TD (v3) (new_hard, td_hard) | Old Full TD (f8ef817) (old_full, td_full) | New Full TD (v3) (new_full, td_full)
+--------------------------------------------------------------------------------
+Old Easy TD (f8ef817) vs New Easy TD (v3) | 200W-200L-0D | Win 50.0% (±4.9%) | Avg 57.3t | 8.7 vs 8.7 ms/move | 28.7s | [Achievements=276, Score (Age 12+)=56, Card Effect (Globalization)=18, Card Effect (Self Service)=14, Card Effect (Empiricism)=12, Card Effect (Astrogeology)=8]
+Old Medium TD (f8ef817) vs New Medium TD (v3) | 200W-200L-0D | Win 50.0% (±4.9%) | Avg 51.2t | 3.9 vs 3.9 ms/move | 10.4s | [Achievements=316, Score (Age 12+)=28, Card Effect (Self Service)=18, Card Effect (Globalization)=12, Card Effect (Empiricism)=8, Card Effect (Astrogeology)=8]
+Old Hard TD (f8ef817) vs New Hard TD (v3) | 967W-1031L-2D | Win 48.4% (±2.2%) | Avg 40.0t | 78.9 vs 78.9 ms/move | 702.1s | [Achievements=1706, Score (Age 12+)=105, Card Effect (Globalization)=69, Card Effect (Bioengineering)=54, Card Effect (Self Service)=24, Card Effect (Astrogeology)=15]
+Old Easy TD (f8ef817) vs Old Medium TD (f8ef817) | 96W-304L-0D | Win 24.0% (±4.2%) | Avg 52.5t | 10.7 vs 11.1 ms/move | 26.8s | [Achievements=313, Score (Age 12+)=35, Card Effect (Globalization)=13, Card Effect (Self Service)=9, Card Effect (Collaboration)=9, Card Effect (Empiricism)=9]
+New Easy TD (v3) vs New Medium TD (v3) | 111W-289L-0D | Win 27.8% (±4.4%) | Avg 53.9t | 11.0 vs 11.2 ms/move | 28.1s | [Achievements=291, Score (Age 12+)=41, Card Effect (Globalization)=17, Card Effect (Self Service)=14, Card Effect (Collaboration)=11, Card Effect (Bioengineering)=10]
+Old Easy TD (f8ef817) vs Heuristic | 95W-305L-0D | Win 23.8% (±4.2%) | Avg 43.8t | 10.6 vs 41.5 ms/move | 56.9s | [Achievements=309, Score (Age 12+)=77, Card Effect (Globalization)=3, Card Effect (Astrogeology)=3, Card Effect (Self Service)=3, Card Effect (Bioengineering)=2]
+Old Medium TD (f8ef817) vs Heuristic | 152W-248L-0D | Win 38.0% (±4.8%) | Avg 43.6t | 10.3 vs 36.0 ms/move | 49.0s | [Achievements=313, Score (Age 12+)=56, Card Effect (Self Service)=9, Card Effect (Bioengineering)=7, Card Effect (Globalization)=5, Elimination=4]
+New Easy TD (v3) vs Heuristic | 81W-318L-1D | Win 20.4% (±3.9%) | Avg 43.2t | 10.2 vs 36.7 ms/move | 51.7s | [Achievements=304, Score (Age 12+)=70, Card Effect (Self Service)=7, Card Effect (Bioengineering)=6, Card Effect (Empiricism)=4, Card Effect (Astrogeology)=3]
+New Medium TD (v3) vs Heuristic | 148W-252L-0D | Win 37.0% (±4.7%) | Avg 43.8t | 10.4 vs 33.7 ms/move | 47.1s | [Achievements=313, Score (Age 12+)=57, Card Effect (Bioengineering)=6, Card Effect (Collaboration)=6, Card Effect (Globalization)=5, Card Effect (Astrogeology)=4]
+Old Hard TD (f8ef817) vs Heuristic | 352W-48L-0D | Win 88.0% (±3.2%) | Avg 39.5t | 93.4 vs 33.7 ms/move | 117.0s | [Achievements=367, Score (Age 12+)=15, Card Effect (Bioengineering)=6, Card Effect (Self Service)=5, Card Effect (Globalization)=3, Card Effect (Astrogeology)=2]
+New Hard TD (v3) vs Heuristic | 369W-31L-0D | Win 92.3% (±2.6%) | Avg 37.9t | 85.4 vs 30.2 ms/move | 103.2s | [Achievements=371, Score (Age 12+)=15, Card Effect (Bioengineering)=3, Card Effect (Empiricism)=2, Card Effect (Self Service)=2, Card Effect (Globalization)=2]
+Old Hard TD (f8ef817) vs Old Medium TD (f8ef817) | 395W-5L-0D | Win 98.8% (±1.1%) | Avg 35.4t | 88.2 vs 9.4 ms/move | 78.4s | [Achievements=393, Card Effect (Bioengineering)=3, Score (Age 12+)=2, Card Effect (Astrogeology)=1, Card Effect (Self Service)=1]
+New Hard TD (v3) vs New Medium TD (v3) | 394W-6L-0D | Win 98.5% (±1.2%) | Avg 34.4t | 84.4 vs 9.0 ms/move | 72.1s | [Achievements=392, Score (Age 12+)=3, Card Effect (Globalization)=2, Card Effect (Self Service)=2, Card Effect (Bioengineering)=1]
+Old Hard TD (f8ef817) vs Old Easy TD (f8ef817) | 397W-3L-0D | Win 99.3% (±0.8%) | Avg 35.5t | 86.3 vs 8.8 ms/move | 75.8s | [Achievements=395, Score (Age 12+)=5]
+New Hard TD (v3) vs New Easy TD (v3) | 400W-0L-0D | Win 100.0% (±0.0%) | Avg 34.5t | 83.3 vs 8.8 ms/move | 70.9s | [Achievements=397, Card Effect (Globalization)=2, Score (Age 12+)=1]
+Old Hard TD (f8ef817) vs Old Full TD (f8ef817) | 237W-363L-0D | Win 39.5% (±3.9%) | Avg 39.6t | 84.9 vs 310.8 ms/move | 546.3s | [Achievements=501, Score (Age 12+)=31, Card Effect (Globalization)=26, Card Effect (Bioengineering)=13, Card Effect (Self Service)=11, Card Effect (Astrogeology)=6]
+New Hard TD (v3) vs Old Full TD (f8ef817) | 255W-345L-0D | Win 42.5% (±4.0%) | Avg 40.0t | 84.8 vs 308.5 ms/move | 545.2s | [Achievements=502, Score (Age 12+)=39, Card Effect (Globalization)=21, Card Effect (Bioengineering)=15, Card Effect (Self Service)=7, Card Effect (Collaboration)=6]
+Old Hard TD (f8ef817) vs New Full TD (v3) | 96W-204L-0D | Win 32.0% (±5.3%) | Avg 39.9t | 83.1 vs 1595.4 ms/move | 1203.7s | [Achievements=265, Score (Age 12+)=14, Card Effect (Self Service)=5, Card Effect (Globalization)=5, Elimination=3, Card Effect (Bioengineering)=3]
+New Hard TD (v3) vs New Full TD (v3) | 97W-203L-0D | Win 32.3% (±5.3%) | Avg 39.6t | 48.4 vs 935.6 ms/move | 703.8s | [Achievements=246, Score (Age 12+)=18, Card Effect (Globalization)=12, Card Effect (Bioengineering)=10, Card Effect (Self Service)=4, Card Effect (Empiricism)=4]
+
+=== Bradley-Terry MLE Elo Ratings (Anchor: old_hard = 1500, exact unregularized MLE) ===
+#1 New Full TD (v3)             | Elo 1636.7 ( ±30.6) | 407W-193L-0D (67.8%) | 1265.5 ms/move
+#2 Old Full TD (f8ef817)        | Elo 1570.3 ( ±21.1) | 708W-492L-0D (59.0%) | 309.6 ms/move
+#3 New Hard TD (v3)             | Elo 1514.0 ( ±13.6) | 2546W-1552L-2D (62.1%) | 77.5 ms/move
+#4 Old Hard TD (f8ef817)        | Elo 1500.0 (anchor) | 2444W-1654L-2D (59.6%) | 85.8 ms/move
+#5 Heuristic                    | Elo 1037.3 ( ±37.8) | 1202W-1197L-1D (50.1%) | 35.3 ms/move
+#6 Old Medium TD (f8ef817)      | Elo  950.4 ( ±40.7) | 661W-939L-0D (41.3%) | 8.7 ms/move
+#7 New Medium TD (v3)           | Elo  942.4 ( ±40.9) | 643W-957L-0D (40.2%) | 8.6 ms/move
+#8 Old Easy TD (f8ef817)        | Elo  783.8 ( ±42.7) | 394W-1206L-0D (24.6%) | 9.7 ms/move
+#9 New Easy TD (v3)             | Elo  781.4 ( ±42.9) | 392W-1207L-1D (24.5%) | 9.7 ms/move
+
+=== Win-Rate Matrix (Row vs Column) ===
+Contestant                        old_easy      new_easy    old_medium    new_medium     heuristic      old_hard      new_hard      old_full      new_full
+Old Easy TD (f8ef817)                  ---         50.0%         24.0%            --         23.8%          0.8%            --            --            --
+New Easy TD (v3)                     50.0%           ---            --         27.8%         20.4%            --          0.0%            --            --
+Old Medium TD (f8ef817)              76.0%            --           ---         50.0%         38.0%          1.3%            --            --            --
+New Medium TD (v3)                      --         72.3%         50.0%           ---         37.0%            --          1.5%            --            --
+Heuristic                            76.3%         79.6%         62.0%         63.0%           ---         12.0%          7.8%            --            --
+Old Hard TD (f8ef817)                99.3%            --         98.8%            --         88.0%           ---         48.4%         39.5%         32.0%
+New Hard TD (v3)                        --        100.0%            --         98.5%         92.3%         51.6%           ---         42.5%         32.3%
+Old Full TD (f8ef817)                   --            --            --            --            --         60.5%         57.5%           ---            --
+New Full TD (v3)                        --            --            --            --            --         68.0%         67.7%            --           ---
+
+=== Elo Goodness-of-Fit (Observed vs Expected Pair Win%) ===
+  old_easy vs new_easy: obs 50.0% vs exp 50.3% (diff -0.3%) [400g]
+  old_medium vs new_medium: obs 50.0% vs exp 51.2% (diff -1.2%) [400g]
+  old_hard vs new_hard: obs 48.4% vs exp 48.0% (diff +0.4%) [2000g]
+  old_easy vs old_medium: obs 24.0% vs exp 27.7% (diff -3.7%) [400g]
+  new_easy vs new_medium: obs 27.8% vs exp 28.4% (diff -0.6%) [400g]
+  old_easy vs heuristic: obs 23.8% vs exp 18.9% (diff +4.9%) [400g]
+  old_medium vs heuristic: obs 38.0% vs exp 37.7% (diff +0.3%) [400g]
+  new_easy vs heuristic: obs 20.4% vs exp 18.7% (diff +1.7%) [400g]
+  new_medium vs heuristic: obs 37.0% vs exp 36.7% (diff +0.3%) [400g]
+  old_hard vs heuristic: obs 88.0% vs exp 93.5% (diff -5.5%) [400g]
+  new_hard vs heuristic: obs 92.3% vs exp 94.0% (diff -1.7%) [400g]
+  old_hard vs old_medium: obs 98.8% vs exp 95.9% (diff +2.8%) [400g]
+  new_hard vs new_medium: obs 98.5% vs exp 96.4% (diff +2.1%) [400g]
+  old_hard vs old_easy: obs 99.3% vs exp 98.4% (diff +0.8%) [400g]
+  new_hard vs new_easy: obs 100.0% vs exp 98.5% (diff +1.5%) [400g]
+  old_hard vs old_full: obs 39.5% vs exp 40.0% (diff -0.5%) [600g]
+  new_hard vs old_full: obs 42.5% vs exp 42.0% (diff +0.5%) [600g]
+  old_hard vs new_full: obs 32.0% vs exp 31.3% (diff +0.7%) [300g]
+  new_hard vs new_full: obs 32.3% vs exp 33.0% (diff -0.7%) [300g]
+
+=== Victory Methods Summary (9400 games) ===
+  Achievements                      7970 (84.8%)
+  Score (Age 12+)                    668 (7.1%)
+  Card Effect (Globalization)        218 (2.3%)
+  Card Effect (Bioengineering)       155 (1.6%)
+  Card Effect (Self Service)         138 (1.5%)
+  Card Effect (Empiricism)            71 (0.8%)
+  Card Effect (Astrogeology)          71 (0.8%)
+  Card Effect (Collaboration)         60 (0.6%)
+  Elimination                         39 (0.4%)
+  Card Effect (A.I)                    9 (0.1%)
+  Card Effect (Solar Sailing)          1 (0.0%)
+
+================================================================================
+[2026-12-08 04:17:19] Tier Stability Check (1v1v1 Max^n impact on Hard TD): 1x New Hard vs 2x Old Hard (200 games, parity 33.3%)
+Mode: matchup | Variant: 1v1v1 | Games/Pair: 200 | Seed: 960200 | Workers: 28
+Contestants: New Hard TD (Max^n) (new_hard, td_hard) | Old Hard TD (f8ef817) (old_hard, td_hard) | Old Hard TD (f8ef817) (old_hard_3, td_hard)
+--------------------------------------------------------------------------------
+New Hard TD (Max^n) vs Old Hard TD (f8ef817) (x2) | 67-71-62-0D | Win 33.5% (±6.5%) | Avg 39.0t | 74.2 vs 71.8 ms/move | 78.0s | [Achievements=134, Score (Age 12+)=30, Card Effect (Bioengineering)=20, Card Effect (Self Service)=6, Card Effect (Globalization)=3, Card Effect (Astrogeology)=3]
+
+=== Victory Methods Summary (200 games) ===
+  Achievements                       134 (67.0%)
+  Score (Age 12+)                     30 (15.0%)
+  Card Effect (Bioengineering)        20 (10.0%)
+  Card Effect (Self Service)           6 (3.0%)
+  Card Effect (Globalization)          3 (1.5%)
+  Card Effect (Astrogeology)           3 (1.5%)
+  Card Effect (A.I)                    1 (0.5%)
+  Elimination                          1 (0.5%)
+  Card Effect (Collaboration)          1 (0.5%)
+  Card Effect (Empiricism)             1 (0.5%)
+
+================================================================================
+Grand Pooled 10-Node 1v1 Elo Summary (28,000 games across Phases 1-4 + Tier Stability, Old Hard = 1500.0)
+--------------------------------------------------------------------------------
+# 1 New Full TD (v3)         | Elo 1632.8 ( ±13.7) | 3164W-1234L-2D (71.9% over 4400g)
+# 2 Full v2 (Bug Fixes)      | Elo 1602.9 ( ±12.6) | 2162W-1637L-1D (56.9% over 3800g)
+# 3 Old Full TD (f8ef817)    | Elo 1577.8 (  ±9.9) | 6396W-3002L-2D (68.1% over 9400g)
+# 4 New Hard TD (v3)         | Elo 1512.4 ( ±11.8) | 3998W-2100L-2D (65.6% over 6100g)
+# 5 Old Hard TD (f8ef817)    | Elo 1500.0 (anchor) | 5805W-4492L-3D (56.4% over 10300g)
+# 6 Heuristic                | Elo 1011.2 ( ±22.5) | 2742W-4056L-2D (40.3% over 6800g)
+# 7 Old Medium TD (f8ef817)  | Elo  922.5 ( ±24.9) | 1347W-2653L-0D (33.7% over 4000g)
+# 8 New Medium TD (v3)       | Elo  917.8 ( ±25.9) | 1113W-2487L-0D (30.9% over 3600g)
+# 9 Old Easy TD (f8ef817)    | Elo  757.7 ( ±26.5) | 691W-3308L-1D (17.3% over 4000g)
+#10 New Easy TD (v3)         | Elo  749.2 ( ±27.6) | 575W-3024L-1D (16.0% over 3600g)

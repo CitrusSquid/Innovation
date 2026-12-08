@@ -8,50 +8,126 @@
 
 ## 1. Executive Summary
 
-Across **12,600 pooled 1v1 games** (Bradley-Terry Maximum Likelihood Estimation, anchored at **`Hard TD = 1500.0`**) plus **1,740 ablation games**, **100 `2v2` games**, **320 `1v1v1` games**, and single-thread latency checks:
+Across **28,000 pooled 1v1 games** (Bradley-Terry MLE anchored at **`Old Hard TD = 1500.0`**, spanning Phases 1–3, the **6,000-game / 2,000-matches-per-AI** 6-tier round-robin, and the **9,400-game Old-vs-New Tier Stability Suite**) plus **1,740 ablation games**, **100 `2v2` games**, **520 `1v1v1` games**, and single-thread latency checks:
 
-* **All five shipped tiers order cleanly** from Easy (`730.1`) -> Medium (`891.6`) -> Heuristic (`977.9`) -> Hard (`1500.0`) -> Old Full (`1578.7`) -> Full v2 (`1603.4`) -> **Full v3 (`1632.8`)**.
-* **`td_easy`, `td_medium`, `td_hard`, `heuristic`, and all bundled neural network weights were kept intact.** Only `td_full`'s lookahead/search planner ([`src/engine/tdPlanner.ts`](./src/engine/tdPlanner.ts)) and [`td_full` profile config](./src/engine/tdWeights.ts) changed.
-* **Cumulative `1v1` improvement (`Old Full` -> `Full v3`):** `+54.1` pooled Elo (`1578.7 -> 1632.8`, **`58.3%`** direct win rate in Phase 3 over 600 games), and **`+132.8` Elo** above `Hard TD` (`68.3%` direct win rate).
+* **All AI tiers maintain clean hierarchy with minimal drift on weaker tiers** (`28,000`-game 10-node pool): Old/New Easy (`757.7 / 749.2`, `200W-200L` mirror) -> Old/New Medium (`922.5 / 917.8`, `200W-200L` mirror) -> Heuristic (`1011.2`) -> Old Hard (`1500.0`) -> New Hard (`1512.4`, `+12.4` Elo) -> Old Full (`1577.8`) -> Full v2 (`1602.9`) -> **New Full v3 (`1632.8`)**.
+* **Tier impact verification (`td_easy`, `td_medium`, `td_hard`):**
+  * **`td_easy` & `td_medium`:** **Zero execution-path impact** (`enableOpponentReply: false`, `enableLookahead: false`, `action2BeamWidth: 0`). Direct `Old` vs `New` (`400g` each) came out **`200W-200L-0D` (`50.0%`)** for both Easy and Medium.
+  * **`td_hard`:** `plannerOptions` in [`src/engine/tdWeights.ts`](./src/engine/tdWeights.ts) were untouched, but shared planner fixes in [`src/engine/tdPlanner.ts`](./src/engine/tdPlanner.ts) (`Bug Fix #2` dynamic opponent actions, `Bug Fix #3` `beamExpanded` filter, and `1v1v1` `Max^n`) yielded only **`+12.4` pooled Elo** (`+14.0` in the `9,400g` stability run; `967W-1031L-2D` or `48.4% vs 51.6%` over `2,000` direct `Old Hard vs New Hard` games) and **`33.5% (±6.5%)`** in `1v1v1` (`33.3%` parity).
+* **Dedicated 2,000-matches-each 6-AI `1v1` tournament (`6,000` games, `400`g/pair):** **New Full TD (`1622.2 ± 27.7`, `83.9%` overall)** beat Old Full TD (**`1569.2 ± 27.0`**, `55.8%` head-to-head), Hard TD (`67.0%`), Heuristic (`96.5%`), Medium TD (`100.0%`), and Easy TD (`100.0%`) for **`+53.0` Elo over Old Full TD**.
+* **Grand-pooled `1v1` gain (`Old Full` -> `New Full v3`):** **`+55.0` Elo** (`1577.8 -> 1632.8`, **`+132.8` Elo** above `Old Hard TD`, **`+120.4` Elo** above `New Hard TD`).
 * **`2v2` improvement:** `Full v3` defeated `Old Full TD` **`59W-41L-0D` (`59.0% ± 9.6%`)** over 100 games.
 * **`1v1v1` (`Max^n` fix):** With paranoid `min-aiId` opponent modeling, `Full v3` scored only `30.8% ± 8.3%` (`37-37-46-0D`) vs two `Old Full TD` seats (`33.3%` parity). Switching `1v1v1` opponent counter-play to **Max^n** raised `Full v3` to **`41.3% ± 6.8%` (`82-63-54-1D`)** over 200 games (+8.0 percentage points over `33.3%` parity).
 * **Single-thread move latency (`1v1`, 4-game check):** `239.4 ms/move` (`Full v3`) vs `57.9 ms/move` (`Old Full`).
 
 ---
 
-## 2. Pooled `1v1` Bradley-Terry Elo Ratings (`12,600` Games)
+## 2. `1v1` Bradley-Terry Elo Ratings
 
-Anchor: `Old Hard TD = 1500.0` (exact unregularized Bradley-Terry MLE across Phase 1 + Phase 2 + Phase 3 round-robins).
+### A. 6-AI Round-Robin — `2,000` Matches Each (`400` Games/Pair = `6,000` Games)
+* **Date:** `2026-12-08 00:31:28` | **Mode:** `round-robin` (`1v1`) | **Seed:** `910200` | **Workers:** `28` | **Anchor:** `Hard TD AI = 1500.0` (exact unregularized MLE)
 
-| Rank | AI Variant | Pooled Elo | 95% CI | Total Record (W-L-D) | Pooled Win % | Total Games |
+| Rank | AI Variant | Elo | 95% CI | Total Record (2,000g/AI) | Overall Win % | Mean Speed (28w) |
 |---:|---|---:|---:|---|---:|---:|
-| #1 | **Full v3 (Fixes + Widened)** | **1632.8** | `± 18.1` | `1080W-718L-2D` | `60.1%` | 1,800 |
-| #2 | Full v2 (3 Planner Bug Fixes) | 1603.4 | `± 13.2` | `2162W-1637L-1D` | `56.9%` | 3,800 |
-| #3 | Old Full TD (`f8ef817`) | 1578.7 | `± 12.0` | `4107W-2091L-2D` | `66.3%` | 6,200 |
-| #4 | Hard TD AI (`td_hard`, unchanged) | **1500.0** | *anchor* | `3361W-2838L-1D` | `54.2%` | 6,200 |
-| #5 | Heuristic (`heuristic`, unchanged) | 977.9 | `± 38.7` | `903W-1496L-1D` | `37.6%` | 2,400 |
-| #6 | Medium TD AI (`td_medium`, unchanged) | 891.6 | `± 40.0` | `686W-1714L-0D` | `28.6%` | 2,400 |
-| #7 | Easy TD AI (`td_easy`, unchanged) | 730.1 | `± 42.4` | `297W-2102L-1D` | `12.4%` | 2,400 |
+| #1 | **New Full TD (v3)** | **1622.2** | `± 27.7` | `1677W-323L-0D` | `83.9%` | `1359.9 ms/move` |
+| #2 | Old Full TD (`f8ef817`) | 1569.2 | `± 27.0` | `1581W-419L-0D` | `79.0%` | `270.3 ms/move` |
+| #3 | Hard TD AI (`td_hard`) | **1500.0** | *anchor* | `1452W-548L-0D` | `72.6%` | `71.0 ms/move` |
+| #4 | Heuristic (`heuristic`) | 1013.0 | `± 40.5` | `637W-1363L-0D` | `31.9%` | `28.4 ms/move` |
+| #5 | Medium TD AI (`td_medium`) | 916.1 | `± 42.5` | `470W-1530L-0D` | `23.5%` | `8.9 ms/move` |
+| #6 | Easy TD AI (`td_easy`) | 736.3 | `± 46.4` | `183W-1817L-0D` | `9.2%` | `4.9 ms/move` |
 
-### Pooled Bradley-Terry Goodness-of-Fit Diagnostics (Observed vs Expected Row Win %)
+#### Win-Rate Matrix (Row vs Column, `400` Games Each)
 
-| Pairing | Observed | Expected | Residual | Games |
-|---|---:|---:|---:|---:|
-| `heuristic` vs `td_easy` | `76.1%` | `80.6%` | `-4.6%` | 600 |
-| `heuristic` vs `td_medium` | `61.8%` | `62.2%` | `-0.3%` | 600 |
-| `heuristic` vs `old_hard` | `7.7%` | `4.7%` | `+2.9%` | 600 |
-| `heuristic` vs `old_full` | `5.0%` | `3.1%` | `+1.9%` | 600 |
-| `td_easy` vs `td_medium` | `25.3%` | `28.3%` | `-3.0%` | 600 |
-| `td_easy` vs `old_hard` | `0.0%` | `1.2%` | `-1.2%` | 600 |
-| `td_easy` vs `old_full` | `0.3%` | `0.8%` | `-0.4%` | 600 |
-| `td_medium` vs `old_hard` | `1.0%` | `2.9%` | `-1.9%` | 600 |
-| `td_medium` vs `old_full` | `0.5%` | `1.9%` | `-1.4%` | 600 |
-| `old_hard` vs `old_full` | `39.1%` | `38.9%` | `+0.2%` | 2,200 |
-| `old_hard` vs `full_v2` | `35.3%` | `35.6%` | `-0.3%` | 1,600 |
-| `old_full` vs `full_v2` | `47.0%` | `46.5%` | `+0.5%` | 1,600 |
-| `old_hard` vs `full_v3` | `31.7%` | `31.8%` | `-0.1%` | 600 |
-| `old_full` vs `full_v3` | `41.8%` | `42.3%` | `-0.5%` | 600 |
-| `full_v2` vs `full_v3` | `46.4%` | `45.8%` | `+0.6%` | 600 |
+| Row \ Col | `td_easy` | `td_medium` | `heuristic` | `td_hard` | `old_full` | `new_full` |
+|---|---:|---:|---:|---:|---:|---:|
+| **Easy TD AI** | --- | `20.8%` | `24.8%` | `0.0%` | `0.3%` | `0.0%` |
+| **Medium TD AI** | `79.3%` | --- | `36.8%` | `1.0%` | `0.5%` | `0.0%` |
+| **Heuristic** | `75.3%` | `63.2%` | --- | `9.5%` | `7.8%` | `3.5%` |
+| **Hard TD AI** | `100.0%` | `99.0%` | `90.5%` | --- | `40.5%` | `33.0%` |
+| **Old Full TD** | `99.8%` | `99.5%` | `92.3%` | `59.5%` | --- | `44.3%` |
+| **New Full TD (v3)** | `100.0%` | `100.0%` | `96.5%` | `67.0%` | `55.8%` | --- |
+
+#### All 15 Pairwise Matchups (`400` Games Each, Seed `910200`)
+
+| Matchup | Record | Row Win % (95% CI) | BT Expected | Residual | Avg Turns | Speed (ms/move) | Wall Time |
+|---|---|---:|---:|---:|---:|---|---:|
+| Easy TD vs Medium TD | `83W-317L-0D` | `20.8% (±4.0%)` | `26.2%` | `-5.5%` | `52.2t` | `6.6 vs 6.7` | `18.4s` |
+| Easy TD vs Heuristic | `99W-301L-0D` | `24.8% (±4.2%)` | `16.9%` | `+7.9%` | `44.9t` | `5.0 vs 22.9` | `32.6s` |
+| Easy TD vs Hard TD | `0W-400L-0D` | `0.0% (±0.0%)` | `1.2%` | `-1.2%` | `33.8t` | `4.1 vs 39.7` | `35.5s` |
+| Easy TD vs Old Full TD | `1W-399L-0D` | `0.3% (±0.5%)` | `0.8%` | `-0.6%` | `32.6t` | `4.1 vs 149.1` | `122.1s` |
+| Easy TD vs New Full TD (v3) | `0W-400L-0D` | `0.0% (±0.0%)` | `0.6%` | `-0.6%` | `32.6t` | `4.7 vs 886.2` | `689.9s` |
+| Medium TD vs Heuristic | `147W-253L-0D` | `36.8% (±4.7%)` | `36.4%` | `+0.4%` | `43.7t` | `10.4 vs 35.6` | `48.1s` |
+| Medium TD vs Hard TD | `4W-396L-0D` | `1.0% (±1.0%)` | `3.4%` | `-2.4%` | `34.6t` | `8.9 vs 82.2` | `70.5s` |
+| Medium TD vs Old Full TD | `2W-398L-0D` | `0.5% (±0.7%)` | `2.3%` | `-1.8%` | `32.5t` | `9.7 vs 316.8` | `234.2s` |
+| Medium TD vs New Full TD (v3) | `0W-400L-0D` | `0.0% (±0.0%)` | `1.7%` | `-1.7%` | `32.4t` | `8.4 vs 1548.1` | `1117.1s` |
+| Heuristic vs Hard TD | `38W-362L-0D` | `9.5% (±2.9%)` | `5.7%` | `+3.8%` | `37.5t` | `29.6 vs 80.9` | `95.5s` |
+| Heuristic vs Old Full TD | `31W-369L-0D` | `7.8% (±2.6%)` | `3.9%` | `+3.8%` | `37.2t` | `28.0 vs 303.6` | `290.5s` |
+| Heuristic vs New Full TD (v3) | `14W-386L-0D` | `3.5% (±1.8%)` | `2.9%` | `+0.6%` | `35.3t` | `26.1 vs 1525.2` | `1279.1s` |
+| Hard TD vs Old Full TD | `162W-238L-0D` | `40.5% (±4.8%)` | `40.2%` | `+0.3%` | `39.6t` | `81.7 vs 302.7` | `374.2s` |
+| Hard TD vs New Full TD (v3) | `132W-268L-0D` | `33.0% (±4.6%)` | `33.1%` | `-0.1%` | `39.6t` | `70.5 vs 1362.0` | `1380.6s` |
+| Old Full TD vs New Full TD (v3) | `177W-223L-0D` | `44.3% (±4.9%)` | `42.4%` | `+1.8%` | `39.4t` | `279.5 vs 1478.2` | `1676.1s` |
+
+* **Victory Methods (6,000 games):** Achievements `5,408` (`90.1%`), Score Age 12+ `286` (`4.8%`), Globalization `93` (`1.6%`), Bioengineering `68` (`1.1%`), Self Service `56` (`0.9%`), Astrogeology `23` (`0.4%`), Empiricism `22` (`0.4%`), Elimination `21` (`0.4%`), Collaboration `18` (`0.3%`), A.I. `5` (`0.1%`).
+
+---
+
+### B. Grand-Pooled `10`-Node `1v1` Bradley-Terry Elo Ratings (`28,000` Games)
+
+Combines all five `1v1` campaigns (Phases 1–3, the 6-AI 2,000g-each Round-Robin, and the 9,400-game Tier Stability Suite) with **Old (`f8ef817`)** and **New (`v1.11.3`)** tracked as distinct nodes for Easy, Medium, Hard, and Full (`Old Hard TD = 1500.0` anchor, exact unregularized MLE).
+
+| Rank | AI Variant | Grand-Pooled Elo | 95% CI | Total Record (W-L-D) | Pooled Win % | Total Games |
+|---:|---|---:|---:|---|---:|---:|
+| #1 | **New Full TD (v3)** | **1632.8** | `± 13.7` | `3164W-1234L-2D` | `71.9%` | 4,400 |
+| #2 | Full v2 (3 Planner Bug Fixes) | 1602.9 | `± 12.6` | `2162W-1637L-1D` | `56.9%` | 3,800 |
+| #3 | Old Full TD (`f8ef817`) | 1577.8 | `± 9.9` | `6396W-3002L-2D` | `68.1%` | 9,400 |
+| #4 | **New Hard TD (v3)** | **1512.4** | `± 11.8` | `3998W-2100L-2D` | `65.6%` | 6,100 |
+| #5 | Old Hard TD (`f8ef817`) | **1500.0** | *anchor* | `5805W-4492L-3D` | `56.4%` | 10,300 |
+| #6 | Heuristic (`heuristic`, unchanged) | 1011.2 | `± 22.5` | `2742W-4056L-2D` | `40.3%` | 6,800 |
+| #7 | Old Medium TD (`f8ef817`) | 922.5 | `± 24.9` | `1347W-2653L-0D` | `33.7%` | 4,000 |
+| #8 | New Medium TD (v3) | 917.8 | `± 25.9` | `1113W-2487L-0D` | `30.9%` | 3,600 |
+| #9 | Old Easy TD (`f8ef817`) | 757.7 | `± 26.5` | `691W-3308L-1D` | `17.3%` | 4,000 |
+| #10 | New Easy TD (v3) | 749.2 | `± 27.6` | `575W-3024L-1D` | `16.0%` | 3,600 |
+
+---
+
+### C. Dedicated Old-vs-New Tier Stability Suite (`9,400` `1v1` + `200` `1v1v1` Games)
+* **Dates:** `2026-12-08 03:01:44` (`1v1`, `seed=950200`) & `2026-12-08 04:17:19` (`1v1v1`, `seed=960200`) | **Workers:** `28`
+
+| Rank | AI Variant | Stability Suite Elo | 95% CI | Record (W-L-D) | Win % | Mean Speed (28w) |
+|---:|---|---:|---:|---|---:|---:|
+| #1 | **New Full TD (v3)** | **1636.7** | `± 30.6` | `407W-193L-0D` | `67.8%` | `1265.5 ms/move` |
+| #2 | Old Full TD (`f8ef817`) | 1570.3 | `± 21.1` | `708W-492L-0D` | `59.0%` | `309.6 ms/move` |
+| #3 | **New Hard TD (v3)** | **1514.0** | `± 13.6` | `2546W-1552L-2D` | `62.1%` | `77.5 ms/move` |
+| #4 | Old Hard TD (`f8ef817`) | **1500.0** | *anchor* | `2444W-1654L-2D` | `59.6%` | `85.8 ms/move` |
+| #5 | Heuristic | 1037.3 | `± 37.8` | `1202W-1197L-1D` | `50.1%` | `35.3 ms/move` |
+| #6 | Old Medium TD (`f8ef817`) | 950.4 | `± 40.7` | `661W-939L-0D` | `41.3%` | `8.7 ms/move` |
+| #7 | New Medium TD (v3) | 942.4 | `± 40.9` | `643W-957L-0D` | `40.2%` | `8.6 ms/move` |
+| #8 | Old Easy TD (`f8ef817`) | 783.8 | `± 42.7` | `394W-1206L-0D` | `24.6%` | `9.7 ms/move` |
+| #9 | New Easy TD (v3) | 781.4 | `± 42.9` | `392W-1207L-1D` | `24.5%` | `9.7 ms/move` |
+
+#### Direct Old-vs-New & Seed-Matched Cross-Tier Matchups (`9,400` Games)
+
+| Matchup | Record | Row Win % (95% CI) | BT Expected | Residual | Avg Turns | Speed (ms/move) |
+|---|---|---:|---:|---:|---:|---|
+| **Old Easy vs New Easy** | `200W-200L-0D` | **`50.0% (±4.9%)`** | `50.3%` | `-0.3%` | `57.3t` | `8.7 vs 8.7` |
+| **Old Medium vs New Medium** | `200W-200L-0D` | **`50.0% (±4.9%)`** | `51.2%` | `-1.2%` | `51.2t` | `3.9 vs 3.9` |
+| **Old Hard vs New Hard** (`2,000g`) | `967W-1031L-2D` | **`48.4% (±2.2%)`** *(New `51.6%`)* | `48.0%` | `+0.4%` | `40.0t` | `78.9 vs 78.9` |
+| Old Easy vs Old Medium | `96W-304L-0D` | `24.0% (±4.2%)` | `27.7%` | `-3.7%` | `52.5t` | `10.7 vs 11.1` |
+| New Easy vs New Medium | `111W-289L-0D` | `27.8% (±4.4%)` | `28.4%` | `-0.6%` | `53.9t` | `11.0 vs 11.2` |
+| Old Easy vs Heuristic | `95W-305L-0D` | `23.8% (±4.2%)` | `18.9%` | `+4.9%` | `43.8t` | `10.6 vs 41.5` |
+| New Easy vs Heuristic | `81W-318L-1D` | `20.4% (±3.9%)` | `18.7%` | `+1.7%` | `43.2t` | `10.2 vs 36.7` |
+| Old Medium vs Heuristic | `152W-248L-0D` | `38.0% (±4.8%)` | `37.7%` | `+0.3%` | `43.6t` | `10.3 vs 36.0` |
+| New Medium vs Heuristic | `148W-252L-0D` | `37.0% (±4.7%)` | `36.7%` | `+0.3%` | `43.8t` | `10.4 vs 33.7` |
+| Old Hard vs Heuristic | `352W-48L-0D` | `88.0% (±3.2%)` | `93.5%` | `-5.5%` | `39.5t` | `93.4 vs 33.7` |
+| New Hard vs Heuristic | `369W-31L-0D` | `92.3% (±2.6%)` | `94.0%` | `-1.7%` | `37.9t` | `85.4 vs 30.2` |
+| Old Hard vs Old Medium | `395W-5L-0D` | `98.8% (±1.1%)` | `95.9%` | `+2.8%` | `35.4t` | `88.2 vs 9.4` |
+| New Hard vs New Medium | `394W-6L-0D` | `98.5% (±1.2%)` | `96.4%` | `+2.1%` | `34.4t` | `84.4 vs 9.0` |
+| Old Hard vs Old Easy | `397W-3L-0D` | `99.3% (±0.8%)` | `98.4%` | `+0.8%` | `35.5t` | `86.3 vs 8.8` |
+| New Hard vs New Easy | `400W-0L-0D` | `100.0% (±0.0%)` | `98.5%` | `+1.5%` | `34.5t` | `83.3 vs 8.8` |
+| Old Hard vs Old Full (`600g`) | `237W-363L-0D` | `39.5% (±3.9%)` | `40.0%` | `-0.5%` | `39.6t` | `84.9 vs 310.8` |
+| New Hard vs Old Full (`600g`) | `255W-345L-0D` | `42.5% (±4.0%)` | `42.0%` | `+0.5%` | `40.0t` | `84.8 vs 308.5` |
+| Old Hard vs New Full (`300g`) | `96W-204L-0D` | `32.0% (±5.3%)` | `31.3%` | `+0.7%` | `39.9t` | `83.1 vs 1595.4` |
+| New Hard vs New Full (`300g`) | `97W-203L-0D` | `32.3% (±5.3%)` | `33.0%` | `-0.7%` | `39.6t` | `48.4 vs 935.6` |
 
 ---
 
@@ -134,7 +210,8 @@ Phase 1 standalone Elo (`td_hard = 1500`): `Full TD AI 1570.0 (±26.6)` | `Hard 
 |---|---|---|---:|---:|---:|---|
 | **`2v2` Team Check** (`seed=602611`, 100g) | `Full v3` vs `Old Full` | `59W-41L-0D` | **`59.0% (±9.6%)`** | `50.0%` | `36.5t` | `2587.2 vs 526.6` |
 | **`1v1v1` Pre-Max^n** (`seed=702611`, 120g) | `1× Full v3` vs `2× Old Full` | `37-37-46-0D` | `30.8% (±8.3%)` | `33.3%` | `39.4t` | `2167.2 vs 439.9` |
-| **`1v1v1` With Max^n** (`seed=802611`, 200g) | **`1× Full v3 (Max^n)` vs `2× Old Full`** | **`82-63-54-1D`** | **`41.3% (±6.8%)`** | **`33.3%`** | `38.7t` | `2322.7 vs 447.8` |
+| **`1v1v1` With Max^n (`Full v3`)** (`seed=802611`, 200g) | **`1× Full v3 (Max^n)` vs `2× Old Full`** | **`82-63-54-1D`** | **`41.3% (±6.8%)`** | **`33.3%`** | `38.7t` | `2322.7 vs 447.8` |
+| **`1v1v1` With Max^n (`Hard TD`)** (`seed=960200`, 200g) | `1× New Hard (Max^n)` vs `2× Old Hard` | `67-71-62-0D` | **`33.5% (±6.5%)`** | `33.3%` | `39.0t` | `74.2 vs 71.8` |
 | **Single-Thread `1v1`** (`seed=80808`, 4g, 1 worker) | `Full v3` vs `Old Full` | `2W-2L-0D` | `50.0% (±49.0%)` | `50.0%` | `40.0t` | **`239.4 vs 57.9`** |
 
 *(Note: 28-worker per-move times are inflated by CPU contention across 28 concurrent Node worker threads on a 32-thread host; single-worker `Full v3` latency is **`239.4 ms/move`** vs `57.9 ms/move` for `Old Full`.)*
@@ -145,7 +222,10 @@ Phase 1 standalone Elo (`td_hard = 1500`): `Full TD AI 1570.0 (±26.6)` | `Hard 
 
 ## 4. Technical Explanation of All Changes (`Old Full f8ef817` -> `Full v3 + Max^n`)
 
-All neural network weights (`src/data/tdWeights.1v1.json`, `tdWeights.1v1v1.json`, `tdWeights.2v2.json`), `heuristic`, `td_easy`, `td_medium`, and `td_hard` are **untouched**. Only `td_full`'s planner logic and parameters changed across three stages:
+All neural network weights (`src/data/tdWeights.1v1.json`, `tdWeights.1v1v1.json`, `tdWeights.2v2.json`), `heuristic`, and all `plannerOptions` profiles for `td_easy`, `td_medium`, and `td_hard` are **untouched**.
+* **`td_easy` and `td_medium` (`enableOpponentReply: false`, `enableLookahead: false`, `action2BeamWidth: 0`):** Zero code paths in `tdPlanner.ts` changed for these tiers (`50.0%` exact `200W-200L` mirrors vs `f8ef817`).
+* **`td_hard` (`enableOpponentReply: true`, `enableLookahead: true`, `action2BeamWidth: 2`, `oppReplySamples: 1`, `enableOppTwoAction: false`):** Unaffected by `td_full`-only `plannerOptions` widening, but picks up shared planner Bug Fix #2 (dynamic `oppActions` in `evaluateOpponentCounterTD`), Bug Fix #3 (`beamExpanded` filter), and `1v1v1` `Max^n`, resulting in a minor **`+12.4` pooled Elo** shift (`1512.4` vs `1500.0`) in `1v1` and unchanged parity (`33.5%` vs `33.3%`) in `1v1v1`.
+* **`td_full`:** Picks up all three stages below:
 
 ### Stage A (`Full v2`): Three Strict Planner Bug Fixes ([`src/engine/tdPlanner.ts`](./src/engine/tdPlanner.ts))
 1. **Multi-World Opponent Counter-Play (`evalMultiWorldReply`):**
@@ -183,7 +263,7 @@ Exact `td_full.plannerOptions` diff from baseline commit `f8ef817`:
 ## 5. How to Play Against & Benchmark the Old AI
 
 ### A. Benchmark Against Built-In Legacy Tiers (`td_hard`, `td_medium`, `td_easy`, `heuristic`)
-Because `td_hard`, `td_medium`, `td_easy`, and `heuristic` were deliberately unchanged, `npm run bench:ai` compares `td_full` against them immediately on the current tree:
+`td_easy`, `td_medium`, and `heuristic` are behaviorally unchanged, and `td_hard` stays within ~`+12` Elo of `f8ef817`, so `npm run bench:ai` compares `td_full` cleanly against all tiers on the current tree:
 
 ```powershell
 # 1v1 Head-to-head: Current Full TD (Full v3) vs Hard TD (Old Hard = 1500 Elo anchor)
