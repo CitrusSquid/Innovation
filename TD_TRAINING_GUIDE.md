@@ -140,7 +140,7 @@ In addition to the in-app **About → AI → AI Arena** runner, you can run fast
 * **`td_easy`** *(aliases: `easy`, `easy_td`)* — Softmax TD sampling (`T = 1.85`, prompt `T = 0.60`, `4%` exploration), no lookahead
 * **`td_medium`** *(aliases: `medium`, `med`, `medium_td`)* — Softmax TD sampling (`T = 1.05`, prompt `T = 0.25`, `2` draw samples), no lookahead
 * **`td_hard`** *(aliases: `hard`, `hard_td`)* — Mild Softmax TD sampling (`T = 0.08`, greedy prompts) with 2-candidate Action-2 beam lookahead
-* **`td_full`** *(aliases: `full`, `full_td`, `td`)* — Completely greedy TD selection (`T = 0`) with 4-candidate Action-2 beam search & 2-action opponent counter-play
+* **`td_full`** *(aliases: `full`, `full_td`, `td`)* — Completely greedy TD selection (`T = 0`) with 5-candidate Action-2 beam search (3-draw Action-2 branching) & 4-world 2-action opponent counter-play
 
 ### Benchmark Modes
 

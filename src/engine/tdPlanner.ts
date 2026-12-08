@@ -6,6 +6,7 @@ import { extractTDFeatures, extractTDFeaturesFromState, getTDInputSize } from '.
 import {
   createForwardWorkspace,
   evaluateTDWinProbability,
+  forwardTDFunnel,
   type TDFunnelModel,
   type TDForwardWorkspace,
 } from './tdNetwork';
@@ -52,10 +53,22 @@ export interface TDPlannerOptions {
   preserveImmediateWin?: boolean;
   /** Number of top Action-1 candidates expanded over all legal Action-2 moves (0 = legacy combo check) */
   action2BeamWidth?: number;
+  /** Max distinct meld candidates expanded inside Action-2 lookahead (default 4) */
+  action2MeldLimit?: number;
+  /** Number of stratified unseen draw samples evaluated for `Action 2 = draw` (default 2) */
+  action2DrawSamples?: number;
+  /** Number of stratified Action-1 `draw` outcomes forwarded into Action-2 beam (default 1 = median draw) */
+  action2DrawExpandCount?: number;
   /** Number of determinized worlds used when probing opponent counter-play (when available) */
   oppReplySamples?: number;
   /** Allow opponent counter-play to look ahead through 2 consecutive opponent actions */
   enableOppTwoAction?: boolean;
+  /** Number of opponent Step-1 replies expanded into opponent Step-2 counter-play (default 2) */
+  oppStep2BeamWidth?: number;
+  /** Max distinct opponent meld candidates considered on Step 1 of opponent counter-play (default 2) */
+  oppMaxMeldsStep1?: number;
+  /** Max distinct opponent meld candidates considered on Step 2 of opponent counter-play (default 1) */
+  oppMaxMeldsStep2?: number;
   /** Deterministic RNG [0, 1) when sampling exploratory actions */
   rng?: () => number;
   /** Reusable scratch buffers to minimize GC pressure during training */
@@ -114,6 +127,91 @@ function evaluateGameStateWithTD(
   if (!player || player.eliminated) return 0.0;
   const feats = extractTDFeaturesFromState(state, viewerId, featureBuf);
   return evaluateTDWinProbability(model, feats, ws);
+}
+
+type ActorEvalMode = 'max_ai' | 'min_ai' | 'max_actor';
+
+interface ActorEvalResult {
+  pAi: number;
+  pActor: number;
+}
+
+/**
+ * Evaluates both the AI's and the acting player's win probabilities using a single
+ * AI-perspective forward pass on multi-output networks (`outputSize === players.length`).
+ */
+function evaluateGameStateAiAndActorProb(
+  state: GameState,
+  aiId: string,
+  actorId: string,
+  model: TDFunnelModel,
+  featureBuf: Float32Array,
+  ws: TDForwardWorkspace
+): ActorEvalResult {
+  if (state.phase === 'gameover' && state.victory) {
+    const winners = state.victory.winnerPlayerIds;
+    if (winners.length === 0) {
+      const drawProb = state.variant === '1v1v1' ? 1 / 3 : 0.5;
+      return { pAi: drawProb, pActor: drawProb };
+    }
+    return {
+      pAi: winners.includes(aiId) ? 1.0 : 0.0,
+      pActor: winners.includes(actorId) ? 1.0 : 0.0,
+    };
+  }
+
+  const n = state.players.length;
+  const aiIdx = state.players.findIndex((p) => p.id === aiId);
+  const actorIdx = state.players.findIndex((p) => p.id === actorId);
+  const aiAlive = aiIdx >= 0 && !state.players[aiIdx].eliminated;
+  const actorAlive = actorIdx >= 0 && !state.players[actorIdx].eliminated;
+
+  if (!aiAlive && !actorAlive) {
+    return { pAi: 0.0, pActor: 0.0 };
+  }
+  if (aiAlive && actorAlive && n > 0 && model.outputSize === n) {
+    const feats = extractTDFeaturesFromState(state, aiId, featureBuf);
+    const probs = forwardTDFunnel(model, feats, ws);
+    const actorSlot = (actorIdx - aiIdx + n) % n;
+    return {
+      pAi: probs[0],
+      pActor: probs[actorSlot],
+    };
+  }
+  return {
+    pAi: aiAlive ? evaluateGameStateWithTD(state, aiId, model, featureBuf, ws) : 0.0,
+    pActor: actorAlive ? evaluateGameStateWithTD(state, actorId, model, featureBuf, ws) : 0.0,
+  };
+}
+
+function evaluateStateForMode(
+  state: GameState,
+  aiId: string,
+  actorId: string,
+  mode: ActorEvalMode,
+  model: TDFunnelModel,
+  featureBuf: Float32Array,
+  ws: TDForwardWorkspace
+): ActorEvalResult {
+  if (mode === 'max_actor') {
+    return evaluateGameStateAiAndActorProb(state, aiId, actorId, model, featureBuf, ws);
+  }
+  const pAi = evaluateGameStateWithTD(state, aiId, model, featureBuf, ws);
+  return { pAi, pActor: 1 - pAi };
+}
+
+function isBetterEval(cand: ActorEvalResult, best: ActorEvalResult | null, mode: ActorEvalMode): boolean {
+  if (!best) return true;
+  if (mode === 'max_ai') return cand.pAi > best.pAi;
+  if (mode === 'min_ai') return cand.pAi < best.pAi;
+  if (cand.pActor !== best.pActor) return cand.pActor > best.pActor;
+  return cand.pAi < best.pAi;
+}
+
+function isTerminalEarlyCut(cand: ActorEvalResult, mode: ActorEvalMode): boolean {
+  if (mode === 'max_ai') return cand.pAi >= 0.999;
+  if (mode === 'min_ai') return cand.pAi <= 0.001;
+  return cand.pActor >= 0.999;
 }
 
 /**
@@ -192,7 +290,7 @@ function evaluateSingleActorStepTD(
   model: TDFunnelModel,
   featureBuf: Float32Array,
   ws: TDForwardWorkspace,
-  maximizeForAi: boolean,
+  mode: ActorEvalMode,
   maxMelds = 2
 ): { winProb: number; bestState: GameState | null } | null {
   if (simState.phase !== 'playing') return null;
@@ -211,7 +309,7 @@ function evaluateSingleActorStepTD(
   const evalLeaf = (s: GameState, pid: string) =>
     evaluateGameStateWithTD(s, pid, model, featureBuf, ws);
 
-  let bestWin = maximizeForAi ? -Infinity : Infinity;
+  let bestCand: ActorEvalResult | null = null;
   let bestState: GameState | null = null;
 
   for (const c of cands) {
@@ -227,30 +325,20 @@ function evaluateSingleActorStepTD(
         undefined,
         evalLeaf
       );
-      const pWin = evaluateGameStateWithTD(after, aiId, model, featureBuf, ws);
-      if (maximizeForAi) {
-        if (pWin > bestWin) {
-          bestWin = pWin;
-          bestState = after;
-        }
-        if (pWin >= 0.999) {
-          return { winProb: pWin, bestState: after };
-        }
-      } else {
-        if (pWin < bestWin) {
-          bestWin = pWin;
-          bestState = after;
-        }
-        if (pWin <= 0.001) {
-          return { winProb: pWin, bestState: after };
-        }
+      const cand = evaluateStateForMode(after, aiId, actor.id, mode, model, featureBuf, ws);
+      if (isBetterEval(cand, bestCand, mode)) {
+        bestCand = cand;
+        bestState = after;
+      }
+      if (isTerminalEarlyCut(cand, mode)) {
+        return { winProb: cand.pAi, bestState: after };
       }
     } catch {
       // ignore
     }
   }
 
-  return Number.isFinite(bestWin) ? { winProb: bestWin, bestState } : null;
+  return bestCand ? { winProb: bestCand.pAi, bestState } : null;
 }
 
 function advanceAllyThenEvalOpponent(
@@ -259,7 +347,10 @@ function advanceAllyThenEvalOpponent(
   model: TDFunnelModel,
   featureBuf: Float32Array,
   ws: TDForwardWorkspace,
-  enableOppTwoAction: boolean
+  enableOppTwoAction: boolean,
+  oppStep2BeamWidth = 2,
+  oppMaxMeldsStep1 = 2,
+  oppMaxMeldsStep2 = 1
 ): number | null {
   if (simAfter.phase !== 'playing') return null;
   const aiIdx = simAfter.players.findIndex((p) => p.id === aiId);
@@ -277,7 +368,7 @@ function advanceAllyThenEvalOpponent(
     curPlayer.id !== aiId &&
     curPlayer.teamId === aiPlayer.teamId
   ) {
-    const allyStep = evaluateSingleActorStepTD(simAfter, curIdx, aiId, model, featureBuf, ws, true, 2);
+    const allyStep = evaluateSingleActorStepTD(simAfter, curIdx, aiId, model, featureBuf, ws, 'max_ai', 2);
     if (allyStep?.bestState) {
       if (allyStep.bestState.phase !== 'playing') {
         return allyStep.winProb;
@@ -292,11 +383,15 @@ function advanceAllyThenEvalOpponent(
     model,
     featureBuf,
     ws,
-    enableOppTwoAction
+    enableOppTwoAction,
+    oppStep2BeamWidth,
+    oppMaxMeldsStep1,
+    oppMaxMeldsStep2
   );
 
   // Multiplayer full-strength (1v1v1 & 2v2): parallel 1-action threat probe on opp2
-  // so we preserve opp1's 2-action counter without handing opp2 an uncontested win
+  // so we preserve opp1's 2-action counter without handing opp2 an uncontested win.
+  // In 1v1v1, opp2 maximizes its own win probability (Max^n) rather than minimizing aiId.
   if ((simAfter.variant === '1v1v1' || simAfter.variant === '2v2') && enableOppTwoAction) {
     if (opp1Reply !== null && opp1Reply <= 0.001) {
       return opp1Reply;
@@ -317,6 +412,7 @@ function advanceAllyThenEvalOpponent(
         }
       }
       if (opp2Idx !== -1) {
+        const opp2Mode: ActorEvalMode = workingState.variant === '1v1v1' ? 'max_actor' : 'min_ai';
         const opp2Step = evaluateSingleActorStepTD(
           workingState,
           opp2Idx,
@@ -324,7 +420,7 @@ function advanceAllyThenEvalOpponent(
           model,
           featureBuf,
           ws,
-          false,
+          opp2Mode,
           2
         );
         if (opp2Step) {
@@ -339,33 +435,46 @@ function advanceAllyThenEvalOpponent(
   return opp1Reply;
 }
 
-function evaluateOpponentCounterTD(
+export function evaluateOpponentCounterTD(
   simAfter: GameState,
   aiId: string,
   model: TDFunnelModel,
   featureBuf: Float32Array,
   ws: TDForwardWorkspace,
-  enableTwoAction = false
+  enableTwoAction = false,
+  oppStep2BeamWidth = 2,
+  oppMaxMeldsStep1 = 2,
+  oppMaxMeldsStep2 = 1
 ): number | null {
   if (simAfter.phase !== 'playing') return null;
   const oppIdx = findNextOpponentIndex(simAfter, aiId);
   if (oppIdx === -1) return null;
 
   const opp = simAfter.players[oppIdx];
+  const oppActions =
+    simAfter.currentPlayerIndex === oppIdx
+      ? Math.max(1, simAfter.actionsRemaining)
+      : simAfter.openingSingleActionTurnsRemaining > 0
+      ? 1
+      : 2;
   const oppSim: GameState = {
     ...simAfter,
     currentPlayerIndex: oppIdx,
-    actionsRemaining: 1,
+    actionsRemaining: oppActions,
   };
-  const oppCands = buildCompactTurnCandidates(oppSim, opp, 2);
+  const oppCands = buildCompactTurnCandidates(oppSim, opp, oppMaxMeldsStep1);
   if (oppCands.length === 0) return null;
 
   const oppSitu = assessSituation(projectPlayerView(oppSim, opp.id));
   const evalLeaf = (s: GameState, pid: string) =>
     evaluateGameStateWithTD(s, pid, model, featureBuf, ws);
 
-  const step1Results: Array<{ after: GameState; pWin: number }> = [];
-  let worstAiWinProb = Infinity;
+  // In 1v1v1 (3 independent players), use Max^n so opponents maximize their own win prob
+  // rather than assuming every opponent will sacrifice its position just to hurt aiId.
+  const mode: ActorEvalMode = simAfter.variant === '1v1v1' ? 'max_actor' : 'min_ai';
+  const step1Results: Array<{ after: GameState; eval: ActorEvalResult }> = [];
+  let bestCompleted: ActorEvalResult | null = null;
+  let bestStep1Fallback: ActorEvalResult | null = null;
 
   for (const c of oppCands) {
     try {
@@ -380,15 +489,23 @@ function evaluateOpponentCounterTD(
         undefined,
         evalLeaf
       );
-      const pWin = evaluateGameStateWithTD(oppAfter, aiId, model, featureBuf, ws);
-      if (pWin < worstAiWinProb) {
-        worstAiWinProb = pWin;
-      }
-      if (pWin <= 0.001) {
-        return pWin;
-      }
-      if (enableTwoAction && oppAfter.phase === 'playing') {
-        step1Results.push({ after: oppAfter, pWin });
+      const cand = evaluateStateForMode(oppAfter, aiId, opp.id, mode, model, featureBuf, ws);
+      const oppTurnContinues =
+        oppAfter.phase === 'playing' &&
+        oppAfter.pendingPrompts.length === 0 &&
+        oppAfter.players[oppAfter.currentPlayerIndex]?.id === opp.id &&
+        oppAfter.actionsRemaining >= 1;
+
+      if (!oppTurnContinues) {
+        if (isBetterEval(cand, bestCompleted, mode)) bestCompleted = cand;
+        if (isTerminalEarlyCut(cand, mode)) return cand.pAi;
+      } else {
+        if (isBetterEval(cand, bestStep1Fallback, mode)) bestStep1Fallback = cand;
+        if (enableTwoAction) {
+          step1Results.push({ after: oppAfter, eval: cand });
+        } else if (isTerminalEarlyCut(cand, mode)) {
+          return cand.pAi;
+        }
       }
     } catch {
       // Ignore illegal counter branch
@@ -396,21 +513,20 @@ function evaluateOpponentCounterTD(
   }
 
   if (enableTwoAction && step1Results.length > 0) {
-    step1Results.sort((a, b) => a.pWin - b.pWin);
-    const beam = step1Results.slice(0, 2);
+    step1Results.sort((a, b) =>
+      mode === 'max_actor'
+        ? b.eval.pActor - a.eval.pActor || a.eval.pAi - b.eval.pAi
+        : a.eval.pAi - b.eval.pAi
+    );
+    const beam = step1Results.slice(0, oppStep2BeamWidth);
     for (const entry of beam) {
       const oppAfter1 = entry.after;
-      const opp2Sim: GameState = {
-        ...oppAfter1,
-        currentPlayerIndex: oppIdx,
-        actionsRemaining: 1,
-      };
-      const opp2Player = opp2Sim.players[oppIdx];
+      const opp2Player = oppAfter1.players[oppIdx];
       if (!opp2Player || opp2Player.eliminated) continue;
-      const opp2Cands = buildCompactTurnCandidates(opp2Sim, opp2Player, 1);
+      const opp2Cands = buildCompactTurnCandidates(oppAfter1, opp2Player, oppMaxMeldsStep2);
       for (const c2 of opp2Cands) {
         try {
-          const mid2 = applyAction(opp2Sim, c2);
+          const mid2 = applyAction(oppAfter1, c2);
           const after2 = resolveStateThroughPrompts(
             mid2,
             opp2Player.id,
@@ -421,12 +537,12 @@ function evaluateOpponentCounterTD(
             undefined,
             evalLeaf
           );
-          const pWin2 = evaluateGameStateWithTD(after2, aiId, model, featureBuf, ws);
-          if (pWin2 < worstAiWinProb) {
-            worstAiWinProb = pWin2;
+          const cand2 = evaluateStateForMode(after2, aiId, opp2Player.id, mode, model, featureBuf, ws);
+          if (isBetterEval(cand2, bestCompleted, mode)) {
+            bestCompleted = cand2;
           }
-          if (pWin2 <= 0.001) {
-            return pWin2;
+          if (isTerminalEarlyCut(cand2, mode)) {
+            return cand2.pAi;
           }
         } catch {
           // ignore
@@ -435,7 +551,8 @@ function evaluateOpponentCounterTD(
     }
   }
 
-  return Number.isFinite(worstAiWinProb) ? worstAiWinProb : null;
+  if (bestCompleted) return bestCompleted.pAi;
+  return bestStep1Fallback ? bestStep1Fallback.pAi : null;
 }
 
 function buildChooseOrderCandidates(
@@ -537,7 +654,11 @@ function choosePromptActionWithTD(
     enableLookahead: boolean;
     dogmaSamples: number;
     enableOppReply: boolean;
+    oppReplySamples: number;
     enableOppTwoAction: boolean;
+    oppStep2BeamWidth: number;
+    oppMaxMeldsStep1: number;
+    oppMaxMeldsStep2: number;
     rng: () => number;
   }
 ): TurnAction {
@@ -587,7 +708,9 @@ function choosePromptActionWithTD(
     Boolean(view.activeDogmaForViewer && view.activeDogmaForViewer.activatingPlayerId === view.viewerId);
 
   if (hasRealActiveDogma) {
-    const sampleCount = opts.enableLookahead ? Math.max(1, Math.min(3, opts.dogmaSamples)) : 1;
+    const sampleCount = opts.enableLookahead
+      ? Math.max(1, Math.min(Math.max(3, opts.oppReplySamples), Math.max(opts.dogmaSamples, opts.oppReplySamples)))
+      : 1;
     const promptSamples: GameState[] = [simBase];
     for (let s = 1; s < sampleCount; s++) {
       const wsSim = buildFairPlaySimState(view, s);
@@ -599,7 +722,8 @@ function choosePromptActionWithTD(
       let sumWin = 0;
       let valid = 0;
       let noOpCount = 0;
-      let oppWinRef: number | null = null;
+      let oppWinSum = 0;
+      let oppWinCount = 0;
 
       for (let s = 0; s < promptSamples.length; s++) {
         const sampleBefore = promptSamples[s];
@@ -623,18 +747,25 @@ function choosePromptActionWithTD(
           valid += 1;
           if (
             opts.enableOppReply &&
-            s === 0 &&
+            s < opts.oppReplySamples &&
             resolved.phase === 'playing' &&
             resolved.players[resolved.currentPlayerIndex]?.id !== view.viewerId
           ) {
-            oppWinRef = advanceAllyThenEvalOpponent(
+            const rep = advanceAllyThenEvalOpponent(
               resolved,
               view.viewerId,
               model,
               featureBuf,
               ws,
-              opts.enableOppTwoAction
+              opts.enableOppTwoAction,
+              opts.oppStep2BeamWidth,
+              opts.oppMaxMeldsStep1,
+              opts.oppMaxMeldsStep2
             );
+            if (rep !== null) {
+              oppWinSum += rep;
+              oppWinCount += 1;
+            }
           }
         } catch {
           // Ignore invalid branch or fall back below if all fail
@@ -643,6 +774,7 @@ function choosePromptActionWithTD(
 
       if (valid > 0) {
         const meanWin = sumWin / valid;
+        const oppWinRef = oppWinCount > 0 ? oppWinSum / oppWinCount : null;
         const blended = blendWithOpponentReply(meanWin, oppWinRef);
         const allNoOp = noOpCount === valid;
         const score = allNoOp && selfActivatedDogma ? blended - 0.12 : blended;
@@ -715,8 +847,14 @@ export function chooseTDActionWithModel(
   const promptTemperature = options?.promptTemperature ?? temperature;
   const preserveImmediateWin = options?.preserveImmediateWin ?? true;
   const action2BeamWidth = enableLookahead ? (options?.action2BeamWidth ?? 0) : 0;
+  const action2MeldLimit = Math.max(1, options?.action2MeldLimit ?? 4);
+  const action2DrawSamples = Math.max(1, options?.action2DrawSamples ?? 2);
+  const action2DrawExpandCount = Math.max(1, options?.action2DrawExpandCount ?? 1);
   const oppReplySamples = Math.max(1, options?.oppReplySamples ?? 1);
   const enableOppTwoAction = enableOppReply ? (options?.enableOppTwoAction ?? false) : false;
+  const oppStep2BeamWidth = Math.max(1, options?.oppStep2BeamWidth ?? 2);
+  const oppMaxMeldsStep1 = Math.max(1, options?.oppMaxMeldsStep1 ?? 2);
+  const oppMaxMeldsStep2 = Math.max(1, options?.oppMaxMeldsStep2 ?? 1);
   const rng = options?.rng ?? Math.random;
 
   const situ = assessSituation(view);
@@ -734,7 +872,11 @@ export function chooseTDActionWithModel(
         enableLookahead,
         dogmaSamples,
         enableOppReply,
+        oppReplySamples,
         enableOppTwoAction,
+        oppStep2BeamWidth,
+        oppMaxMeldsStep1,
+        oppMaxMeldsStep2,
         rng,
       }
     );
@@ -790,6 +932,7 @@ export function chooseTDActionWithModel(
     oppAdjustedWinProb: number;
     samplesUsed: number;
     postAction1State: GameState | null;
+    postAction1States?: GameState[];
     isPureNoOp: boolean;
     noOpPenalty: number;
   }
@@ -798,7 +941,7 @@ export function chooseTDActionWithModel(
   const evalLeaf = (s: GameState, pid: string) =>
     evaluateGameStateWithTD(s, pid, model, featureBuf, ws);
 
-  const evalTurnEndReply = (endState: GameState, sampleIdx = 0): number | null => {
+  const evalTurnEndReply = (endState: GameState): number | null => {
     if (!enableOppReply || endState.phase !== 'playing') return null;
     if (endState.players[endState.currentPlayerIndex]?.id === aiId) return null;
     return advanceAllyThenEvalOpponent(
@@ -807,8 +950,38 @@ export function chooseTDActionWithModel(
       model,
       featureBuf,
       ws,
-      enableOppTwoAction && sampleIdx === 0
+      enableOppTwoAction,
+      oppStep2BeamWidth,
+      oppMaxMeldsStep1,
+      oppMaxMeldsStep2
     );
+  };
+
+  const evalMultiWorldReply = (
+    baseEndState: GameState,
+    getWorldEndState?: (worldIdx: number) => GameState | null
+  ): number | null => {
+    if (!enableOppReply || baseEndState.phase !== 'playing') return null;
+    if (baseEndState.players[baseEndState.currentPlayerIndex]?.id === aiId) return null;
+    let sum = 0;
+    let count = 0;
+    for (let r = 0; r < oppReplySamples; r++) {
+      let worldState: GameState | null = null;
+      if (r === 0) {
+        worldState = baseEndState;
+      } else if (getWorldEndState) {
+        worldState = getWorldEndState(r);
+      } else {
+        worldState = buildFairPlaySimState(projectPlayerView(baseEndState, aiId), r);
+      }
+      if (!worldState) continue;
+      const rep = evalTurnEndReply(worldState);
+      if (rep !== null) {
+        sum += rep;
+        count += 1;
+      }
+    }
+    return count > 0 ? sum / count : null;
   };
 
   for (const cand of candidates) {
@@ -859,9 +1032,9 @@ export function chooseTDActionWithModel(
 
       let sumWin = 0;
       let valid = 0;
-      let oppWinRef: number | null = null;
       let medianPostState: GameState | null = null;
       const medianIdx = Math.floor(drawPool.length / 2);
+      const drawPostStates: Array<GameState | null> = new Array(drawPool.length).fill(null);
 
       for (let i = 0; i < drawPool.length; i++) {
         const def = drawPool[i];
@@ -871,17 +1044,9 @@ export function chooseTDActionWithModel(
           const pWin = evaluateGameStateWithTD(simAfter, aiId, model, featureBuf, ws);
           sumWin += pWin;
           valid += 1;
+          drawPostStates[i] = simAfter;
           if (i === medianIdx || medianPostState === null) {
             medianPostState = simAfter;
-          }
-          if (
-            enableOppReply &&
-            oppWinRef === null &&
-            i === medianIdx &&
-            simAfter.phase === 'playing' &&
-            simAfter.players[simAfter.currentPlayerIndex]?.id !== aiId
-          ) {
-            oppWinRef = evalTurnEndReply(simAfter, 0);
           }
         } catch {
           // ignore
@@ -892,7 +1057,35 @@ export function chooseTDActionWithModel(
 
       if (valid > 0) {
         const meanWin = sumWin / valid;
+        const medianDef = drawPool[medianIdx] ?? drawPool[0];
+        const oppWinRef =
+          medianPostState !== null
+            ? evalMultiWorldReply(medianPostState, (r) => {
+                const w = simSamples[r];
+                if (!w) return null;
+                w.decks[targetAge].unshift(instantiateCard(medianDef, `td_chance_${medianIdx}_${r}`));
+                try {
+                  return applyAction(w, cand);
+                } catch {
+                  return null;
+                } finally {
+                  w.decks[targetAge].shift();
+                }
+              })
+            : null;
         const blended = blendWithOpponentReply(meanWin, oppWinRef);
+        let expandedDrawStates: GameState[] | undefined;
+        if (action2DrawExpandCount > 1 && valid > 1) {
+          const picked: GameState[] = [];
+          const validStates = drawPostStates.filter((s): s is GameState => s !== null);
+          const k = Math.min(action2DrawExpandCount, validStates.length);
+          for (let j = 0; j < k; j++) {
+            const idx = Math.min(validStates.length - 1, Math.floor(((j + 0.5) * validStates.length) / k));
+            const st = validStates[idx];
+            if (!picked.includes(st)) picked.push(st);
+          }
+          if (picked.length > 0) expandedDrawStates = picked;
+        }
         scored.push({
           cand,
           expectedWinProb: blended,
@@ -901,6 +1094,7 @@ export function chooseTDActionWithModel(
           oppAdjustedWinProb: oppWinRef ?? meanWin,
           samplesUsed: valid,
           postAction1State: medianPostState,
+          ...(expandedDrawStates ? { postAction1States: expandedDrawStates } : {}),
           isPureNoOp: false,
           noOpPenalty: 0,
         });
@@ -914,26 +1108,18 @@ export function chooseTDActionWithModel(
         const immediateWin = evaluateGameStateWithTD(simAfter, aiId, model, featureBuf, ws);
         let oppWin = immediateWin;
         let blended = immediateWin;
-        if (
-          enableOppReply &&
-          simAfter.phase === 'playing' &&
-          simAfter.players[simAfter.currentPlayerIndex]?.id !== aiId
-        ) {
-          let oppSum = 0;
-          let oppValid = 0;
-          const replyLimit = Math.min(oppReplySamples, simSamples.length);
-          for (let r = 0; r < replyLimit; r++) {
-            const worldAfter = r === 0 ? simAfter : applyAction(simSamples[r], cand);
-            const rep = evalTurnEndReply(worldAfter, r);
-            if (rep !== null) {
-              oppSum += rep;
-              oppValid += 1;
-            }
+        const reply = evalMultiWorldReply(simAfter, (r) => {
+          const w = simSamples[r];
+          if (!w) return null;
+          try {
+            return applyAction(w, cand);
+          } catch {
+            return null;
           }
-          if (oppValid > 0) {
-            oppWin = oppSum / oppValid;
-            blended = blendWithOpponentReply(immediateWin, oppWin);
-          }
+        });
+        if (reply !== null) {
+          oppWin = reply;
+          blended = blendWithOpponentReply(immediateWin, reply);
         }
         scored.push({
           cand,
@@ -1024,16 +1210,23 @@ export function chooseTDActionWithModel(
 
         let blended = bestCombo;
         let oppWin = bestCombo;
-        if (
-          enableOppReply &&
-          comboEndState.phase === 'playing' &&
-          comboEndState.players[comboEndState.currentPlayerIndex]?.id !== aiId
-        ) {
-          const reply = evalTurnEndReply(comboEndState, 0);
-          if (reply !== null) {
-            oppWin = reply;
-            blended = blendWithOpponentReply(bestCombo, reply);
-          }
+        const reply = evalMultiWorldReply(
+          comboEndState,
+          comboEndState === simAfter
+            ? (r) => {
+                const w = simSamples[r];
+                if (!w) return null;
+                try {
+                  return applyAction(w, cand);
+                } catch {
+                  return null;
+                }
+              }
+            : undefined
+        );
+        if (reply !== null) {
+          oppWin = reply;
+          blended = blendWithOpponentReply(bestCombo, reply);
         }
 
         scored.push({
@@ -1124,7 +1317,7 @@ export function chooseTDActionWithModel(
             endState.phase === 'playing' &&
             endState.players[endState.currentPlayerIndex]?.id !== aiId
           ) {
-            const rep = evalTurnEndReply(endState, s);
+            const rep = evalTurnEndReply(endState);
             if (rep !== null) {
               oppWinSum += rep;
               oppWinCount += 1;
@@ -1158,6 +1351,7 @@ export function chooseTDActionWithModel(
   }
 
   // Batch 2: General Action-1 -> Action-2 Beam Search (with Turn-End Ally + 2-Action Opponent Counter)
+  const beamExpanded = new Set<ScoredCandidate>();
   if (
     enableLookahead &&
     action2BeamWidth > 0 &&
@@ -1177,165 +1371,206 @@ export function chooseTDActionWithModel(
       .slice(0, action2BeamWidth);
 
     for (const entry of beamCandidates) {
-      const state1 = entry.postAction1State!;
-      const aiPlayer1 = state1.players.find((p) => p.id === aiId);
-      if (!aiPlayer1) continue;
-      const legal2 = getLegalTurnOptions(state1, aiId);
-      const situ1 = assessSituation(projectPlayerView(state1, aiId));
+      const states1 =
+        entry.postAction1States && entry.postAction1States.length > 0
+          ? entry.postAction1States.filter(
+              (s) =>
+                s.phase === 'playing' &&
+                s.pendingPrompts.length === 0 &&
+                s.players[s.currentPlayerIndex]?.id === aiId
+            )
+          : [entry.postAction1State!];
+      if (states1.length === 0) continue;
 
-      const action2Cands: TurnAction[] = [];
-      if (legal2.achievableAges.length > 0) {
-        action2Cands.push({
-          type: 'achieve',
-          playerId: aiId,
-          age: legal2.achievableAges[legal2.achievableAges.length - 1],
-        });
-      }
-      for (const col of legal2.dogmaColors) {
-        action2Cands.push({ type: 'dogma', playerId: aiId, color: col });
-      }
-      if (legal2.meldableCardIds.length > 0) {
-        const topMelds = buildCompactTurnCandidates(state1, aiPlayer1, 4).filter(
-          (c) => c.type === 'meld'
-        );
-        action2Cands.push(...topMelds);
-      }
-      if (legal2.canDraw) {
-        action2Cands.push({ type: 'draw', playerId: aiId });
-      }
+      let worldAction2ProbSum = 0;
+      let worldAction2OppSum = 0;
+      let worldAction2Valid = 0;
 
-      let bestAction2Prob = -Infinity;
-      let bestAction2Opp = entry.oppAdjustedWinProb;
+      for (const state1 of states1) {
+        const aiPlayer1 = state1.players.find((p) => p.id === aiId);
+        if (!aiPlayer1) continue;
+        const legal2 = getLegalTurnOptions(state1, aiId);
+        const situ1 = assessSituation(projectPlayerView(state1, aiId));
 
-      for (const a2 of action2Cands) {
-        if (a2.type === 'draw') {
-          const targetAge2 = legal2.drawTargetAge;
-          if (targetAge2 === null) {
-            try {
-              const s2 = applyAction(state1, a2);
-              const w2 = evalLeaf(s2, aiId);
-              const rep2 = evalTurnEndReply(s2, 0);
-              const b2 = blendWithOpponentReply(w2, rep2);
+        const action2Cands: TurnAction[] = [];
+        if (legal2.achievableAges.length > 0) {
+          action2Cands.push({
+            type: 'achieve',
+            playerId: aiId,
+            age: legal2.achievableAges[legal2.achievableAges.length - 1],
+          });
+        }
+        for (const col of legal2.dogmaColors) {
+          action2Cands.push({ type: 'dogma', playerId: aiId, color: col });
+        }
+        if (legal2.meldableCardIds.length > 0) {
+          const topMelds = buildCompactTurnCandidates(state1, aiPlayer1, action2MeldLimit).filter(
+            (c) => c.type === 'meld'
+          );
+          action2Cands.push(...topMelds);
+        }
+        if (legal2.canDraw) {
+          action2Cands.push({ type: 'draw', playerId: aiId });
+        }
+
+        let bestAction2Prob = -Infinity;
+        let bestAction2Opp = entry.oppAdjustedWinProb;
+
+        for (const a2 of action2Cands) {
+          if (a2.type === 'draw') {
+            const targetAge2 = legal2.drawTargetAge;
+            if (targetAge2 === null) {
+              try {
+                const s2 = applyAction(state1, a2);
+                const w2 = evalLeaf(s2, aiId);
+                const rep2 = evalMultiWorldReply(s2);
+                const b2 = blendWithOpponentReply(w2, rep2);
+                if (b2 > bestAction2Prob) {
+                  bestAction2Prob = b2;
+                  bestAction2Opp = rep2 ?? w2;
+                }
+              } catch {
+                // ignore
+              }
+              continue;
+            }
+            const view1 = projectPlayerView(state1, aiId);
+            const pool2 = selectStratifiedDrawDefinitions(view1, targetAge2, action2DrawSamples);
+            if (pool2.length === 0) continue;
+            let sum2 = 0;
+            let cnt2 = 0;
+            let repState2: GameState | null = null;
+            const medianIdx2 = Math.floor(pool2.length / 2);
+            for (let d = 0; d < pool2.length; d++) {
+              state1.decks[targetAge2].unshift(instantiateCard(pool2[d], `td_a2_${d}`));
+              try {
+                const s2 = applyAction(state1, a2);
+                sum2 += evalLeaf(s2, aiId);
+                cnt2 += 1;
+                if (d === medianIdx2 || repState2 === null) repState2 = s2;
+              } catch {
+                // ignore
+              } finally {
+                state1.decks[targetAge2].shift();
+              }
+            }
+            if (cnt2 > 0) {
+              const mean2 = sum2 / cnt2;
+              const rep2Ref = repState2 ? evalMultiWorldReply(repState2) : null;
+              const b2 = blendWithOpponentReply(mean2, rep2Ref);
               if (b2 > bestAction2Prob) {
                 bestAction2Prob = b2;
-                bestAction2Opp = rep2 ?? w2;
+                bestAction2Opp = rep2Ref ?? mean2;
               }
-            } catch {
-              // ignore
             }
             continue;
           }
-          const view1 = projectPlayerView(state1, aiId);
-          const pool2 = selectStratifiedDrawDefinitions(view1, targetAge2, 2);
-          if (pool2.length === 0) continue;
-          let sum2 = 0;
-          let cnt2 = 0;
-          let rep2Ref: number | null = null;
-          for (let d = 0; d < pool2.length; d++) {
-            state1.decks[targetAge2].unshift(instantiateCard(pool2[d], `td_a2_${d}`));
-            try {
-              const s2 = applyAction(state1, a2);
-              sum2 += evalLeaf(s2, aiId);
-              cnt2 += 1;
-              if (d === 0) rep2Ref = evalTurnEndReply(s2, 0);
-            } catch {
-              // ignore
-            } finally {
-              state1.decks[targetAge2].shift();
+
+          try {
+            const mid2 = applyAction(state1, a2);
+            const s2 =
+              a2.type === 'dogma'
+                ? resolveStateThroughPrompts(
+                    mid2,
+                    aiId,
+                    situ1,
+                    1,
+                    { remaining: 8 },
+                    undefined,
+                    undefined,
+                    evalLeaf
+                  )
+                : mid2;
+            if (a2.type === 'dogma' && !hasSelfMaterialProgress(state1, s2, aiId)) {
+              continue;
             }
-          }
-          if (cnt2 > 0) {
-            const mean2 = sum2 / cnt2;
-            const b2 = blendWithOpponentReply(mean2, rep2Ref);
+            const w2 = evalLeaf(s2, aiId);
+            const rep2 = evalMultiWorldReply(s2);
+            const b2 = blendWithOpponentReply(w2, rep2);
             if (b2 > bestAction2Prob) {
               bestAction2Prob = b2;
-              bestAction2Opp = rep2Ref ?? mean2;
+              bestAction2Opp = rep2 ?? w2;
             }
+          } catch {
+            // ignore
           }
-          continue;
         }
 
-        try {
-          const mid2 = applyAction(state1, a2);
-          const s2 =
-            a2.type === 'dogma'
-              ? resolveStateThroughPrompts(
-                  mid2,
-                  aiId,
-                  situ1,
-                  1,
-                  { remaining: 8 },
-                  undefined,
-                  undefined,
-                  evalLeaf
-                )
-              : mid2;
-          if (a2.type === 'dogma' && !hasSelfMaterialProgress(state1, s2, aiId)) {
-            continue;
-          }
-          const w2 = evalLeaf(s2, aiId);
-          const rep2 = evalTurnEndReply(s2, 0);
-          const b2 = blendWithOpponentReply(w2, rep2);
-          if (b2 > bestAction2Prob) {
-            bestAction2Prob = b2;
-            bestAction2Opp = rep2 ?? w2;
-          }
-        } catch {
-          // ignore
+        if (Number.isFinite(bestAction2Prob) && bestAction2Prob > -Infinity) {
+          worldAction2ProbSum += bestAction2Prob;
+          worldAction2OppSum += bestAction2Opp;
+          worldAction2Valid += 1;
         }
       }
 
-      if (Number.isFinite(bestAction2Prob) && bestAction2Prob > -Infinity) {
+      if (worldAction2Valid > 0) {
+        const meanAction2Prob = worldAction2ProbSum / worldAction2Valid;
+        const meanAction2Opp = worldAction2OppSum / worldAction2Valid;
         const updatedExpected =
-          bestAction2Prob >= 0.999
+          meanAction2Prob >= 0.999
             ? 1.0
-            : bestAction2Prob <= 0.001
+            : meanAction2Prob <= 0.001
             ? Math.min(entry.expectedWinProb, 0.02 * entry.immediateWinProb)
-            : entry.immediateWinProb * 0.25 + bestAction2Prob * 0.75;
+            : entry.immediateWinProb * 0.25 + meanAction2Prob * 0.75;
         entry.expectedWinProb = updatedExpected;
-        entry.oppAdjustedWinProb = bestAction2Opp;
+        entry.oppAdjustedWinProb = meanAction2Opp;
         const achTb = entry.cand.type === 'achieve' ? entry.cand.age * 0.0005 : 0;
         entry.utility = updatedExpected - entry.noOpPenalty + achTb;
+        beamExpanded.add(entry);
       }
     }
   }
 
   let chosen: TurnAction = { type: 'draw', playerId: aiId };
-  if (scored.length > 0) {
+  const selectionPoolRaw =
+    beamExpanded.size > 0
+      ? scored.filter(
+          (s) =>
+            beamExpanded.has(s) ||
+            (!s.isPureNoOp &&
+              s.postAction1State !== null &&
+              (s.postAction1State.phase !== 'playing' ||
+                (s.postAction1State.pendingPrompts.length === 0 &&
+                  s.postAction1State.players[s.postAction1State.currentPlayerIndex]?.id !== aiId)))
+        )
+      : scored;
+  const selectionPool = selectionPoolRaw.length > 0 ? selectionPoolRaw : scored;
+
+  if (selectionPool.length > 0) {
     const winNow = preserveImmediateWin
-      ? scored.find((s) => !s.isPureNoOp && (s.expectedWinProb >= 0.999 || s.immediateWinProb >= 0.999))
+      ? selectionPool.find((s) => !s.isPureNoOp && (s.expectedWinProb >= 0.999 || s.immediateWinProb >= 0.999))
       : undefined;
     if (winNow) {
       let bestWin = winNow;
-      for (const s of scored) {
+      for (const s of selectionPool) {
         if (!s.isPureNoOp && (s.expectedWinProb >= 0.999 || s.immediateWinProb >= 0.999) && s.utility > bestWin.utility) {
           bestWin = s;
         }
       }
       chosen = bestWin.cand;
     } else if (epsilon > 0 && rng() < epsilon) {
-      const explorePool = scored.filter((s) => !s.isPureNoOp);
-      const pool = explorePool.length > 0 ? explorePool : scored;
+      const explorePool = selectionPool.filter((s) => !s.isPureNoOp);
+      const pool = explorePool.length > 0 ? explorePool : selectionPool;
       chosen = pool[Math.floor(rng() * pool.length)].cand;
-    } else if (temperature > 0 && scored.length > 1) {
+    } else if (temperature > 0 && selectionPool.length > 1) {
       let maxU = -Infinity;
-      for (const s of scored) if (s.utility > maxU) maxU = s.utility;
-      const weights = scored.map((s) => Math.exp(((s.utility - maxU) * 10) / temperature));
+      for (const s of selectionPool) if (s.utility > maxU) maxU = s.utility;
+      const weights = selectionPool.map((s) => Math.exp(((s.utility - maxU) * 10) / temperature));
       const wSum = weights.reduce((a, b) => a + b, 0);
       let r = rng() * wSum;
-      let picked = scored[0].cand;
-      for (let i = 0; i < scored.length; i++) {
+      let picked = selectionPool[0].cand;
+      for (let i = 0; i < selectionPool.length; i++) {
         r -= weights[i];
         if (r <= 0) {
-          picked = scored[i].cand;
+          picked = selectionPool[i].cand;
           break;
         }
       }
       chosen = picked;
     } else {
-      let best = scored[0];
-      for (let i = 1; i < scored.length; i++) {
-        if (scored[i].utility > best.utility) best = scored[i];
+      let best = selectionPool[0];
+      for (let i = 1; i < selectionPool.length; i++) {
+        if (selectionPool[i].utility > best.utility) best = selectionPool[i];
       }
       chosen = best.cand;
     }

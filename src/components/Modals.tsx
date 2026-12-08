@@ -2335,9 +2335,9 @@ export const AboutModal: React.FC<{
                   across 30,000 self play games (λ = 0.7, γ = 0.995, cosine LR, fresh-target
                   trajectory replay, and late-stage head-to-head Champion Gating) with 200 paired
                   Arena games vs. Heuristic. At full strength, it searches up to 4 action-plies: a
-                  4-candidate Action-2 beam search (2-turn Action-1 → Action-2 combos), full Dogma
-                  prompt continuation, and a 2-action opponent counter-play + parallel 2nd-opponent
-                  threat check in multiplayer.
+                  5-candidate Action-2 beam search (2-turn Action-1 → Action-2 combos with 3-draw
+                  branching), full Dogma prompt continuation, and 4-world 2-action opponent
+                  counter-play + parallel 2nd-opponent threat check in multiplayer.
                 </p>
                 {onOpenBenchmark && (
                   <button

@@ -1,0 +1,234 @@
+================================================================================
+[2026-12-07 13:00:33] Phase 1: Baseline 5-Tier Round-Robin (1v1, 600g/pair = 6,000 games, seeds 202611 & 502611)
+--------------------------------------------------------------------------------
+Heuristic vs Easy TD AI | 456W-143L-1D | Win 76.1% (±3.4%) | Avg 43.6t [600g]
+Heuristic vs Medium TD AI | 371W-229L-0D | Win 61.8% (±3.9%) | Avg 43.6t [600g]
+Heuristic vs Hard TD AI | 46W-554L-0D | Win 7.7% (±2.1%) | Avg 39.0t [600g]
+Heuristic vs Full TD AI | 30W-570L-0D | Win 5.0% (±1.7%) | Avg 36.7t [600g]
+Easy TD AI vs Medium TD AI | 152W-448L-0D | Win 25.3% (±3.5%) | Avg 53.6t [600g]
+Easy TD AI vs Hard TD AI | 0W-600L-0D | Win 0.0% (±0.0%) | Avg 35.3t [600g]
+Easy TD AI vs Full TD AI | 2W-598L-0D | Win 0.3% (±0.5%) | Avg 32.4t [600g]
+Medium TD AI vs Hard TD AI | 6W-594L-0D | Win 1.0% (±0.8%) | Avg 35.5t [600g]
+Medium TD AI vs Full TD AI | 3W-597L-0D | Win 0.5% (±0.6%) | Avg 32.9t [600g]
+Hard TD AI vs Full TD AI | 240W-359L-1D | Win 40.1% (±3.9%) | Avg 39.1t [600g]
+
+=== Bradley-Terry MLE Elo Ratings (Anchor: td_hard = 1500, exact unregularized MLE) ===
+#1 Full TD AI           | Elo 1570.0 ( ±26.6) | 2124W-275L-1D (88.5%)
+#2 Hard TD AI           | Elo 1500.0 (anchor) | 1988W-411L-1D (82.9%)
+#3 Heuristic            | Elo  974.4 ( ±39.9) | 903W-1496L-1D (37.6%)
+#4 Medium TD AI         | Elo  888.1 ( ±41.1) | 686W-1714L-0D (28.6%)
+#5 Easy TD AI           | Elo  726.6 ( ±43.5) | 297W-2102L-1D (12.4%)
+
+=== Win-Rate Matrix (Row vs Column) ===
+AI                 heuristic     td_easy   td_medium     td_hard     td_full
+Heuristic                ---       76.1%       61.8%        7.7%        5.0%
+Easy TD AI             23.9%         ---       25.3%        0.0%        0.3%
+Medium TD AI           38.2%       74.7%         ---        1.0%        0.5%
+Hard TD AI             92.3%      100.0%       99.0%         ---       40.1%
+Full TD AI             95.0%       99.7%       99.5%       59.9%         ---
+
+=== Elo Goodness-of-Fit (Observed vs Expected Pair Win%) ===
+  heuristic vs td_easy: obs 76.1% vs exp 80.6% (diff -4.6%) [600g]
+  heuristic vs td_medium: obs 61.8% vs exp 62.2% (diff -0.3%) [600g]
+  heuristic vs td_hard: obs 7.7% vs exp 4.6% (diff +3.0%) [600g]
+  heuristic vs td_full: obs 5.0% vs exp 3.1% (diff +1.9%) [600g]
+  td_easy vs td_medium: obs 25.3% vs exp 28.3% (diff -3.0%) [600g]
+  td_easy vs td_hard: obs 0.0% vs exp 1.2% (diff -1.2%) [600g]
+  td_easy vs td_full: obs 0.3% vs exp 0.8% (diff -0.4%) [600g]
+  td_medium vs td_hard: obs 1.0% vs exp 2.9% (diff -1.9%) [600g]
+  td_medium vs td_full: obs 0.5% vs exp 1.9% (diff -1.4%) [600g]
+  td_hard vs td_full: obs 40.1% vs exp 40.1% (diff +0.0%) [600g]
+
+
+================================================================================
+[2026-12-07 13:05:10] Phase 2: Old Hard vs Old Full vs Full v2 (3 Strict Planner Bug Fixes)
+Mode: round-robin | Variant: 1v1 | Games/Pair: 1000 | Seed: 302611 | Workers: 28
+Contestants: Old Hard TD (old_hard, td_hard) | Old Full TD (old_full, td_full) | Full v2 (Bug Fixes) (full_v2, td_full)
+--------------------------------------------------------------------------------
+Old Hard TD vs Old Full TD | 393W-607L-0D | Win 39.3% (±3.0%) | Avg 39.0t | 88.1 vs 329.8 ms/move | 921.7s | [Achievements=879, Score (Age 12+)=33, Card Effect (Globalization)=26, Card Effect (Bioengineering)=25, Card Effect (Self Service)=12, Card Effect (Astrogeology)=7]
+Old Hard TD vs Full v2 (Bug Fixes) | 325W-675L-0D | Win 32.5% (±2.9%) | Avg 39.4t | 87.0 vs 582.1 ms/move | 1494.3s | [Achievements=847, Score (Age 12+)=52, Card Effect (Bioengineering)=30, Card Effect (Globalization)=28, Card Effect (Self Service)=12, Card Effect (Astrogeology)=9]
+Old Full TD vs Full v2 (Bug Fixes) | 455W-545L-0D | Win 45.5% (±3.1%) | Avg 39.7t | 304.8 vs 544.1 ms/move | 1936.0s | [Achievements=831, Score (Age 12+)=48, Card Effect (Globalization)=38, Card Effect (Bioengineering)=34, Card Effect (Self Service)=19, Card Effect (Empiricism)=10]
+
+=== Bradley-Terry MLE Elo Ratings (Anchor: old_hard = 1500, exact unregularized MLE) ===
+#1 Full v2 (Bug Fixes)          | Elo 1619.8 ( ±18.4) | 1220W-780L-0D (61.0%) | 563.1 ms/move
+#2 Old Full TD                  | Elo 1582.1 ( ±18.1) | 1062W-938L-0D (53.1%) | 317.3 ms/move
+#3 Old Hard TD                  | Elo 1500.0 (anchor) | 718W-1282L-0D (35.9%) | 87.5 ms/move
+
+=== Win-Rate Matrix (Row vs Column) ===
+Contestant                        old_hard      old_full       full_v2
+Old Hard TD                            ---         39.3%         32.5%
+Old Full TD                          60.7%           ---         45.5%
+Full v2 (Bug Fixes)                  67.5%         54.5%           ---
+
+=== Elo Goodness-of-Fit (Observed vs Expected Pair Win%) ===
+  old_hard vs old_full: obs 39.3% vs exp 38.4% (diff +0.9%) [1000g]
+  old_hard vs full_v2: obs 32.5% vs exp 33.4% (diff -0.9%) [1000g]
+  old_full vs full_v2: obs 45.5% vs exp 44.6% (diff +0.9%) [1000g]
+
+=== Victory Methods Summary (3000 games) ===
+  Achievements                      2557 (85.2%)
+  Score (Age 12+)                    133 (4.4%)
+  Card Effect (Globalization)         92 (3.1%)
+  Card Effect (Bioengineering)        89 (3.0%)
+  Card Effect (Self Service)          43 (1.4%)
+  Card Effect (Astrogeology)          25 (0.8%)
+  Card Effect (Empiricism)            19 (0.6%)
+  Card Effect (Collaboration)         19 (0.6%)
+  Elimination                         14 (0.5%)
+  Card Effect (A.I)                    9 (0.3%)
+
+================================================================================
+[2026-12-08 02:45:00] Full v3 Widened-Beam Ablation Summary (1v1 vs Full v2, 200g/arm)
+--------------------------------------------------------------------------------
+- Naive Wide Probe (Beam8, Meld6, Draw3, OppStep2Beam4, OppMeld3/2, OppW2) [28g]:
+    13W-15L-0D (46.4% ± 18.5%) | 2159.5 vs 702.9 ms/move
+- Arm A (Own Beam 8 + Meld 6 only) [200g]:
+    88W-112L-0D (44.0% ± 6.9%) | 880.4 vs 582.4 ms/move
+- Arm B (Chance Widening: drawSamples=8, dogmaSamples=4, a2DrawExpand=2, a2DrawSamples=3) [200g]:
+    105W-95L-0D (52.5% ± 6.9%) | 621.3 vs 547.6 ms/move
+- Arm C (Opp Step2 Beam 4 only) [200g]:
+    97W-103L-0D (48.5% ± 6.9%) | 802.3 vs 504.7 ms/move
+- Arm D (Opp Reply Worlds 3 only) [200g]:
+    106W-94L-0D (53.0% ± 6.9%) | 331.3 vs 217.5 ms/move
+- Combined Wide Probe (Beam8, Meld6, Draw2, OppStep2Beam3, OppW3) [112g]:
+    47W-65L-0D (42.0% ± 9.1%) | 2064.0 vs 652.9 ms/move
+- Sweet-Spot Check 1 (Beam4, Meld5, Draw3, drawSamples=10, dogmaSamples=5, OppW4) [200g]:
+    97W-103L-0D (48.5% ± 6.9%) | 1402.8 vs 600.4 ms/move
+- Sweet-Spot Check 2 (Beam5, Meld5, Draw2, drawSamples=8, dogmaSamples=4, OppW3) [200g]:
+    100W-100L-0D (50.0% ± 6.9%) | 1218.1 vs 613.9 ms/move
+- Sweet-Spot Check 3 (Beam6, Meld5, Draw2, drawSamples=8, dogmaSamples=4, OppW3) [200g]:
+    97W-103L-0D (48.5% ± 6.9%) | 1014.2 vs 460.9 ms/move
+- WINNER -> Full v3 (Beam5, Meld5, Draw3, drawSamples=10, dogmaSamples=5, OppW4) [200g]:
+    111W-89L-0D (55.5% ± 6.9%) | 1594.6 vs 553.2 ms/move
+Note: Widening min/max beams aggressively (Beam8, OppStep2Beam4) amplified lookahead noise
+("optimizer's curse") and hurt win rate, while widening expectation sampling (chance draws &
+opponent worlds) with a tight Beam5 policy filter produced the strongest Full v3 candidate.
+
+================================================================================
+[2026-12-07 16:14:21] Phase 3: Old Hard vs Old Full vs Full v2 vs Full v3 (600g/pair = 3,600 games)
+Mode: round-robin | Variant: 1v1 | Games/Pair: 600 | Seed: 402611 | Workers: 28
+Contestants: Old Hard TD (old_hard, td_hard) | Old Full TD (old_full, td_full) | Full v2 (Bug Fixes) (full_v2, td_full) | Full v3 (Fixes + Widened) (full_v3, td_full)
+--------------------------------------------------------------------------------
+Old Hard TD vs Old Full TD | 226W-374L-0D | Win 37.7% (±3.9%) | Avg 38.7t | 28.2 vs 103.7 ms/move | 181.4s | [Achievements=511, Score (Age 12+)=31, Card Effect (Globalization)=23, Card Effect (Bioengineering)=19, Card Effect (Self Service)=5, Card Effect (Empiricism)=4]
+Old Hard TD vs Full v2 (Bug Fixes) | 239W-361L-0D | Win 39.8% (±3.9%) | Avg 39.7t | 28.9 vs 198.8 ms/move | 320.0s | [Achievements=504, Score (Age 12+)=29, Card Effect (Bioengineering)=25, Card Effect (Globalization)=18, Card Effect (Self Service)=9, Card Effect (Collaboration)=6]
+Old Hard TD vs Full v3 (Fixes + Widened) | 190W-410L-0D | Win 31.7% (±3.7%) | Avg 39.4t | 67.8 vs 1384.2 ms/move | 2025.7s | [Achievements=514, Score (Age 12+)=30, Card Effect (Bioengineering)=15, Card Effect (Globalization)=12, Card Effect (Collaboration)=7, Card Effect (Astrogeology)=6]
+Old Full TD vs Full v2 (Bug Fixes) | 297W-303L-0D | Win 49.5% (±4.0%) | Avg 39.9t | 294.0 vs 534.7 ms/move | 1169.2s | [Achievements=501, Score (Age 12+)=36, Card Effect (Bioengineering)=20, Card Effect (Globalization)=19, Card Effect (Self Service)=7, Card Effect (Astrogeology)=7]
+Old Full TD vs Full v3 (Fixes + Widened) | 250W-349L-1D | Win 41.8% (±3.9%) | Avg 39.6t | 276.9 vs 1540.4 ms/move | 2528.8s | [Achievements=517, Score (Age 12+)=27, Card Effect (Bioengineering)=20, Card Effect (Globalization)=19, Card Effect (Collaboration)=6, Card Effect (Self Service)=4]
+Full v2 (Bug Fixes) vs Full v3 (Fixes + Widened) | 278W-321L-1D | Win 46.4% (±4.0%) | Avg 40.8t | 509.6 vs 1535.1 ms/move | 2912.4s | [Achievements=515, Score (Age 12+)=37, Card Effect (Globalization)=18, Card Effect (Bioengineering)=14, Card Effect (Collaboration)=6, Card Effect (Self Service)=5]
+
+=== Bradley-Terry MLE Elo Ratings (Anchor: old_hard = 1500, exact unregularized MLE) ===
+#1 Full v3 (Fixes + Widened)    | Elo 1626.9 ( ±20.5) | 1080W-718L-2D (60.1%) | 1486.6 ms/move
+#2 Full v2 (Bug Fixes)          | Elo 1585.7 ( ±20.2) | 942W-857L-1D (52.4%) | 414.3 ms/move
+#3 Old Full TD                  | Elo 1579.5 ( ±20.2) | 921W-878L-1D (51.2%) | 224.9 ms/move
+#4 Old Hard TD                  | Elo 1500.0 (anchor) | 655W-1145L-0D (36.4%) | 41.7 ms/move
+
+=== Win-Rate Matrix (Row vs Column) ===
+Contestant                        old_hard      old_full       full_v2       full_v3
+Old Hard TD                            ---         37.7%         39.8%         31.7%
+Old Full TD                          62.3%           ---         49.5%         41.8%
+Full v2 (Bug Fixes)                  60.2%         50.5%           ---         46.4%
+Full v3 (Fixes + Widened)            68.3%         58.3%         53.6%           ---
+
+=== Elo Goodness-of-Fit (Observed vs Expected Pair Win%) ===
+  old_hard vs old_full: obs 37.7% vs exp 38.8% (diff -1.1%) [600g]
+  old_hard vs full_v2: obs 39.8% vs exp 37.9% (diff +1.9%) [600g]
+  old_hard vs full_v3: obs 31.7% vs exp 32.5% (diff -0.8%) [600g]
+  old_full vs full_v2: obs 49.5% vs exp 49.1% (diff +0.4%) [600g]
+  old_full vs full_v3: obs 41.8% vs exp 43.2% (diff -1.5%) [600g]
+  full_v2 vs full_v3: obs 46.4% vs exp 44.1% (diff +2.3%) [600g]
+
+=== Victory Methods Summary (3600 games) ===
+  Achievements                      3062 (85.1%)
+  Score (Age 12+)                    190 (5.3%)
+  Card Effect (Bioengineering)       113 (3.1%)
+  Card Effect (Globalization)        109 (3.0%)
+  Card Effect (Self Service)          34 (0.9%)
+  Card Effect (Collaboration)         30 (0.8%)
+  Card Effect (Astrogeology)          23 (0.6%)
+  Card Effect (Empiricism)            20 (0.6%)
+  Elimination                         13 (0.4%)
+  Card Effect (A.I)                    5 (0.1%)
+  Turn Cap Draw                        1 (0.0%)
+
+================================================================================
+[2026-12-07 18:47:05] Multiplayer Check (2v2): Full v3 vs Old Full (100 games)
+Mode: matchup | Variant: 2v2 | Games/Pair: 100 | Seed: 602611 | Workers: 28
+Contestants: Full v3 (Fixes + Widened) (full_v3, td_full) | Old Full TD (old_full, td_full)
+--------------------------------------------------------------------------------
+Full v3 (Fixes + Widened) vs Old Full TD | 59W-41L-0D | Win 59.0% (±9.6%) | Avg 36.5t | 2587.2 vs 526.6 ms/move | 787.5s | [Achievements=52, Score (Age 12+)=24, Card Effect (Bioengineering)=18, Card Effect (Self Service)=4, Card Effect (Globalization)=2]
+
+=== Victory Methods Summary (100 games) ===
+  Achievements                        52 (52.0%)
+  Score (Age 12+)                     24 (24.0%)
+  Card Effect (Bioengineering)        18 (18.0%)
+  Card Effect (Self Service)           4 (4.0%)
+  Card Effect (Globalization)          2 (2.0%)
+
+================================================================================
+[2026-12-07 19:00:14] Multiplayer Check (1v1v1): 1x Full v3 vs 2x Old Full (120 games, parity 33.3%)
+Mode: matchup | Variant: 1v1v1 | Games/Pair: 120 | Seed: 702611 | Workers: 28
+Contestants: Full v3 (Fixes + Widened) (full_v3, td_full) | Old Full TD (old_full, td_full) | Old Full TD (old_full_3, td_full)
+--------------------------------------------------------------------------------
+Full v3 (Fixes + Widened) vs Old Full TD (x2) | 37-37-46-0D | Win 30.8% (±8.3%) | Avg 39.4t | 2167.2 vs 439.9 ms/move | 660.8s | [Achievements=76, Score (Age 12+)=16, Card Effect (Bioengineering)=15, Card Effect (Globalization)=7, Card Effect (Self Service)=3, Card Effect (Astrogeology)=2]
+
+=== Victory Methods Summary (120 games) ===
+  Achievements                        76 (63.3%)
+  Score (Age 12+)                     16 (13.3%)
+  Card Effect (Bioengineering)        15 (12.5%)
+  Card Effect (Globalization)          7 (5.8%)
+  Card Effect (Self Service)           3 (2.5%)
+  Card Effect (Astrogeology)           2 (1.7%)
+  Card Effect (A.I)                    1 (0.8%)
+
+================================================================================
+Combined Pooled 1v1 Elo Summary (Phase 1 + Phase 2 + Phase 3 = 12600 games, Anchor: old_hard = 1500)
+--------------------------------------------------------------------------------
+#1 Full v3 (Fixes + Widened)    | Elo 1632.8 ( ±18.1) | 1080W-718L-2D (60.1% over 1800g)
+#2 Full v2 (Bug Fixes)          | Elo 1603.4 ( ±13.2) | 2162W-1637L-1D (56.9% over 3800g)
+#3 Old Full TD                  | Elo 1578.7 ( ±12.0) | 4107W-2091L-2D (66.3% over 6200g)
+#4 Old Hard TD                  | Elo 1500.0 (anchor) | 3361W-2838L-1D (54.2% over 6200g)
+#5 Heuristic                    | Elo  977.9 ( ±38.7) | 903W-1496L-1D (37.6% over 2400g)
+#6 Medium TD AI                 | Elo  891.6 ( ±40.0) | 686W-1714L-0D (28.6% over 2400g)
+#7 Easy TD AI                   | Elo  730.1 ( ±42.4) | 297W-2102L-1D (12.4% over 2400g)
+
+=== Pooled Pairwise Diagnostics (Observed vs Expected Win%) ===
+  heuristic vs td_easy: obs 76.1% vs exp 80.6% (diff -4.6%) [600g]
+  heuristic vs td_medium: obs 61.8% vs exp 62.2% (diff -0.3%) [600g]
+  heuristic vs old_hard: obs 7.7% vs exp 4.7% (diff +2.9%) [600g]
+  heuristic vs old_full: obs 5.0% vs exp 3.1% (diff +1.9%) [600g]
+  td_easy vs td_medium: obs 25.3% vs exp 28.3% (diff -3.0%) [600g]
+  td_easy vs old_hard: obs 0.0% vs exp 1.2% (diff -1.2%) [600g]
+  td_easy vs old_full: obs 0.3% vs exp 0.8% (diff -0.4%) [600g]
+  td_medium vs old_hard: obs 1.0% vs exp 2.9% (diff -1.9%) [600g]
+  td_medium vs old_full: obs 0.5% vs exp 1.9% (diff -1.4%) [600g]
+  old_hard vs old_full: obs 39.1% vs exp 38.9% (diff +0.2%) [2200g]
+  old_hard vs full_v2: obs 35.3% vs exp 35.6% (diff -0.3%) [1600g]
+  old_full vs full_v2: obs 47.0% vs exp 46.5% (diff +0.5%) [1600g]
+  old_hard vs full_v3: obs 31.7% vs exp 31.8% (diff -0.1%) [600g]
+  old_full vs full_v3: obs 41.8% vs exp 42.3% (diff -0.5%) [600g]
+  full_v2 vs full_v3: obs 46.4% vs exp 45.8% (diff +0.6%) [600g]
+
+================================================================================
+[2026-12-07 19:12:54] Single-Thread Browser-Equivalent Latency Check (1 worker, 4 games)
+Mode: matchup | Variant: 1v1 | Games/Pair: 4 | Seed: 80808 | Workers: 1
+Contestants: Full v3 (Single-Thread) (full_v3, td_full) | Old Full (Single-Thread) (old_full, td_full)
+--------------------------------------------------------------------------------
+Full v3 (Single-Thread) vs Old Full (Single-Thread) | 2W-2L-0D | Win 50.0% (±49.0%) | Avg 40.0t | 239.4 vs 57.9 ms/move | 74.8s | [Achievements=4]
+
+=== Victory Methods Summary (4 games) ===
+  Achievements                         4 (100.0%)
+
+================================================================================
+[2026-12-07 23:32:32] Multiplayer Check (1v1v1 Max^n): 1x Full v3 (Max^n) vs 2x Old Full (200 games, parity 33.3%)
+Mode: matchup | Variant: 1v1v1 | Games/Pair: 200 | Seed: 802611 | Workers: 28
+Contestants: Full v3 (Fixes + Widened + Max^n) (full_v3, td_full) | Old Full TD (old_full, td_full) | Old Full TD (old_full_3, td_full)
+--------------------------------------------------------------------------------
+Full v3 (Fixes + Widened + Max^n) vs Old Full TD (x2) | 82-63-54-1D | Win 41.3% (±6.8%) | Avg 38.7t | 2322.7 vs 447.8 ms/move | 1112.3s | [Achievements=133, Score (Age 12+)=44, Card Effect (Bioengineering)=13, Card Effect (Globalization)=5, Card Effect (Self Service)=4, Card Effect (Collaboration)=1]
+
+=== Victory Methods Summary (200 games) ===
+  Achievements                       133 (66.5%)
+  Score (Age 12+)                     44 (22.0%)
+  Card Effect (Bioengineering)        13 (6.5%)
+  Card Effect (Globalization)          5 (2.5%)
+  Card Effect (Self Service)           4 (2.0%)
+  Card Effect (Collaboration)          1 (0.5%)

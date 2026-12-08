@@ -34,7 +34,7 @@ import {
   updateEpisodeTrajectoryTDLambda,
   validateTDModelBundle,
 } from './tdNetwork';
-import { blendWithOpponentReply, chooseTDActionWithModel } from './tdPlanner';
+import { blendWithOpponentReply, chooseTDActionWithModel, evaluateOpponentCounterTD } from './tdPlanner';
 import {
   buildModelBundleFromMap,
   computeCosineWarmupLR,
@@ -599,7 +599,11 @@ test('AI difficulty profiles normalize legacy td, toggle lookahead/softmax, and 
   assert.equal(full.plannerOptions?.temperature, 0);
   assert.equal(full.plannerOptions?.promptTemperature, 0);
   assert.equal(full.plannerOptions?.epsilon, 0);
-  assert.equal(full.plannerOptions?.action2BeamWidth, 4);
+  assert.equal(full.plannerOptions?.action2BeamWidth, 5);
+  assert.equal(full.plannerOptions?.drawSamples, 10);
+  assert.equal(full.plannerOptions?.dogmaSamples, 5);
+  assert.equal(full.plannerOptions?.oppReplySamples, 4);
+  assert.equal(full.plannerOptions?.action2DrawExpandCount, 3);
   assert.equal(full.plannerOptions?.enableOppTwoAction, true);
 
   assert.equal(typeof hasTrainedTDWeights('1v1'), 'boolean');
@@ -1055,4 +1059,207 @@ test('TD-vs-TD gating: symmetric mirror seats and mixed-shape evaluateTDVsTDAren
   const m3B = createRandomFunnelModel('1v1v1', 'tanh', 606);
   const stats3 = evaluateTDVsTDArena(m3A, m3B, 2, 44000);
   assert.equal(stats3.games, 2);
+});
+
+test('Planner bug fixes: unexpanded Action-1 moves never beat beam-expanded moves, and opponent counter respects remaining actions', () => {
+  // 1. Unexpanded Action-1 candidate with stale 1-ply is_viewer_turn=1 score must NOT beat beam-expanded candidate
+  const g1 = createGame({ variant: '1v1', playerNames: ['P1', 'P2'], seed: 3131 });
+  let s1 = applyAction(g1, { type: 'setup_meld', playerId: 'p1', cardInstanceId: g1.players[0].hand[0].instanceId });
+  s1 = applyAction(s1, { type: 'setup_meld', playerId: 'p2', cardInstanceId: s1.players[1].hand[0].instanceId });
+  s1.players[0].board.red.cards = [];
+  s1.players[0].board.yellow.cards = [];
+  s1.players[0].board.green.cards = [];
+  s1.players[0].board.blue.cards = [];
+  s1.players[0].board.purple.cards = [];
+  const greenCard = instantiateCard(findDef('B009'), 'g_wheel'); // green
+  const yellowCard = instantiateCard(findDef('B004'), 'y_agri'); // yellow
+  s1.players[0].hand = [greenCard, yellowCard];
+  s1.currentPlayerIndex = 0;
+  s1.actionsRemaining = 2;
+
+  const desc1v1 = getTDFeatureDescriptors('1v1');
+  const isViewerIdx = desc1v1.findIndex((d) => d.name === 'is_viewer_turn');
+  const selfGreenTopIdx = desc1v1.findIndex((d) => d.name === 'slot0_self_green_has_top');
+  const selfYellowTopIdx = desc1v1.findIndex((d) => d.name === 'slot0_self_yellow_has_top');
+  assert.ok(isViewerIdx >= 0 && selfGreenTopIdx >= 0 && selfYellowTopIdx >= 0);
+
+  const beamModel = createRandomFunnelModel('1v1', 'tanh', 1);
+  beamModel.w1.fill(0);
+  beamModel.b1.fill(0);
+  beamModel.w2.fill(0);
+  beamModel.b2.fill(0);
+  beamModel.w3.fill(0);
+  beamModel.b3.fill(0);
+  // Strongly reward it still being viewer's turn (Action 1) and slightly prefer green over yellow
+  beamModel.w1[0 * beamModel.inputSize + isViewerIdx] = 2.0;
+  beamModel.w1[0 * beamModel.inputSize + selfGreenTopIdx] = 0.6;
+  beamModel.w1[0 * beamModel.inputSize + selfYellowTopIdx] = 0.4;
+  beamModel.w2[0] = 2.0;
+  beamModel.w3[0] = 3.0;
+
+  const pickBeam = chooseTDActionWithModel(projectPlayerView(s1, 'p1'), beamModel, undefined, {
+    drawSamples: 2,
+    dogmaSamples: 1,
+    enableOpponentReply: true,
+    enableLookahead: true,
+    action2BeamWidth: 1, // only green meld enters Action-2 beam
+    oppReplySamples: 1,
+    enableOppTwoAction: false,
+  });
+  assert.equal(pickBeam.type, 'meld');
+  assert.equal(
+    pickBeam.type === 'meld' ? pickBeam.cardInstanceId : '',
+    greenCard.instanceId,
+    'Unexpanded yellow meld (stale Action-1 score) must not beat beam-expanded green meld'
+  );
+
+  // 2. Opponent counter-play respects remaining actions (1 vs 2) and never invents an illegal 2nd action
+  const g2 = createGame({ variant: '1v1', playerNames: ['P1', 'P2'], seed: 4141 });
+  let s2 = applyAction(g2, { type: 'setup_meld', playerId: 'p1', cardInstanceId: g2.players[0].hand[0].instanceId });
+  s2 = applyAction(s2, { type: 'setup_meld', playerId: 'p2', cardInstanceId: s2.players[1].hand[0].instanceId });
+  s2.currentPlayerIndex = 1; // p2's turn
+  s2.players[1].achievements = [
+    { id: 'a1', kind: 'standard', age: 1 },
+    { id: 'a2', kind: 'standard', age: 2 },
+    { id: 'a3', kind: 'standard', age: 3 },
+    { id: 'a4', kind: 'standard', age: 4 },
+    { id: 'a5', kind: 'standard', age: 5 },
+  ];
+  s2.standardAchievements = [instantiateCard(findDef('B001'), 'std_age1')];
+  // p2 has 3 pts (needs 5 for Age 1), Agriculture on yellow (top age 1), and [1] in hand:
+  // Action 1: Agriculture returns [1] and draws & scores [2] -> 5 pts.
+  // Action 2: Achieve Age 1 -> wins with 6 achievements!
+  // With actionsRemaining=1 (e.g. after mid-turn prompt on p2's Action 1), p2 CANNOT win in 1 action.
+  // With actionsRemaining=2, p2 DOES have the 2-action winning combo.
+  s2.players[1].board.red.cards = [];
+  s2.players[1].board.green.cards = [];
+  s2.players[1].board.blue.cards = [];
+  s2.players[1].board.purple.cards = [];
+  s2.players[1].board.yellow.cards = [instantiateCard(findDef('B004'), 'p2_agri')];
+  s2.players[1].scorePile = [instantiateCard(findDef('B026'), 'p2_s3')]; // 3 pts
+  s2.players[1].hand = [instantiateCard(findDef('B001'), 'p2_h1')];
+  s2.decks[2].unshift(instantiateCard(findDef('B017'), 'p2_draw2'));
+  s2.players[0].board.yellow.cards = [];
+
+  const selfAchIdx = desc1v1.findIndex((d) => d.name === 'self_achievements');
+  const selfScoreIdx = desc1v1.findIndex((d) => d.name === 'self_score');
+  const oppAchIdx = desc1v1.findIndex((d) => d.name === 'slot1_opp_achievements');
+  const oppScoreIdx = desc1v1.findIndex((d) => d.name === 'slot1_opp_score');
+  assert.ok(selfAchIdx >= 0 && selfScoreIdx >= 0 && oppAchIdx >= 0 && oppScoreIdx >= 0);
+  const oppGuardModel = createRandomFunnelModel('1v1', 'tanh', 2);
+  oppGuardModel.w1.fill(0);
+  oppGuardModel.b1.fill(0);
+  oppGuardModel.w2.fill(0);
+  oppGuardModel.b2.fill(0);
+  oppGuardModel.w3.fill(0);
+  oppGuardModel.b3.fill(0);
+  oppGuardModel.w1[0 * oppGuardModel.inputSize + selfAchIdx] = 1.0;
+  oppGuardModel.w1[0 * oppGuardModel.inputSize + selfScoreIdx] = 0.5;
+  oppGuardModel.w1[0 * oppGuardModel.inputSize + oppAchIdx] = -1.0;
+  oppGuardModel.w1[0 * oppGuardModel.inputSize + oppScoreIdx] = -0.3;
+  oppGuardModel.w2[0] = 1.0;
+  oppGuardModel.w3[0] = 2.0;
+
+  const guardBuf = new Float32Array(getTDInputSize('1v1'));
+  const guardWs = createForwardWorkspace(2, getTDInputSize('1v1'));
+
+  s2.actionsRemaining = 1;
+  const oneActionOppWin = evaluateOpponentCounterTD(s2, 'p1', oppGuardModel, guardBuf, guardWs, true);
+  assert.ok(
+    oneActionOppWin !== null && oneActionOppWin > 0.1,
+    `With 1 remaining action, p2 must not be granted an illegal 2nd action to win (got ${oneActionOppWin})`
+  );
+
+  s2.actionsRemaining = 2;
+  const twoActionOppWin = evaluateOpponentCounterTD(s2, 'p1', oppGuardModel, guardBuf, guardWs, true);
+  assert.equal(
+    twoActionOppWin,
+    0.0,
+    'With 2 remaining actions, p2 must find the 2-action Agriculture -> Achieve win'
+  );
+
+  // 3. Bug Fix #3: multi-world oppReplySamples (2+) with enableOppTwoAction runs cleanly across meld, draw, and Action-2 beam
+  const fullPick = chooseTDActionWithModel(projectPlayerView(s1, 'p1'), oppGuardModel, undefined, {
+    drawSamples: 4,
+    dogmaSamples: 2,
+    enableOpponentReply: true,
+    enableLookahead: true,
+    action2BeamWidth: 2,
+    oppReplySamples: 2,
+    enableOppTwoAction: true,
+  });
+  assert.ok(fullPick.type === 'meld' || fullPick.type === 'draw' || fullPick.type === 'dogma' || fullPick.type === 'achieve');
+});
+
+test('1v1v1 opponent counter uses Max^n (maximizing acting opponent) rather than paranoid min-aiId', () => {
+  const g3 = createGame({ variant: '1v1v1', playerNames: ['P1', 'P2', 'P3'], seed: 5151 });
+  let s3 = applyAction(g3, { type: 'setup_meld', playerId: 'p1', cardInstanceId: g3.players[0].hand[0].instanceId });
+  s3 = applyAction(s3, { type: 'setup_meld', playerId: 'p2', cardInstanceId: s3.players[1].hand[0].instanceId });
+  s3 = applyAction(s3, { type: 'setup_meld', playerId: 'p3', cardInstanceId: s3.players[2].hand[0].instanceId });
+
+  s3.currentPlayerIndex = 1; // p2 acts next against aiId = p1
+  s3.actionsRemaining = 1;
+  for (const col of ['red', 'yellow', 'green', 'blue', 'purple'] as const) {
+    s3.players[1].board[col].cards = [];
+  }
+  s3.players[1].scorePile = [];
+  s3.players[1].achievements = [];
+
+  const greenDef = findDef('B009'); // The Wheel (green age 1, safe draw dogma)
+  const yellowDef = findDef('B013'); // Fermenting (yellow age 2, ranked before green so suicide is tested first)
+  const blueDef = findDef('B001'); // Pottery (blue age 1, keeps hand.length === 3)
+  assert.ok(greenDef && yellowDef && blueDef);
+
+  s3.players[1].hand = [
+    instantiateCard(greenDef, 'maxn_g1'),
+    instantiateCard(yellowDef, 'maxn_y2'),
+    instantiateCard(blueDef, 'maxn_b1'),
+  ];
+
+  const desc3 = getTDFeatureDescriptors('1v1v1');
+  const oppGreenTop = desc3.findIndex((d) => d.name === 'slot1_opp1_green_has_top');
+  const oppYellowTop = desc3.findIndex((d) => d.name === 'slot1_opp1_yellow_has_top');
+  assert.ok(oppGreenTop >= 0 && oppYellowTop >= 0);
+
+  const maxNModel = createRandomFunnelModel('1v1v1', 'tanh', 1);
+  maxNModel.w1.fill(0);
+  maxNModel.b1.fill(0);
+  maxNModel.w2.fill(0);
+  maxNModel.b2.fill(0);
+  maxNModel.w3.fill(0);
+  maxNModel.b3.fill(0);
+
+  const h1 = maxNModel.hidden1Size;
+  const h2 = maxNModel.hidden2Size;
+  // Unit 0 detects p2 melding green (slot1_opp1_green_has_top) -> good for p2 (~0.69), p1 (~0.25), p3 (~0.05)
+  maxNModel.w1[0 * maxNModel.inputSize + oppGreenTop] = 3.0;
+  maxNModel.w2[0 * h1 + 0] = 3.0;
+  maxNModel.w3[0 * h2 + 0] = 0.0;
+  maxNModel.w3[1 * h2 + 0] = 1.0;
+  maxNModel.w3[2 * h2 + 0] = -1.6;
+
+  // Unit 1 detects p2 melding yellow (slot1_opp1_yellow_has_top) -> suicidal for BOTH p1 & p2 (~0.0003), hands win to p3 (~0.999)
+  maxNModel.w1[1 * maxNModel.inputSize + oppYellowTop] = 3.0;
+  maxNModel.w2[1 * h1 + 1] = 3.0;
+  maxNModel.w3[0 * h2 + 1] = -8.0;
+  maxNModel.w3[1 * h2 + 1] = -8.0;
+  maxNModel.w3[2 * h2 + 1] = 0.0;
+
+  const buf3 = new Float32Array(getTDInputSize('1v1v1'));
+  const ws3 = createForwardWorkspace(3, getTDInputSize('1v1v1'));
+
+  // Under Max^n, p2 must choose green (max P(p2) ~ 0.69) and avoid yellow (P(p2) ~ 0.0003, P(p1) ~ 0.0003).
+  const oneActAiWin = evaluateOpponentCounterTD(s3, 'p1', maxNModel, buf3, ws3, true, 1, 3, 1);
+  assert.ok(
+    oneActAiWin !== null && oneActAiWin > 0.2,
+    `1v1v1 Max^n must pick p2's green move (pAi ~ 0.25) rather than yellow suicide (pAi < 0.001); got ${oneActAiWin}`
+  );
+
+  // Verify 2-action counter (beamWidth = 1) keeps green rather than yellow in Step-1 beam
+  s3.actionsRemaining = 2;
+  const twoActAiWin = evaluateOpponentCounterTD(s3, 'p1', maxNModel, buf3, ws3, true, 1, 3, 1);
+  assert.ok(
+    twoActAiWin !== null && twoActAiWin > 0.2,
+    `2-action 1v1v1 Max^n must keep green in beam (pAi ~ 0.25) rather than yellow suicide; got ${twoActAiWin}`
+  );
 });
