@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { allocateAbilityLineClamps } from '../components/CardView';
 import { BASE_CARD_DATABASE, instantiateCard } from '../data/cards/catalog';
 import { CHANGELOG_ENTRIES, getLatestChangelogVersion, LATEST_VERSION } from '../data/changelog';
 import {
@@ -2491,4 +2492,129 @@ test('Writing pure hand draw, Sharing Free Draw aggregation, secrecy projection,
   const bobPostPrompt = projectDogmaNoticeGroupForViewer(agriGroups[0], 'p2', { includeDirectOpponentSteps: false });
   assert.ok(bobPostPrompt);
   assert.ok(bobPostPrompt.details.some((d) => d.line.includes('CURRENCY')));
+});
+
+test('deserializeGameState hydrates legacy untokenized card ability texts across hand, prompts, and activeDogma', () => {
+  const s = createGame({
+    variant: '1v1',
+    playerNames: ['Alice', 'Bob'],
+    playerIsAI: [false, true],
+    seed: 5511,
+  });
+  const eng = instantiateCard(getCardDefById('B026'), 'legacy_eng');
+  const legacyEng = {
+    ...eng,
+    abilities: [
+      {
+        index: 1,
+        icon: 'tower' as const,
+        isDemand: true,
+        text: 'I DEMAND you transfer a top card with tower of each color from your board to my score pile!',
+      },
+      eng.abilities[1],
+    ],
+  };
+  const oars = instantiateCard(getCardDefById('B003'), 'legacy_oars_txt');
+  const legacyOars = {
+    ...oars,
+    featuredIcon: 'coin' as never,
+    abilities: [
+      {
+        index: 1,
+        icon: 'tower' as const,
+        isDemand: true,
+        text: 'I DEMAND you transfer a card with coin from your hand to my score pile! If you do, draw a [1], and repeat this effect!',
+      },
+      oars.abilities[1],
+    ],
+  };
+
+  s.players[0].hand = [legacyEng];
+  s.pendingPrompts = [
+    {
+      id: 'p_setup',
+      kind: 'setup_meld',
+      playerId: 'p1',
+      title: 'Setup',
+      options: [legacyOars],
+    },
+  ];
+  s.activeDogma = {
+    activatingPlayerId: 'p1',
+    sourceCardDefId: 'B026',
+    sourceCardName: 'ENGINEERING',
+    featuredIcon: 'tower',
+    lockedAbilities: legacyEng.abilities,
+    eligibleToShareIds: [],
+    vulnerableToDemandIds: ['p2'],
+    steps: [
+      {
+        abilityIndex: 1,
+        executingPlayerId: 'p2',
+        isDemand: true,
+        sourceCardDefId: 'B026',
+        sourceCardName: 'ENGINEERING',
+        sourceAbility: legacyEng.abilities[0],
+      },
+    ],
+    currentStepIndex: 0,
+    anyOpponentSharedCardChange: false,
+    selfExecuteDepth: 0,
+  };
+
+  const upgraded = deserializeGameState(serializeGameState(s));
+  assert.ok(upgraded.players[0].hand[0].abilities[0].text.includes('with {{tower}} of'));
+  assert.equal(upgraded.players[0].hand[0].abilities[0].isDemand, true);
+  assert.ok(
+    upgraded.pendingPrompts[0].kind === 'setup_meld' &&
+      upgraded.pendingPrompts[0].options[0].abilities[0].text.includes('with {{crown}} from')
+  );
+  assert.ok(upgraded.activeDogma?.lockedAbilities[0].text.includes('with {{tower}} of'));
+  assert.ok(upgraded.activeDogma?.steps[0].sourceAbility?.text.includes('with {{tower}} of'));
+});
+
+test('allocateAbilityLineClamps distributes vertical space sensibly across 1, 2, and 3 abilities', () => {
+  const mkRow = (naturalLines: number, lineHeight = 14, padBorderY = 4, iconOuterHeight = 14) => ({
+    naturalHeight: padBorderY + Math.max(iconOuterHeight, naturalLines * lineHeight),
+    naturalLines,
+    padBorderY,
+    iconOuterHeight,
+    lineHeight,
+  });
+
+  // 1 ability: uses full available vertical space
+  assert.deepEqual(allocateAbilityLineClamps(130, 2, [mkRow(8)]), [null]);
+  assert.deepEqual(allocateAbilityLineClamps(130, 2, [mkRow(12)]), [9]); // 4 + 9*14 = 130
+
+  // 2 abilities that fit within available space (e.g. Engineering 4 + 2 lines in 8-line box) -> no clamp
+  assert.deepEqual(allocateAbilityLineClamps(120, 2, [mkRow(4), mkRow(2)]), [null, null]);
+
+  // 2 abilities: long first + short second overflowing 5-line box -> short takes 1, long gets 4 (not capped at 3)
+  // 5 lines budget across 2 rows: (4 + 4*14) + 2 + (4 + 14) = 80px
+  assert.deepEqual(allocateAbilityLineClamps(80, 2, [mkRow(6), mkRow(1)]), [4, null]);
+
+  // 2 abilities: short first + long second overflowing 5-line box -> short takes 2, long gets 3
+  // (4 + 2*14) + 2 + (4 + 3*14) = 80px
+  assert.deepEqual(allocateAbilityLineClamps(80, 2, [mkRow(2), mkRow(5)]), [null, 3]);
+
+  // 2 abilities: both long in 5-line box -> balanced water-filling split [3, 2]
+  assert.deepEqual(allocateAbilityLineClamps(80, 2, [mkRow(4), mkRow(4)]), [3, 2]);
+
+  // 3 abilities: short ones finish and donate unused lines to the longer one
+  // Budget for [2, 1, 3] = 6 lines: (4+28) + 2 + (4+14) + 2 + (4+42) = 100px
+  assert.deepEqual(allocateAbilityLineClamps(100, 2, [mkRow(2), mkRow(1), mkRow(5)]), [
+    null,
+    null,
+    3,
+  ]);
+
+  // Tall icon on 1-line row (iconOuterHeight 20 > lineHeight 14) still allocates accurately
+  assert.deepEqual(
+    allocateAbilityLineClamps(
+      86,
+      2,
+      [mkRow(5, 14, 4, 20), mkRow(1, 14, 4, 20)]
+    ),
+    [4, null]
+  );
 });
