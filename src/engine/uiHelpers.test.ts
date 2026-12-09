@@ -192,7 +192,7 @@ test('getZeroSelectionSkipLabels distinguishes Choose None vs Skip based on prom
   });
 });
 
-test('Metalworking emits sequential repeatDrawEvents per drawn card and skips during fastSimulation', () => {
+test('Metalworking emits single summarized CardActionNotice and skips during fastSimulation', () => {
   const state = makePlayingState(101, false);
   const p0 = state.players[0];
   const p1 = state.players[1];
@@ -215,22 +215,21 @@ test('Metalworking emits sequential repeatDrawEvents per drawn card and skips du
   ];
 
   const after = applyAction(state, { type: 'dogma', playerId: p0.id, color: 'red' });
-  const events = after.repeatDrawEvents ?? [];
-  assert.equal(events.length, 3);
-  assert.equal(events[0].sourceCardDefId, 'B002');
-  assert.equal(events[0].stepNumber, 1);
-  assert.equal(events[0].card.defId, 'B001');
-  assert.equal(events[0].repeats, true);
+  assert.equal(after.repeatDrawEvents?.length ?? 0, 0);
+  const p0Notices = collectCompletedCardActionNotices(after, new Set(), p0.id);
+  assert.equal(p0Notices.length, 1);
+  assert.equal(p0Notices[0].cardDefId, 'B002');
+  assert.ok(p0Notices[0].details[0].line.includes('ARCHERY [1]'));
+  assert.ok(p0Notices[0].details[0].line.includes('MASONRY [1]'));
+  assert.ok(p0Notices[0].details[0].line.includes('WRITING [1]'));
 
-  assert.equal(events[1].stepNumber, 2);
-  assert.equal(events[1].card.defId, 'B006');
-  assert.equal(events[1].repeats, true);
+  const p1Notices = collectCompletedCardActionNotices(after, new Set(), p1.id);
+  assert.equal(p1Notices.length, 0);
+  const mwPublicLog = after.log.find((e) => e.message.includes('([1], [1])'));
+  assert.ok(mwPublicLog);
+  assert.ok(!mwPublicLog.message.includes('ARCHERY'));
 
-  assert.equal(events[2].stepNumber, 3);
-  assert.equal(events[2].card.defId, 'B012');
-  assert.equal(events[2].repeats, false);
-
-  // Verify fastSimulation suppresses repeatDrawEvents
+  // Verify fastSimulation suppresses notice records
   const fastState = makePlayingState(101, true);
   for (const c of ['red', 'yellow', 'green', 'blue', 'purple'] as const) {
     fastState.players[1].board[c] = { color: c, cards: [], splay: 'none' };
@@ -249,10 +248,10 @@ test('Metalworking emits sequential repeatDrawEvents per drawn card and skips du
     playerId: fastState.players[0].id,
     color: 'red',
   });
-  assert.equal(fastAfter.repeatDrawEvents?.length ?? 0, 0);
+  assert.equal(fastAfter.dogmaFailureEvents?.length ?? 0, 0);
 });
 
-test('Colonialism emits sequential repeatDrawEvents for each tucked Age 3 card', () => {
+test('Colonialism emits single summarized CardActionNotice for tucked Age 3 cards', () => {
   const state = makePlayingState(202, false);
   const p0 = state.players[0];
   const p1 = state.players[1];
@@ -267,7 +266,7 @@ test('Colonialism emits sequential repeatDrawEvents for each tucked Age 3 card',
     splay: 'none',
   };
 
-  // B029 Compass has coin (repeats), B026 Alchemy has no coin (stops)
+  // B029 Medicine has crown (repeats), B026 Engineering has no crown (stops)
   state.decks[3] = [
     instantiateCard(getCardDefById('B029')),
     instantiateCard(getCardDefById('B026')),
@@ -275,14 +274,15 @@ test('Colonialism emits sequential repeatDrawEvents for each tucked Age 3 card',
   ];
 
   const after = applyAction(state, { type: 'dogma', playerId: p0.id, color: 'red' });
-  const events = after.repeatDrawEvents ?? [];
-  assert.equal(events.length, 2);
-  assert.equal(events[0].sourceCardDefId, 'B036');
-  assert.equal(events[0].repeats, true);
-  assert.equal(events[1].repeats, false);
+  assert.equal(after.repeatDrawEvents?.length ?? 0, 0);
+  const notices = collectCompletedCardActionNotices(after, new Set(), p0.id);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].cardDefId, 'B036');
+  assert.ok(notices[0].details[0].line.includes('MEDICINE [3]'));
+  assert.ok(notices[0].details[0].line.includes('ENGINEERING [3]'));
 });
 
-test('Astronomy emits sequential repeatDrawEvents when drawing green/blue cards and stopping on other colors', () => {
+test('Astronomy emits single summarized CardActionNotice when drawing green/blue cards and stopping on other colors', () => {
   const state = makePlayingState(303, false);
   const p0 = state.players[0];
   const p1 = state.players[1];
@@ -305,16 +305,15 @@ test('Astronomy emits sequential repeatDrawEvents when drawing green/blue cards 
   ];
 
   const after = applyAction(state, { type: 'dogma', playerId: p0.id, color: 'purple' });
-  const events = after.repeatDrawEvents ?? [];
-  assert.equal(events.length, 2);
-  assert.equal(events[0].sourceCardDefId, 'B054');
-  assert.equal(events[0].card.defId, 'B062');
-  assert.equal(events[0].repeats, true);
-  assert.equal(events[1].card.defId, 'B056');
-  assert.equal(events[1].repeats, false);
+  assert.equal(after.repeatDrawEvents?.length ?? 0, 0);
+  const notices = collectCompletedCardActionNotices(after, new Set(), p0.id);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].cardDefId, 'B054');
+  assert.ok(notices[0].details[0].line.includes('ATOMIC THEORY [6]'));
+  assert.ok(notices[0].details[0].line.includes('INDUSTRIALIZATION [6]'));
 });
 
-test('cloneGameState keeps repeatDrawEvents immutable across consecutive Dogma actions', () => {
+test('cloneGameState keeps dogmaFailureEvents immutable across consecutive Dogma actions', () => {
   const state = makePlayingState(404, false);
   const p0 = state.players[0];
   const p1 = state.players[1];
@@ -334,14 +333,14 @@ test('cloneGameState keeps repeatDrawEvents immutable across consecutive Dogma a
   ];
 
   const afterFirst = applyAction(state, { type: 'dogma', playerId: p0.id, color: 'red' });
-  const firstLen = afterFirst.repeatDrawEvents?.length ?? 0;
+  const firstLen = afterFirst.dogmaFailureEvents?.length ?? 0;
   assert.equal(firstLen, 1);
 
   const snapshot = cloneGameState(afterFirst);
   const afterSecond = applyAction(afterFirst, { type: 'dogma', playerId: p0.id, color: 'red' });
-  assert.equal(afterFirst.repeatDrawEvents?.length, firstLen);
-  assert.equal(snapshot.repeatDrawEvents?.length, firstLen);
-  assert.equal(afterSecond.repeatDrawEvents?.length, firstLen + 1);
+  assert.equal(afterFirst.dogmaFailureEvents?.length, firstLen);
+  assert.equal(snapshot.dogmaFailureEvents?.length, firstLen);
+  assert.equal(afterSecond.dogmaFailureEvents?.length, firstLen + 1);
 });
 
 test('debugTriggerEndGame handles 2v2 teams cleanly for win and lose', () => {
@@ -732,7 +731,7 @@ test('Self-execute handles demand-only cards and repeat-draw cards in causal ord
     assert.ok(eventsA[0].event.details.some((d) => d.includes('No non-demand abilities')));
   }
 
-  // Case B: Escapism self-executing Astronomy (B054) emits SelfExecute BEFORE RepeatDraw steps and Universe
+  // Case B: Escapism self-executing Astronomy (B054) emits SelfExecute + Universe without spawning RepeatDraw or duplicating ESCAPISM notice
   const sRepeat = makePlayingState(6202, false);
   for (const c of ['red', 'yellow', 'green', 'blue', 'purple'] as const) {
     sRepeat.players[0].board[c] = { color: c, cards: [], splay: 'none' };
@@ -748,15 +747,21 @@ test('Self-execute handles demand-only cards and repeat-draw cards in causal ord
   const baseB = createSequentialPopupBaseline(sRepeat);
   const afterB = applyAction(sRepeat, { type: 'dogma', playerId: 'p1', color: 'purple' });
   const eventsB = collectSequentialPopupEvents(baseB, afterB);
-  assert.equal(eventsB.length, 4);
+  assert.equal(eventsB.length, 2);
   assert.equal(eventsB[0].kind, 'self_execute');
-  assert.equal(eventsB[1].kind, 'repeat_draw');
-  assert.equal(eventsB[2].kind, 'repeat_draw');
-  assert.equal(eventsB[3].kind, 'achievement');
-  if (eventsB[3].kind === 'achievement') {
-    assert.equal(eventsB[3].notice.kind, 'special');
-    assert.ok(eventsB[3].notice.title.includes('Universe'));
+  if (eventsB[0].kind === 'self_execute') {
+    assert.equal(eventsB[0].event.card.defId, 'B054');
+    assert.ok(eventsB[0].event.details.some((d) => d.includes('ATOMIC THEORY [6]') && d.includes('INDUSTRIALIZATION [6]')));
   }
+  assert.equal(eventsB[1].kind, 'achievement');
+  if (eventsB[1].kind === 'achievement') {
+    assert.equal(eventsB[1].notice.kind, 'special');
+    assert.ok(eventsB[1].notice.title.includes('Universe'));
+  }
+  const parentNoticesB = collectCompletedCardActionNotices(afterB, new Set(), 'p1');
+  assert.equal(parentNoticesB.length, 1);
+  assert.equal(parentNoticesB[0].cardDefId, 'B114');
+  assert.ok(parentNoticesB[0].details.every((d) => !d.line.includes('ATOMIC THEORY')));
 
   // Case C: fastSimulation skips selfExecuteEvents and popup seq metadata, and cloneGameState stays immutable
   const sFast = makePlayingState(6203, true);
@@ -990,8 +995,8 @@ test('getSwipeModeOtherPlayers orders clockwise: Opponent 1, Ally (2v2), Opponen
 });
 
 test('v1.10 debugShowFullChronicle and v1.11 version bump setting persistence', () => {
-  assert.equal(LATEST_VERSION, '1.11.4');
-  assert.equal(CHANGELOG_ENTRIES[0].version, '1.11.4');
+  assert.equal(LATEST_VERSION, '1.11.6');
+  assert.equal(CHANGELOG_ENTRIES[0].version, '1.11.6');
   assert.equal(DEFAULT_SETTINGS.debugShowFullChronicle, false);
 
   const prevWindow = (globalThis as { window?: unknown }).window;
@@ -1853,8 +1858,10 @@ test('getCurrentActionLabel, actionLabel tags, and duplicate lastTurnActionsByPl
   action2Ready.decks[1].unshift(instantiateCard(getCardDefById('B004'), 'ag_stop'));
   action2Ready.decks[1].unshift(instantiateCard(getCardDefById('B001'), 'arch_hit'));
   const afterAction2Mw = applyAction(action2Ready, { type: 'dogma', playerId: 'p1', color: 'red' });
-  assert.ok((afterAction2Mw.repeatDrawEvents?.length ?? 0) >= 2);
-  assert.ok(afterAction2Mw.repeatDrawEvents?.every((ev) => ev.actionLabel === 'Action 2'));
+  const mwNotices = collectCompletedCardActionNotices(afterAction2Mw, new Set(), 'p1');
+  assert.equal(mwNotices.length, 1);
+  assert.equal(mwNotices[0].cardDefId, 'B002');
+  assert.equal(mwNotices[0].actionLabel, 'Action 2');
 
   // Failure notice on Action 1 vs Action 2:
   const failTurn = makePlayingState(505);
@@ -2286,7 +2293,7 @@ test('Previously silent failure paths and Classification 0-steal emit expected n
   assert.ok(classNotices[0].cards?.some((c) => c.defId === 'B008'));
 });
 
-test('Option 1B & Choice 3A: collectSequentialPopupEvents enforces RepeatDraw player-turn exclusivity and Recap self_execute off', () => {
+test('Choice 3A: collectSequentialPopupEvents never emits legacy repeat_draw popups and respects Recap self_execute off', () => {
   const base = createGame({
     variant: '1v1',
     controlMode: 'pass_and_play',
@@ -2347,19 +2354,16 @@ test('Option 1B & Choice 3A: collectSequentialPopupEvents enforces RepeatDraw pl
   };
   nextState.players[1].isAI = true;
 
-  // Player Turn for p1 with playerTurnPopups ON: shows p1's repeat_draw + self_execute, NEVER AI repeat_draw
+  // Player Turn for p1 with playerTurnPopups ON: skips repeat_draw completely, keeps self_execute
   const p1Turn = collectSequentialPopupEvents(baseline, nextState, {
     viewerId: 'p1',
     showOpponentMoves: 'full',
     showHumanOpponentMoves: 'full',
     showPlayerTurnPopups: true,
   });
-  assert.deepEqual(
-    p1Turn.map((e) => (e.kind === 'repeat_draw' ? e.event.id : e.kind)),
-    ['rd_human', 'self_execute']
-  );
+  assert.deepEqual(p1Turn.map((e) => e.kind), ['self_execute']);
 
-  // Player Turn for p1 with playerTurnPopups OFF: suppresses repeat_draw (Choice 3A), keeps mandatory/trigger self_execute
+  // Player Turn for p1 with playerTurnPopups OFF: keeps mandatory/trigger self_execute
   const p1NoTurnPopups = collectSequentialPopupEvents(baseline, nextState, {
     viewerId: 'p1',
     showOpponentMoves: 'full',
@@ -2368,7 +2372,7 @@ test('Option 1B & Choice 3A: collectSequentialPopupEvents enforces RepeatDraw pl
   });
   assert.deepEqual(p1NoTurnPopups.map((e) => e.kind), ['self_execute']);
 
-  // Recap for p2 (Option 1B): suppresses p1's repeat_draw even when showPlayerTurnPopups is true, and respects showHumanOpponentMoves === 'off'
+  // Recap for p2: skips repeat_draw and respects showHumanOpponentMoves === 'off'
   const p2RecapDetailed = collectSequentialPopupEvents(baseline, nextState, {
     viewerId: 'p2',
     showOpponentMoves: 'full',
@@ -2486,7 +2490,7 @@ test('Writing pure hand draw, Sharing Free Draw aggregation, secrecy projection,
   assert.equal(bobRecords[0].kind, 'info');
   assert.equal(bobRecords[0].cards, undefined);
 
-  // Complete Alice's prompt too, then project for Bob with includeDirectOpponentSteps: false -> still shows Bob's afterPrompt step
+  // Complete Alice's prompt too, then project for Bob with includeDirectOpponentSteps: false -> still shows Bob's afterPrompt step with exact card names
   afterAgri = applyAction(afterAgri, {
     type: 'answer_prompt',
     playerId: 'p1',
@@ -2498,7 +2502,7 @@ test('Writing pure hand draw, Sharing Free Draw aggregation, secrecy projection,
   const bobPostPrompt = projectDogmaNoticeGroupForViewer(agriGroups[0], 'p2', { includeDirectOpponentSteps: false });
   assert.ok(bobPostPrompt);
   assert.equal(bobPostPrompt.cards, undefined);
-  assert.ok(bobPostPrompt.details.some((d) => d.line === 'Returned [1] and scored [2].'));
+  assert.ok(bobPostPrompt.details.some((d) => d.line === 'Returned ARCHERY [1] and scored CURRENCY [2].'));
   assert.ok(afterAgri.log.some((e) => e.viewerMessages?.p2?.includes('CURRENCY [2]')));
 });
 
@@ -2890,8 +2894,8 @@ test('choose_order and multi-select choose_cards prompts resolve unambiguous ord
   assert.equal(resolveChooseCardsOrderMode(singleCandidateMasonry), 'none');
 });
 
-test('Option 2: Score and Return notices use compact Text + Age Summary without tile dumps while Chronicle keeps card names', () => {
-  // 1. formatAgeNoticeSummary / formatAgeBadgesSummary helpers
+test('Unified Dogma notices keep exact viewer card names across score, return, transfer, and repeat-draw outcomes while preserving third-party secrecy', () => {
+  // 1. formatAgeNoticeSummary / formatAgeBadgesSummary helpers remain functional
   const oneCard = [instantiateCard(getCardDefById('B001'), 'a1')];
   const threeSame = [
     instantiateCard(getCardDefById('B001'), 's1'),
@@ -2910,7 +2914,7 @@ test('Option 2: Score and Return notices use compact Text + Age Summary without 
   assert.equal(formatAgeBadgesSummary(threeSame), '3 [1]');
   assert.equal(formatAgeBadgesSummary(threeMixed), '[10]×1 · [2]×1 · [1]×1');
 
-  // 2. Clothing (B007 Ab2): 3 exclusive colors -> compact "Scored 3 [1]...", zero CardTiles, Chronicle still has full names
+  // 2. Clothing (B007 Ab2): 3 exclusive colors -> viewer notice lists exact drawn & scored card names; opponent sees redacted 3 [1]
   const sCloth = makePlayingState(801, false);
   sCloth.players[0].board = {
     red: { color: 'red', cards: [instantiateCard(getCardDefById('B001'), 'p1_r')], splay: 'none' },
@@ -2936,15 +2940,14 @@ test('Option 2: Score and Return notices use compact Text + Age Summary without 
   const afterCloth = applyAction(sCloth, { type: 'dogma', playerId: 'p1', color: 'green' });
   const clothNotices = collectCompletedCardActionNotices(afterCloth, new Set(), 'p1');
   assert.equal(clothNotices.length, 1);
-  assert.equal(clothNotices[0].cards, undefined);
-  assert.ok(
-    clothNotices[0].details.some(
-      (d) => d.line === 'Scored 3 [1] for exclusive colors (red, yellow, blue).'
-    )
-  );
-  assert.ok(afterCloth.log.some((e) => e.viewerMessages?.p1?.includes('METALWORKING [1]')));
+  assert.equal(clothNotices[0].cardDefId, 'B007');
+  assert.ok(clothNotices[0].details.some((d) => d.line.includes('METALWORKING [1]')));
+  assert.ok(clothNotices[0].details.some((d) => d.line.includes('DOMESTICATION [1]')));
+  assert.ok(clothNotices[0].details.some((d) => d.line.includes('MASONRY [1]')));
+  assert.equal(collectCompletedCardActionNotices(afterCloth, new Set(), 'p2').length, 0);
+  assert.ok(afterCloth.log.some((e) => e.message.includes('([1], [1], [1])') && !e.message.includes('METALWORKING')));
 
-  // 3. Pottery (B010): Ab1 return + score uses Text + Age Summary, while Ab2 hand draw keeps ONLY its CardTile
+  // 3. Pottery (B010): Ab1 return + score and Ab2 hand draw both list exact card names under B010
   const sPot = makePlayingState(802, false);
   sPot.players[0].board = {
     red: { color: 'red', cards: [], splay: 'none' },
@@ -2974,11 +2977,11 @@ test('Option 2: Score and Return notices use compact Text + Age Summary without 
   });
   const potNotices = collectCompletedCardActionNotices(afterPot, new Set(), 'p1');
   assert.equal(potNotices.length, 1);
-  assert.deepEqual(potNotices[0].cards?.map((c) => c.defId), ['B005']);
-  assert.ok(potNotices[0].details.some((d) => d.line === 'Returned 2 [1] and scored [2].'));
+  assert.equal(potNotices[0].cardDefId, 'B010');
+  assert.ok(potNotices[0].details.some((d) => d.line.includes('ARCHERY [1]') && d.line.includes('CANAL BUILDING [2]')));
   assert.ok(potNotices[0].details.some((d) => d.line.includes('DOMESTICATION [1]')));
 
-  // 4. Whataboutism (B115): Demand keeps transferred top board CardTile(s), summarizes score-pile exchange with counts & ages
+  // 4. Whataboutism (B115): Demand lists transferred board card and exact exchanged score pile card names for participants
   const sWhat = makePlayingState(803, false);
   sWhat.players[0].board = {
     red: { color: 'red', cards: [], splay: 'none' },
@@ -3003,12 +3006,13 @@ test('Option 2: Score and Return notices use compact Text + Age Summary without 
   const afterWhat = applyAction(sWhat, { type: 'dogma', playerId: 'p1', color: 'purple' });
   const whatNoticesP1 = collectCompletedCardActionNotices(afterWhat, new Set(), 'p1');
   assert.equal(whatNoticesP1.length, 1);
-  assert.deepEqual(whatNoticesP1[0].cards?.map((c) => c.defId), ['B001']);
-  assert.ok(
-    whatNoticesP1[0].details[0].line.includes('exchanged score piles (2 card(s) ([3]×1 · [1]×1) ↔ [2])')
-  );
+  assert.equal(whatNoticesP1[0].cardDefId, 'B115');
+  assert.ok(whatNoticesP1[0].details[0].line.includes('ARCHERY'));
+  assert.ok(whatNoticesP1[0].details[0].line.includes('AGRICULTURE [1]'));
+  assert.ok(whatNoticesP1[0].details[0].line.includes('ENGINEERING [3]'));
+  assert.ok(whatNoticesP1[0].details[0].line.includes('CURRENCY [2]'));
 
-  // 5. Genetics (B093): Keeps only melded [11] CardTile and summarizes buried scored cards by age
+  // 5. Genetics (B093): Lists exact melded [11] and buried scored card names
   const sGen = makePlayingState(804, false);
   sGen.players[0].board = {
     red: {
@@ -3035,8 +3039,58 @@ test('Option 2: Score and Return notices use compact Text + Age Summary without 
   const afterGen = applyAction(sGen, { type: 'dogma', playerId: 'p1', color: 'blue' });
   const genNotices = collectCompletedCardActionNotices(afterGen, new Set(), 'p1');
   assert.equal(genNotices.length, 1);
-  assert.deepEqual(genNotices[0].cards?.map((c) => c.defId), ['B107']);
-  assert.ok(
-    genNotices[0].details[0].line.includes('scored 2 card(s) ([2]×1 · [1]×1) beneath it')
-  );
+  assert.equal(genNotices[0].cardDefId, 'B093');
+  assert.ok(genNotices[0].details[0].line.includes('FUSION [11]'));
+  assert.ok(genNotices[0].details[0].line.includes('ARCHERY [1]'));
+  assert.ok(genNotices[0].details[0].line.includes('CONSTRUCTION [2]'));
+
+  // 6. Reclamation (B109): Emits single CardActionNotice with returned & melded card names, zero repeatDrawEvents
+  const sRec = makePlayingState(805, false);
+  sRec.players[0].board = {
+    red: { color: 'red', cards: [instantiateCard(getCardDefById('B001'), 'rec_r1')], splay: 'none' },
+    yellow: { color: 'yellow', cards: [instantiateCard(getCardDefById('B109'), 'p1_rec')], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sRec.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sRec.decks[1].unshift(instantiateCard(getCardDefById('B004'), 'rec_meld1'));
+  const afterRec = applyAction(sRec, { type: 'dogma', playerId: 'p1', color: 'yellow' });
+  assert.equal(afterRec.repeatDrawEvents?.length ?? 0, 0);
+  const recNotices = collectCompletedCardActionNotices(afterRec, new Set(), 'p1');
+  assert.equal(recNotices.length, 1);
+  assert.equal(recNotices[0].cardDefId, 'B109');
+  assert.ok(recNotices[0].details[0].line.includes('ARCHERY [1]'));
+  assert.ok(recNotices[0].details[0].line.includes('AGRICULTURE [1]'));
+
+  // 7. Space Traffic (B111): Emits single CardActionNotice with tucked card name, zero repeatDrawEvents
+  const sSt = makePlayingState(806, false);
+  sSt.players[0].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [instantiateCard(getCardDefById('B111'), 'p1_st')], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sSt.players[1].board = {
+    red: { color: 'red', cards: [], splay: 'none' },
+    yellow: { color: 'yellow', cards: [], splay: 'none' },
+    green: { color: 'green', cards: [], splay: 'none' },
+    blue: { color: 'blue', cards: [], splay: 'none' },
+    purple: { color: 'purple', cards: [], splay: 'none' },
+  };
+  sSt.players[0].scorePile = [instantiateCard(getCardDefById('B107'), 'st_sc11')]; // score >= opp so 1 iteration
+  sSt.decks[11].unshift(instantiateCard(getCardDefById('B108'), 'st_tuck')); // Near-Field Comm [11] yellow
+  const afterSt = applyAction(sSt, { type: 'dogma', playerId: 'p1', color: 'green' });
+  assert.equal(afterSt.repeatDrawEvents?.length ?? 0, 0);
+  const stNotices = collectCompletedCardActionNotices(afterSt, new Set(), 'p1');
+  assert.equal(stNotices.length, 1);
+  assert.equal(stNotices[0].cardDefId, 'B111');
+  assert.ok(stNotices[0].details[0].line.includes('NEAR-FIELD COMM [11]'));
 });

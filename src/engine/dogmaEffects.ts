@@ -1,4 +1,4 @@
-import { ALL_COLORS, formatAgeBadgesSummary, formatAgeNoticeSummary } from './constants';
+import { ALL_COLORS } from './constants';
 import { resolvePromptAges3to5, startDogmaStepAges3to5 } from './dogmaAges3to5';
 import { resolvePromptAges6to8, startDogmaStepAges6to8 } from './dogmaAges6to8';
 import { resolvePromptAges9to11, startDogmaStepAges9to11 } from './dogmaAges9to11';
@@ -16,7 +16,6 @@ import {
   recordActionFailure,
   recordChange,
   recordDemandTransfer,
-  recordRepeatDrawStep,
   resolveMultiOrderPrompt,
   resolveMultiReturnOrderPrompt,
   transferCardFromHandToZone,
@@ -273,7 +272,6 @@ export function startDogmaStep(
     // (1) METALWORKING [Red] B002
     case 'B002': {
       let scored = 0;
-      let stepNumber = 0;
       const scoredAges: number[] = [];
       const scoredCards: CardInstance[] = [];
       let keptCard: CardInstance | null = null;
@@ -281,7 +279,6 @@ export function startDogmaStep(
         const drawRes = drawCardFromAge(state, execPlayer.id, 1, 'reveal_hand');
         if (drawRes.gameEnded) return 'gameover';
         if (!drawRes.card) break;
-        stepNumber += 1;
         recordChange(ctx, execPlayer.id, isDemand, true);
         if (cardHasIcon(drawRes.card, 'tower')) {
           const card = removeCardFromHand(execPlayer, drawRes.card.instanceId);
@@ -289,30 +286,8 @@ export function startDogmaStep(
           scored += 1;
           scoredAges.push(card.age);
           scoredCards.push(card);
-          recordRepeatDrawStep(state, {
-            actorId: execPlayer.id,
-            actorName: execPlayer.name,
-            sourceCardDefId: defId,
-            sourceCardName: cardName,
-            stepNumber,
-            card,
-            repeats: true,
-            badge: 'Scored · Keep Drawing',
-            outcomeText: `Has {{tower}} — scored [${card.age}] and repeating Metalworking.`,
-          });
         } else {
           keptCard = drawRes.card;
-          recordRepeatDrawStep(state, {
-            actorId: execPlayer.id,
-            actorName: execPlayer.name,
-            sourceCardDefId: defId,
-            sourceCardName: cardName,
-            stepNumber,
-            card: keptCard,
-            repeats: false,
-            badge: 'Kept in Hand · Stop',
-            outcomeText: `No {{tower}} — kept ${keptCard.name} [${keptCard.age}] in hand. Effect ends.`,
-          });
           break;
         }
       }
@@ -325,8 +300,13 @@ export function startDogmaStep(
       if (parts.length === 0) {
         recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No cards left to draw.');
       } else {
-        logStep(state, ctx, execPlayer.id, isDemand, parts.join('; '), {
-          fullMessage: fullParts.join('; '),
+        const rawPublic = parts.join('; ');
+        const rawFull = fullParts.join('; ');
+        const publicMsg = `${rawPublic.charAt(0).toUpperCase()}${rawPublic.slice(1)}.`;
+        const fullMsg = `${rawFull.charAt(0).toUpperCase()}${rawFull.slice(1)}.`;
+        logStepWithNotice(state, ctx, execPlayer.id, isDemand, publicMsg, {
+          fullMessage: fullMsg,
+          viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], fullMsg),
         });
       }
       return 'completed';
@@ -542,7 +522,6 @@ export function startDogmaStep(
         {
           fullMessage: ownerMsg,
           viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], ownerMsg),
-          noticeMessage: `Scored ${formatAgeNoticeSummary(scoredCards)} for exclusive colors (${exclusive.join(', ')}).`,
         }
       );
       return 'completed';
@@ -1127,7 +1106,6 @@ export function startDogmaStep(
         logStepWithNotice(state, ctx, execPlayer.id, isDemand, `Drew and scored [${drawRes.drawnFromAge}].`, {
           fullMessage: ownerMsg,
           viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], ownerMsg),
-          noticeMessage: `Drew and scored [${drawRes.drawnFromAge}].`,
         });
       }
       return 'completed';
@@ -1506,7 +1484,6 @@ export function resolveDogmaPromptAnswer(
         {
           fullMessage: ownerMsg,
           viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], ownerMsg),
-          noticeMessage: `Returned [${card.age}] and scored [${drawRes.drawnFromAge}].`,
         }
       );
       return 'completed';
@@ -1584,7 +1561,6 @@ export function resolveDogmaPromptAnswer(
         {
           fullMessage: ownerMsg,
           viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], ownerMsg),
-          noticeMessage: `Returned ${formatAgeNoticeSummary(returnedCards)} and scored [${drawRes.drawnFromAge}].`,
         }
       );
       return 'completed';
@@ -1976,7 +1952,6 @@ export function resolveDogmaPromptAnswer(
         {
           fullMessage: ownerMsg,
           viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], ownerMsg),
-          noticeMessage: `Returned ${returnedCards.length} card(s) (${formatAgeBadgesSummary(returnedCards)}; ${distinctAges.size} distinct value(s)) and scored ${formatAgeNoticeSummary(drawnCards)}.`,
         }
       );
       return 'completed';
@@ -2027,7 +2002,6 @@ export function resolveDogmaPromptAnswer(
         {
           fullMessage: ownerMsg,
           viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], ownerMsg),
-          noticeMessage: `Returned [${card.age}] and drew & melded ${drawRes.card?.name ?? ''} [${drawRes.drawnFromAge}].`,
           cards: drawRes.card ? [publicNoticeCard(drawRes.card)] : undefined,
         }
       );

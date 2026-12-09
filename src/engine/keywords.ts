@@ -299,6 +299,15 @@ export interface AppendLogExtra {
   viewerMessages?: Record<string, string>;
 }
 
+export function syncLastLoggedScores(state: GameState): void {
+  if (state.fastSimulation) return;
+  const scores: Record<string, number> = {};
+  for (const p of state.players) {
+    scores[p.id] = computeScoreTotal(p);
+  }
+  state.lastLoggedScores = scores;
+}
+
 export function appendLog(
   state: GameState,
   actorId: string,
@@ -310,8 +319,50 @@ export function appendLog(
   if (state.fastSimulation) {
     return FAST_EMPTY_LOG_ENTRY;
   }
+  const prevScores = state.lastLoggedScores;
+  let scoreSuffix = '';
+  if (prevScores) {
+    const changedPlayers: Array<{ player: PlayerState; total: number }> = [];
+    for (const p of state.players) {
+      const total = computeScoreTotal(p);
+      if (prevScores[p.id] !== undefined && total !== prevScores[p.id]) {
+        changedPlayers.push({ player: p, total });
+      }
+    }
+    if (changedPlayers.length === 1) {
+      const { player: changedPlayer, total } = changedPlayers[0];
+      const ptsLabel = total === 1 ? 'point' : 'points';
+      scoreSuffix =
+        changedPlayer.id === actorId
+          ? ` [Total ${total} ${ptsLabel}]`
+          : ` [${changedPlayer.name}: Total ${total} ${ptsLabel}]`;
+    } else if (changedPlayers.length > 1) {
+      const parts = changedPlayers.map(({ player: p, total }) => {
+        const ptsLabel = total === 1 ? 'point' : 'points';
+        return `${p.name}: ${total} ${ptsLabel}`;
+      });
+      scoreSuffix = ` [Total ${parts.join(', ')}]`;
+    }
+  }
+  syncLastLoggedScores(state);
+
   const actor = state.players.find((p) => p.id === actorId);
   const computedActionNum = getCurrentActionLabel(state);
+  const finalMessage = scoreSuffix ? `${message}${scoreSuffix}` : message;
+  const finalFullMessage =
+    extra?.fullMessage !== undefined
+      ? scoreSuffix
+        ? `${extra.fullMessage}${scoreSuffix}`
+        : extra.fullMessage
+      : undefined;
+  const finalViewerMessages = extra?.viewerMessages
+    ? Object.fromEntries(
+        Object.entries(extra.viewerMessages).map(([pid, msg]) => [
+          pid,
+          scoreSuffix ? `${msg}${scoreSuffix}` : msg,
+        ])
+      )
+    : undefined;
 
   const entry: ActionLogEntry = {
     id: `log_${state.turnNumber}_${state.log.length + 1}`,
@@ -319,10 +370,10 @@ export function appendLog(
     actorId,
     actorName: actor ? actor.name : 'System',
     actionTag: actionTag ?? computedActionNum,
-    message,
-    ...(extra?.fullMessage !== undefined ? { fullMessage: extra.fullMessage } : {}),
+    message: finalMessage,
+    ...(finalFullMessage !== undefined ? { fullMessage: finalFullMessage } : {}),
     ...(extra?.fullOnly ? { fullOnly: true } : {}),
-    ...(extra?.viewerMessages ? { viewerMessages: extra.viewerMessages } : {}),
+    ...(finalViewerMessages ? { viewerMessages: finalViewerMessages } : {}),
     ...(parentLogId ? { parentLogId } : {}),
   };
   state.log.push(entry);

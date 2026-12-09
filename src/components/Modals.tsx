@@ -59,7 +59,6 @@ import type {
   PlayerBoard,
   PlayerView,
   PublicPlayerView,
-  RepeatDrawStepEvent,
   SelfExecuteEvent,
   SpecialAchievementId,
   TurnAction,
@@ -2695,72 +2694,21 @@ export const SelfExecuteModal: React.FC<{
   );
 };
 
-export const RepeatDrawModal: React.FC<{
-  event: RepeatDrawStepEvent | null;
-  remainingCount: number;
-  onDismiss: () => void;
-}> = ({ event, remainingCount, onDismiss }) => {
-  if (!event) return null;
-
-  const displayTitle = `Drew ${event.card.name} [${event.card.age}]`;
-
-  return (
-    <div
-      className="fixed inset-0 z-[55] flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 cursor-pointer"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`${event.sourceCardName} Draw ${event.stepNumber}`}
-      onClick={onDismiss}
-    >
-      <div className="relative w-full sm:max-w-md max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl bg-t-panel border border-t-accent p-4 sm:p-5 text-t-text shadow-2xl space-y-3">
-        {event.actionLabel && (
-          <span className="pointer-events-none absolute top-3 right-4 text-[10.5px] font-mono-num text-t-text-faint">
-            {event.actionLabel}
-          </span>
-        )}
-        <div className="text-center space-y-1">
-          <div className="px-12 text-[11px] font-mono-num uppercase tracking-wider text-t-text-sub">
-            {event.actorName} · {event.sourceCardName} (Draw #{event.stepNumber})
-          </div>
-          <h2 className="font-display text-lg font-bold text-t-highlight">{displayTitle}</h2>
-          <div className="pt-0.5 flex justify-center">
-            <span
-              className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-[11px] font-semibold tracking-wide ${
-                event.repeats
-                  ? 'border-t-accent bg-t-accent-surface text-t-highlight'
-                  : 'border-t-border/25 bg-t-table text-t-text-muted'
-              }`}
-            >
-              <FormattedIconText text={event.badge} />
-            </span>
-          </div>
-        </div>
-
-        <div className="flex justify-center">
-          <CardTile card={event.card} />
-        </div>
-
-        <div className="rounded-lg border border-t-border/15 bg-t-table px-3 py-2 text-xs text-t-text-muted text-center leading-snug">
-          <FormattedIconText text={event.outcomeText} />
-        </div>
-
-        <p className="text-center text-[11px] text-t-text-faint">
-          {remainingCount > 0 ? 'Click anywhere for next draw' : 'Click anywhere to continue'}
-        </p>
-      </div>
-    </div>
-  );
-};
-
 export const CardActionNoticeModal: React.FC<{
   notice: DogmaFailureNoticeSummary | null;
   onDismiss: () => void;
 }> = ({ notice, onDismiss }) => {
+  const sourceCard = useMemo(() => {
+    if (!notice?.cardDefId) return null;
+    const def = BASE_CARD_DATABASE.find((c) => c.id === notice.cardDefId);
+    return def ? instantiateCard(def, `notice_src_${def.id}`) : null;
+  }, [notice?.cardDefId]);
+
   if (!notice) return null;
 
-  const cardCount = notice.cards?.length ?? 0;
-  const widthClass =
-    cardCount >= 3 ? 'sm:max-w-xl' : cardCount === 2 ? 'sm:max-w-lg' : 'sm:max-w-md';
+  const displayTitle = notice.isRecap
+    ? `Dogma Recap - ${notice.cardName}`
+    : `Dogma - ${notice.cardName}`;
 
   return (
     <div
@@ -2770,9 +2718,7 @@ export const CardActionNoticeModal: React.FC<{
       aria-label={`${notice.cardName} action ${notice.isRecap ? 'recap' : 'notice'}`}
       onClick={onDismiss}
     >
-      <div
-        className={`relative w-full ${widthClass} max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl bg-t-panel border border-t-accent p-4 sm:p-5 text-t-text shadow-2xl space-y-3`}
-      >
+      <div className="relative w-full sm:max-w-md max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-xl bg-t-panel border border-t-accent p-4 sm:p-5 text-t-text shadow-2xl space-y-3 sm:space-y-4">
         {notice.actionLabel && (
           <span className="pointer-events-none absolute top-3 right-4 text-[10.5px] font-mono-num text-t-text-faint">
             {notice.actionLabel}
@@ -2782,27 +2728,24 @@ export const CardActionNoticeModal: React.FC<{
           <div className="px-12 text-[11px] font-mono-num uppercase tracking-wider text-t-text-sub">
             {notice.activatingPlayerName} · {notice.isRecap ? 'Card Action Recap' : 'Card Action Notice'}
           </div>
-          <h2 className="font-display text-lg font-bold text-t-highlight">{notice.cardName}</h2>
+          <h2 className="font-display text-lg font-bold text-t-highlight">{displayTitle}</h2>
         </div>
 
-        {notice.cards && notice.cards.length > 0 && (
-          <div className="flex flex-wrap justify-center gap-2">
-            {notice.cards.map((card) => (
-              <CardTile key={card.instanceId} card={card} />
-            ))}
+        {sourceCard && (
+          <div className="flex justify-center">
+            <CardTile card={sourceCard} />
           </div>
         )}
 
-        <ul className="space-y-1.5">
-          {notice.details.map((detail) => (
-            <li
-              key={detail.id}
-              className="rounded-lg border border-t-border/20 bg-t-table px-3 py-2 text-xs text-t-text-muted leading-snug text-center"
-            >
-              <FormattedIconText text={detail.line} />
-            </li>
-          ))}
-        </ul>
+        {notice.details.length > 0 && (
+          <div className="rounded-lg border border-t-border/15 bg-t-table p-3 space-y-1 text-xs text-t-text-muted max-h-32 sm:max-h-40 overflow-y-auto">
+            {notice.details.map((detail) => (
+              <p key={detail.id} className="leading-snug">
+                <FormattedIconText text={detail.line} />
+              </p>
+            ))}
+          </div>
+        )}
 
         <p className="text-center text-[11px] text-t-text-faint">Click anywhere to continue</p>
       </div>

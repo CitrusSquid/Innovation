@@ -21,6 +21,7 @@ import {
   recordAchievementPopupSeq,
   recordChronologyAchievement,
   removeCardFromHand,
+  syncLastLoggedScores,
 } from './keywords';
 import { generateRandomSeed, shuffleWithSeed } from './rng';
 import { createEmptyBoard, getHighestTopCardAge, getTopCard } from './splay';
@@ -533,6 +534,7 @@ export function applyAction(
   options?: { mutateInPlace?: boolean }
 ): GameState {
   const state = options?.mutateInPlace ? rawState : cloneGameState(rawState);
+  syncLastLoggedScores(state);
 
   if (state.phase === 'gameover') {
     throw new Error('Game is already over.');

@@ -37,7 +37,6 @@ import type {
   Age,
   GameConfig,
   GameState,
-  RepeatDrawStepEvent,
   SelfExecuteEvent,
   TurnAction,
 } from './engine/types';
@@ -50,7 +49,6 @@ import {
   CardActionNoticeModal,
   CardBrowserModal,
   OpponentMoveModal,
-  RepeatDrawModal,
   RulesModal,
   SaveLoadModal,
   SelfExecuteModal,
@@ -66,7 +64,6 @@ import { UIGuideModal } from './components/UIGuideModal';
 type AppPopupItem =
   | { id: string; kind: 'opponent_move'; notice: OpponentMoveNotice }
   | { id: string; kind: 'self_execute'; seq?: number; event: SelfExecuteEvent; isRecap?: boolean }
-  | { id: string; kind: 'repeat_draw'; seq?: number; event: RepeatDrawStepEvent }
   | { id: string; kind: 'action_notice'; seq?: number; notice: DogmaFailureNoticeSummary }
   | { id: string; kind: 'achievement'; seq?: number; notice: AchievementPopupNotice };
 
@@ -76,9 +73,6 @@ function markPopupAsRecap(item: AppPopupItem): AppPopupItem {
   }
   if (item.kind === 'self_execute') {
     return { ...item, isRecap: true };
-  }
-  if (item.kind === 'repeat_draw') {
-    return item;
   }
   if (item.kind === 'action_notice') {
     return { ...item, notice: { ...item.notice, isRecap: true } };
@@ -90,9 +84,6 @@ function toAppPopupItems(events: SequentialPopupEvent[]): AppPopupItem[] {
   return events.map((item) => {
     if (item.kind === 'self_execute') {
       return { id: `se_${item.event.id}`, kind: 'self_execute', seq: item.seq, event: item.event };
-    }
-    if (item.kind === 'repeat_draw') {
-      return { id: `rd_${item.event.id}`, kind: 'repeat_draw', seq: item.seq, event: item.event };
     }
     return { id: `ach_${item.notice.id}`, kind: 'achievement', seq: item.seq, notice: item.notice };
   });
@@ -153,7 +144,7 @@ function buildNoticesForViewer(
 }
 
 function isPopupForActor(item: AppPopupItem, actorId: string, actorName: string): boolean {
-  if (item.kind === 'self_execute' || item.kind === 'repeat_draw') {
+  if (item.kind === 'self_execute') {
     return item.event.actorId === actorId;
   }
   if (item.kind === 'action_notice') {
@@ -1104,14 +1095,18 @@ export function App() {
         const next = applyAction(prev, action);
         aiTracesByStateRef.current.set(next, aiTracesRef.current);
         const mode = prev.undoMode ?? 'off';
+        const isPromptResolution =
+          action.type === 'answer_prompt' || prev.pendingPrompts.length > 0;
         if (mode === 'fair') {
           if (shouldInvalidateFairUndo(prev, next, action)) {
             persistUndoHistory(next, [], []);
+          } else if (isPromptResolution) {
+            persistUndoHistory(next, undoStackRef.current, []);
           } else {
             persistUndoHistory(next, [...undoStackRef.current.slice(-49), prev], []);
           }
         } else if (mode === 'full') {
-          if (action.type === 'end_turn') {
+          if (action.type === 'end_turn' || isPromptResolution) {
             persistUndoHistory(next, undoStackRef.current, []);
           } else {
             persistUndoHistory(next, [...undoStackRef.current.slice(-49), prev], []);
@@ -1204,8 +1199,12 @@ export function App() {
     ) {
       return;
     }
-    const target = stack[stack.length - 1];
-    const nextUndo = stack.slice(0, -1);
+    let targetIdx = stack.length - 1;
+    while (targetIdx > 0 && stack[targetIdx].pendingPrompts.length > 0) {
+      targetIdx--;
+    }
+    const target = stack[targetIdx];
+    const nextUndo = stack.slice(0, targetIdx);
     const nextRedo = [...redoStackRef.current.slice(-49), current];
     restoreHistorySnapshot(current, target, nextUndo, nextRedo);
   }, [restoreHistorySnapshot, isFairOpponentTurnLocked]);
@@ -1556,16 +1555,6 @@ export function App() {
       <SelfExecuteModal
         event={visiblePopup?.kind === 'self_execute' ? visiblePopup.event : null}
         isRecap={visiblePopup?.kind === 'self_execute' ? Boolean(visiblePopup.isRecap) : false}
-        onDismiss={dismissActivePopup}
-      />
-
-      <RepeatDrawModal
-        event={visiblePopup?.kind === 'repeat_draw' ? visiblePopup.event : null}
-        remainingCount={
-          visiblePopup?.kind === 'repeat_draw'
-            ? popupQueue.slice(1).filter((item) => item.kind === 'repeat_draw').length
-            : 0
-        }
         onDismiss={dismissActivePopup}
       />
 

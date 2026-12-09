@@ -997,30 +997,29 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
           const actorCount = view.viewer.visibleIcons[ic];
           const targetCount = counts[ic];
           if (playerId === view.viewerId || targetCount === actorCount) {
-            dogmaBoxClass =
-              '-mx-[3px] px-[3px] py-[1px] rounded bg-[#EAB308]/18 ring-1 ring-[#EAB308]/65';
+            dogmaBoxClass = 'bg-[#EAB308]/18 ring-1 ring-[#EAB308]/65';
           } else if (targetCount > actorCount) {
-            dogmaBoxClass =
-              '-mx-[3px] px-[3px] py-[1px] rounded bg-[#38BDF8]/20 ring-1 ring-[#7DD3FC]/85';
+            dogmaBoxClass = 'bg-[#38BDF8]/20 ring-1 ring-[#7DD3FC]/85';
           } else {
-            dogmaBoxClass =
-              '-mx-[3px] px-[3px] py-[1px] rounded bg-[#F87171]/22 ring-1 ring-[#FCA5A5]/85';
+            dogmaBoxClass = 'bg-[#F87171]/22 ring-1 ring-[#FCA5A5]/85';
           }
         }
         return (
           <span
             key={ic}
             title={`${iconLabels[ic]}: ${counts[ic]}`}
-            className={`inline-flex items-center ${
+            className={`relative inline-flex items-center ${
               isLandscapeLayout ? 'gap-1' : 'gap-[1px] sm:gap-0.5'
-            } ${getIconLeaderColorClass(
-              view,
-              playerId,
-              ic
-            )} ${dogmaBoxClass}`}
+            } ${getIconLeaderColorClass(view, playerId, ic)}`}
           >
-            <IconGlyph slot={ic} size={size} />
-            <span>{counts[ic]}</span>
+            {dogmaBoxClass && (
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute -inset-x-[3px] -inset-y-[1px] rounded ${dogmaBoxClass}`}
+              />
+            )}
+            <IconGlyph slot={ic} size={size} className="relative" />
+            <span className="relative">{counts[ic]}</span>
           </span>
         );
       })}

@@ -1,7 +1,6 @@
 import {
   ALL_COLORS,
   COLOR_LABELS,
-  formatAgeNoticeSummary,
   SPECIAL_ACHIEVEMENTS,
 } from './constants';
 import {
@@ -134,6 +133,7 @@ function pushDogmaNoticeRecord(
   options?: RecordActionNoticeOptions
 ): void {
   if (state.fastSimulation) return;
+  if (ctx.steps[ctx.currentStepIndex]?.selfExecuteEventId) return;
   if (!state.dogmaFailureEvents) {
     state.dogmaFailureEvents = [];
   }
@@ -198,9 +198,7 @@ export function logStepWithNotice(
 ): void {
   logStep(state, ctx, execPlayerId, isDemand, message, options);
   recordActionInfo(state, ctx, execPlayerId, isDemand, options?.noticeMessage ?? message, {
-    viewerMessages:
-      options?.noticeViewerMessages ??
-      (options?.noticeMessage !== undefined ? undefined : options?.viewerMessages),
+    viewerMessages: options?.noticeViewerMessages ?? options?.viewerMessages,
     cards: options?.cards,
   });
 }
@@ -832,7 +830,13 @@ export function applyMultiReturnWithOrderCheck(
         ctx,
         execPlayer.id,
         isDemand,
-        `Returned ${formatAgeNoticeSummary(returnedCards)} from hand.`
+        `Returned ${publicList} from hand.`,
+        {
+          viewerMessages: buildViewerMessagesForParticipants(
+            [execPlayer.id],
+            `Returned ${fullList} from hand.`
+          ),
+        }
       );
     }
   }

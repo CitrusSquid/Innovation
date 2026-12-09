@@ -467,6 +467,7 @@ export interface GameState {
   achievementPopupSeqs?: Record<string, number>;
   achievementActionLabels?: Record<string, string>;
   popupSeqCounter?: number;
+  lastLoggedScores?: Record<string, number>;
   log: ActionLogEntry[];
   victory: VictoryResult | null;
 }

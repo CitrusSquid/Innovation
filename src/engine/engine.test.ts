@@ -1608,6 +1608,46 @@ test('Fair undo is immediately invalidated the moment turn passes to the opponen
   assert.equal(shouldInvalidateFairUndo(s1, s2, a2), true);
 });
 
+test('Log entries append [Total X points] when a score change happens and omit it otherwise', () => {
+  let s = createGame({
+    variant: '1v1',
+    playerNames: ['Alice', 'Bob'],
+    playerIsAI: [false, true],
+    seed: 2025,
+  });
+  s.phase = 'playing';
+  s.pendingPrompts = [];
+  s.currentPlayerIndex = 0;
+  s.actionsRemaining = 2;
+
+  // Give Alice Engineering (B026, red, age 3) + Masonry (B006, yellow, towers) and Bob Metalworking (B002, red, age 1, has tower)
+  const engineering = instantiateCard(BASE_CARD_DATABASE.find((c) => c.id === 'B026')!, 'test_eng');
+  const masonry = instantiateCard(BASE_CARD_DATABASE.find((c) => c.id === 'B006')!, 'test_mas');
+  meldCardInstance(s, 'p1', engineering);
+  meldCardInstance(s, 'p1', masonry);
+  const metalworking = instantiateCard(BASE_CARD_DATABASE.find((c) => c.id === 'B002')!, 'test_mw');
+  meldCardInstance(s, 'p2', metalworking);
+  s.players[0].hand = [];
+  s.players[0].scorePile = [instantiateCard(BASE_CARD_DATABASE.find((c) => c.id === 'B016')!, 'test_sc1')]; // 2 pts
+
+  // Action 1: Draw (no score change -> no [Total ...] suffix)
+  const logLenBeforeDraw = s.log.length;
+  s = applyAction(s, { type: 'draw', playerId: 'p1' });
+  const drawEntry = s.log[logLenBeforeDraw];
+  assert.ok(drawEntry);
+  assert.doesNotMatch(drawEntry.message, /\[Total /);
+
+  // Action 2: Dogma Engineering (B026) — demand transfers Bob's Metalworking [1] to Alice's score pile (2 -> 3 pts)
+  const logLenBeforeDogma = s.log.length;
+  s = applyAction(s, { type: 'dogma', playerId: 'p1', color: 'red' });
+  const dogmaLogs = s.log.slice(logLenBeforeDogma);
+  const scoredEntry = dogmaLogs.find((e) => e.message.includes("Alice's score pile"));
+  assert.ok(scoredEntry, `Expected a score pile transfer log entry, got: ${dogmaLogs.map((e) => e.message).join(' | ')}`);
+  assert.match(scoredEntry.message, /\[Alice: Total 3 points\]$/);
+  const headerEntry = dogmaLogs[0];
+  assert.doesNotMatch(headerEntry.message, /\[Total /);
+});
+
 
 
 

@@ -356,7 +356,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <SegmentedRow<PlayerTurnPopupsMode>
                 label="Player turn popups"
-                description="Informational-only popups during your turn (card action notices & repeat draws). Vertical shows them only in vertical layout."
+                description="Informational-only popups during your turn (card action notices). Vertical shows them only in vertical layout."
                 value={settings.playerTurnPopups}
                 options={[
                   { value: 'off', label: 'Off' },

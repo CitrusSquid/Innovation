@@ -1,4 +1,4 @@
-import { ALL_AGES, ALL_COLORS, formatAgeNoticeSummary, SPECIAL_ACHIEVEMENTS } from './constants';
+import { ALL_AGES, ALL_COLORS, SPECIAL_ACHIEVEMENTS } from './constants';
 import {
   applyMultiReturnWithOrderCheck,
   applyMultiZoneWithOrderCheck,
@@ -19,7 +19,6 @@ import {
   recordActionInfo,
   recordChange,
   recordDemandTransfer,
-  recordRepeatDrawStep,
   transferCardFromHandToZone,
   tryClaimSpecialAchievementFromDogma,
   type DogmaStepOutcome,
@@ -166,7 +165,6 @@ function finishAlchemyScore(
     logStepWithNotice(state, ctx, execPlayer.id, isDemand, `Scored [${card.age}] from hand.`, {
       fullMessage: fullMsg,
       viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], fullMsg),
-      noticeMessage: `Scored [${card.age}] from hand.`,
     });
     return 'completed';
   }
@@ -207,10 +205,7 @@ function finishAnatomyBoardReturn(
       ctx,
       execPlayer.id,
       true,
-      `Returned top ${removed.name} [${removed.age}] and junked ${junked} card(s) from [4] deck.`,
-      {
-        noticeMessage: `Returned top [${removed.age}] and junked ${junked} card(s) from [4] deck.`,
-      }
+      `Returned top ${removed.name} [${removed.age}] and junked ${junked} card(s) from [4] deck.`
     );
     return 'completed';
   }
@@ -263,9 +258,6 @@ function executeMedicineExchange(
     {
       fullMessage: fullExchangeMsg,
       viewerMessages: buildViewerMessagesForParticipants([victim.id, actPlayer.id], fullExchangeMsg),
-      noticeMessage: `Exchanged highest score (${vCard ? `[${vCard.age}]` : 'none'}) with ${actPlayer.name}'s lowest score (${
-        aCard ? `[${aCard.age}]` : 'none'
-      }).`,
     }
   );
   return 'completed';
@@ -335,7 +327,6 @@ export function startDogmaStepAges3to5(
           {
             fullMessage: ownerMsg,
             viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], ownerMsg),
-            noticeMessage: `Drew & melded ${drawRes.card.name} [${drawRes.card.age}] (has {{crown}}); drew & scored [${scoreRes.drawnFromAge}].`,
             cards: [publicNoticeCard(drawRes.card)],
           }
         );
@@ -464,7 +455,6 @@ export function startDogmaStepAges3to5(
           logStepWithNotice(state, ctx, execPlayer.id, isDemand, `Scored [${card.age}] ({{tower}}) from hand.`, {
             fullMessage: fullMsg,
             viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], fullMsg),
-            noticeMessage: `Scored [${card.age}] ({{tower}}) from hand.`,
           });
           return 'completed';
         }
@@ -632,7 +622,6 @@ export function startDogmaStepAges3to5(
         const fullMsg = `Scored top ${card.name} [${card.age}] and drew ${
           res.drawn.length > 0 ? `${res.drawn.length} (${formatCardListFull(res.drawn)})` : '0 [4]'
         } (${leftCount} color(s) splayed left).`;
-        const noticeSuffix = `${res.drawn.length > 0 ? `${res.drawn.length} (${formatCardListFull(res.drawn)})` : '0 [4]'} (${leftCount} color(s) splayed left).`;
         logStepWithNotice(
           state,
           ctx,
@@ -642,11 +631,6 @@ export function startDogmaStepAges3to5(
           {
             fullMessage: fullMsg,
             viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], fullMsg),
-            noticeMessage: `Scored [${card.age}] and drew ${res.drawn.length} [4] (${leftCount} color(s) splayed left).`,
-            noticeViewerMessages: buildViewerMessagesForParticipants(
-              [execPlayer.id],
-              `Scored [${card.age}] and drew ${noticeSuffix}`
-            ),
             cards: res.drawn.map((c) => privateNoticeCard(c, [execPlayer.id])),
           }
         );
@@ -731,9 +715,8 @@ export function startDogmaStepAges3to5(
           ctx,
           execPlayer.id,
           isDemand,
-          `Melded ${card.name} [${card.age}] (hand now empty).`,
+          `Melded ${card.name} [${card.age}] (hand now empty; no card left to score).`,
           {
-            noticeMessage: `Melded ${card.name} [${card.age}] (hand now empty; no card left to score).`,
             cards: [publicNoticeCard(card)],
           }
         );
@@ -881,44 +864,30 @@ export function startDogmaStepAges3to5(
     case 'B036': {
       const tuckedNames: string[] = [];
       let junkedFive = false;
-      let stepNumber = 0;
       while (state.phase !== 'gameover') {
         const drawRes = drawCardFromAge(state, execPlayer.id, 3, 'tuck');
         if (drawRes.gameEnded) return 'gameover';
         if (!drawRes.card) break;
-        stepNumber += 1;
         recordChange(ctx, execPlayer.id, isDemand, true);
         tuckedNames.push(`${drawRes.card.name} [${drawRes.card.age}]`);
-        let junkedThisStep = false;
         if (drawRes.card.color === 'green') {
           if (junkDeck(state, 5) > 0) {
             junkedFive = true;
-            junkedThisStep = true;
           }
         }
-        const hasCrown = cardHasIcon(drawRes.card, 'crown');
-        recordRepeatDrawStep(state, {
-          actorId: execPlayer.id,
-          actorName: execPlayer.name,
-          sourceCardDefId: defId,
-          sourceCardName: cardName,
-          stepNumber,
-          card: drawRes.card,
-          repeats: hasCrown,
-          badge: hasCrown ? 'Tucked · Keep Drawing' : 'Tucked · Stop',
-          outcomeText: `Tucked ${drawRes.card.name} [${drawRes.card.age}]${
-            junkedThisStep ? ' and junked the [5] deck' : ''
-          }. ${hasCrown ? 'Has {{crown}} — repeating Colonialism.' : 'No {{crown}} — effect ends.'}`,
-        });
-        if (!hasCrown) break;
+        if (!cardHasIcon(drawRes.card, 'crown')) break;
       }
-      logStep(
-        state,
-        ctx,
-        execPlayer.id,
-        isDemand,
-        `Tucked ${tuckedNames.join(', ')}${junkedFive ? ' and junked [5] deck' : ''}.`
-      );
+      if (tuckedNames.length === 0) {
+        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No [3] cards left to draw and tuck.');
+      } else {
+        logStepWithNotice(
+          state,
+          ctx,
+          execPlayer.id,
+          isDemand,
+          `Tucked ${tuckedNames.join(', ')}${junkedFive ? ' and junked [5] deck' : ''}.`
+        );
+      }
       return 'completed';
     }
 
@@ -977,7 +946,6 @@ export function startDogmaStepAges3to5(
         logStepWithNotice(state, ctx, execPlayer.id, isDemand, `Drew and scored [${drawRes.drawnFromAge}].`, {
           fullMessage: fullMsg,
           viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], fullMsg),
-          noticeMessage: `Drew and scored [${drawRes.drawnFromAge}].`,
         });
       }
       return 'completed';
@@ -1347,9 +1315,7 @@ export function startDogmaStepAges3to5(
         const card = removeTopCardFromBoard(execPlayer, lowest[0].color);
         scoreCardInstance(state, execPlayer.id, card);
         recordChange(ctx, execPlayer.id, isDemand, true);
-        logStepWithNotice(state, ctx, execPlayer.id, isDemand, `Scored lowest top card with {{crown}} (${card.name} [${card.age}]).`, {
-          noticeMessage: `Scored lowest top card with {{crown}} ([${card.age}]).`,
-        });
+        logStepWithNotice(state, ctx, execPlayer.id, isDemand, `Scored lowest top card with {{crown}} (${card.name} [${card.age}]).`);
         return 'completed';
       }
       ctx.subState = { phase: 'pirate_score_top' };
@@ -1416,9 +1382,6 @@ export function startDogmaStepAges3to5(
           junkedSix > 0 ? ` and junked ${junkedSix} card(s) from [6] deck` : ''
         }.`,
         {
-          noticeMessage: `Tucked ${draws.drawn.map((c) => `${c.name} [${c.age}]`).join(', ')}; ${
-            scoredBottom ? `scored bottom yellow [${scoredBottom.age}]` : scoredMsg
-          }${junkedSix > 0 ? ` and junked ${junkedSix} card(s) from [6] deck` : ''}.`,
           cards: draws.drawn.map(publicNoticeCard),
         }
       );
@@ -1455,7 +1418,6 @@ export function startDogmaStepAges3to5(
             {
               fullMessage: fullMsg,
               viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], fullMsg),
-              noticeMessage: `Transferred ${moved.name} to ${actName}'s board and scored [${drawRes.drawnFromAge}].`,
               cards: [publicNoticeCard(moved)],
             }
           );
@@ -1522,7 +1484,6 @@ export function startDogmaStepAges3to5(
           {
             fullMessage: fullMsg,
             viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], fullMsg),
-            noticeMessage: `${drawRes.drawnFromAge ? `Drew & scored [${drawRes.drawnFromAge}]; ` : ''}No card in score pile to return.`,
           }
         );
         return 'completed';
@@ -1540,7 +1501,6 @@ export function startDogmaStepAges3to5(
           {
             fullMessage: fullMsg,
             viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], fullMsg),
-            noticeMessage: `Drew & scored [${drawRes.drawnFromAge}] and returned [${ret.age}] from score pile.`,
           }
         );
         return 'completed';
@@ -1622,53 +1582,33 @@ export function startDogmaStepAges3to5(
       if (ability.index === 1) {
         const melded: string[] = [];
         let kept: CardInstance | null = null;
-        let stepNumber = 0;
         while (state.phase !== 'gameover') {
           const drawRes = drawCardFromAge(state, execPlayer.id, 6, 'reveal_hand');
           if (drawRes.gameEnded) return 'gameover';
           if (!drawRes.card) break;
-          stepNumber += 1;
           recordChange(ctx, execPlayer.id, isDemand, true);
           if (drawRes.card.color === 'green' || drawRes.card.color === 'blue') {
             const card = removeCardFromHand(execPlayer, drawRes.card.instanceId);
             meldCardInstance(state, execPlayer.id, card);
             melded.push(`${card.name} [${card.age}] (${card.color})`);
-            recordRepeatDrawStep(state, {
-              actorId: execPlayer.id,
-              actorName: execPlayer.name,
-              sourceCardDefId: defId,
-              sourceCardName: cardName,
-              stepNumber,
-              card,
-              repeats: true,
-              badge: 'Melded · Keep Drawing',
-              outcomeText: `Green/Blue — melded ${card.name} [${card.age}] and repeating Astronomy.`,
-            });
           } else {
             kept = drawRes.card;
-            recordRepeatDrawStep(state, {
-              actorId: execPlayer.id,
-              actorName: execPlayer.name,
-              sourceCardDefId: defId,
-              sourceCardName: cardName,
-              stepNumber,
-              card: kept,
-              repeats: false,
-              badge: 'Kept in Hand · Stop',
-              outcomeText: `Not green or blue — kept ${kept.name} [${kept.age}] in hand. Effect ends.`,
-            });
             break;
           }
         }
-        logStep(
-          state,
-          ctx,
-          execPlayer.id,
-          isDemand,
-          `${melded.length > 0 ? `Melded ${melded.join(', ')}; ` : ''}${
-            kept ? `revealed ${kept.name} (${kept.color}; kept in hand)` : 'done'
-          }.`
-        );
+        if (melded.length === 0 && !kept) {
+          recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No [6] cards left to draw.');
+        } else {
+          logStepWithNotice(
+            state,
+            ctx,
+            execPlayer.id,
+            isDemand,
+            `${melded.length > 0 ? `Melded ${melded.join(', ')}; ` : ''}${
+              kept ? `revealed ${kept.name} [${kept.age}] (${kept.color}; kept in hand)` : 'done'
+            }.`
+          );
+        }
         return 'completed';
       }
       const nonPurpleTops = (['red', 'yellow', 'green', 'blue'] as CardColor[])
@@ -1908,7 +1848,6 @@ export function resolvePromptAges3to5(
       const fullMsg = `Scored top ${card.name} [${card.age}] and drew ${
         res.drawn.length > 0 ? `${res.drawn.length} (${formatCardListFull(res.drawn)})` : '0 [4]'
       } (${leftCount} color(s) splayed left).`;
-      const noticeSuffix = `${res.drawn.length > 0 ? `${res.drawn.length} (${formatCardListFull(res.drawn)})` : '0 [4]'} (${leftCount} color(s) splayed left).`;
       logStepWithNotice(
         state,
         ctx,
@@ -1918,11 +1857,6 @@ export function resolvePromptAges3to5(
         {
           fullMessage: fullMsg,
           viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], fullMsg),
-          noticeMessage: `Scored [${card.age}] and drew ${res.drawn.length} [4] (${leftCount} color(s) splayed left).`,
-          noticeViewerMessages: buildViewerMessagesForParticipants(
-            [stepExecPlayer.id],
-            `Scored [${card.age}] and drew ${noticeSuffix}`
-          ),
           cards: res.drawn.map((c) => privateNoticeCard(c, [stepExecPlayer.id])),
         }
       );
@@ -2103,10 +2037,7 @@ export function resolvePromptAges3to5(
         ctx,
         stepExecPlayer.id,
         true,
-        `Returned top ${removed.name} [${removed.age}] and junked ${junked} card(s) from [4] deck.`,
-        {
-          noticeMessage: `Returned top [${removed.age}] and junked ${junked} card(s) from [4] deck.`,
-        }
+        `Returned top ${removed.name} [${removed.age}] and junked ${junked} card(s) from [4] deck.`
       );
       return 'completed';
     }
@@ -2153,7 +2084,6 @@ export function resolvePromptAges3to5(
           {
             fullMessage: fullMsg,
             viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], fullMsg),
-            noticeMessage: `Returned [${ret.age}] and scored ${formatAgeNoticeSummary(scoredCards)}.`,
           }
         );
         return 'completed';
@@ -2224,7 +2154,6 @@ export function resolvePromptAges3to5(
           {
             fullMessage: fullMsg,
             viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], fullMsg),
-            noticeMessage: `Splayed ${action.selectedColor} right and drew & scored [${drawRes.drawnFromAge}].`,
           }
         );
       }
@@ -2350,10 +2279,7 @@ export function resolvePromptAges3to5(
         ctx,
         stepExecPlayer.id,
         isDemand,
-        `Scored ${names.join(' and ')} from ${col} stack.`,
-        {
-          noticeMessage: `Scored ${formatAgeNoticeSummary(scoredCards)} from ${col} stack.`,
-        }
+        `Scored ${names.join(' and ')} from ${col} stack.`
       );
       return 'completed';
     }
@@ -2462,7 +2388,6 @@ export function resolvePromptAges3to5(
         {
           fullMessage: fullMsg,
           viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], fullMsg),
-          noticeMessage: `Transferred ${moved.name} to ${actName}'s board and scored [${drawRes.drawnFromAge}].`,
           cards: [publicNoticeCard(moved)],
         }
       );
@@ -2514,8 +2439,6 @@ export function resolvePromptAges3to5(
       recordChange(ctx, stepExecPlayer.id, isDemand, true);
       const scoredAge = prevSubState?.chosenValue;
       const scoredLabel = prevSubState?.drawnCardLabel ?? (scoredAge ? `[${scoredAge}]` : undefined);
-      const scoredCard = prevSubState?.tempCards?.[0];
-      const logPrivateMsg = `${scoredAge ? `Drew & scored [${scoredAge}] and returned ` : 'Returned '}${card.name} [${card.age}] from score pile.`;
       const noticeMsg = `${scoredLabel ? `Drew & scored ${scoredLabel} and returned ` : 'Returned '}${card.name} [${card.age}] from score pile.`;
       logStepWithNotice(
         state,
@@ -2525,8 +2448,7 @@ export function resolvePromptAges3to5(
         `${scoredAge ? `Drew & scored [${scoredAge}] and returned ` : 'Returned '}[${card.age}] from score pile.`,
         {
           fullMessage: noticeMsg,
-          viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], logPrivateMsg),
-          noticeMessage: `${scoredAge ? `Drew & scored [${scoredAge}] and returned ` : 'Returned '}[${card.age}] from score pile.`,
+          viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], noticeMsg),
         }
       );
       return 'completed';

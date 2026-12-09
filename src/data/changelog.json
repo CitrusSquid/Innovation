@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.11.6",
+    "summary": "Prevented Dogma preview icon highlight boxes from shifting player header layouts on mobile and desktop, updated Undo to revert entire prompted Dogma actions (such as Engineering) instead of stopping at mid-action prompts, and appended running [Total X points] summaries to score-changing log entries."
+  },
+  {
+    "version": "1.11.5",
+    "summary": "Unified informational Dogma pop-ups (CardActionNoticeModal) with Opponent Move and Pass & Play Recap modals so they always display only the single triggering Dogma card tile plus a compact details box below listing all viewer-known drawn, tucked, melded, stolen, returned, and scored card names—eliminating outcome card-tile grids from cards such as The Pirate Code, Clothing, Writing, and mass tucks while keeping hidden opponent card names redacted for non-participants; replaced per-card RepeatDrawModal pop-ups (Metalworking, Colonialism, Astronomy, Reclamation, and Space Traffic) with the same single summarized Dogma notice; suppressed duplicate parent-card notices for steps executed inside SelfExecuteModal; and updated the Player turn popups Settings copy and popup_rules.md documentation."
+  },
+  {
     "version": "1.11.4",
     "summary": "Fixed card-ordering prompt instructions across choose_order and multi-select choose_cards modals so meld (#1 = melded first / goes under to last = ends on top), tuck (#1 = tucked first / higher in stack to last = at bottom), and return (#1 = returned first / higher in deck to last = at bottom) directions match actual resolution without contradictory subtitles, while displaying checkmark badges instead of numbered order badges on unordered multi-selects; and streamlined score and return Card Action Notices (across Clothing, Currency, Lighting, Suburbia, Bicycle, Whataboutism, Databases, Hypersonics, Climatology, and auto-resolved board/hand scores) to display compact Text + [Age] summaries without score or return card-tile dumps while preserving full card names in the Chronicle and keeping card-tile previews for revealed, drawn-to-hand, and melded/tucked board cards."
   },

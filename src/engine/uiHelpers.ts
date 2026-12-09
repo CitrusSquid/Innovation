@@ -13,7 +13,6 @@ import type {
   MatchChronologyEvent,
   PendingPrompt,
   PublicPlayerView,
-  RepeatDrawStepEvent,
   SelfExecuteEvent,
   SpecialAchievementDef,
   SpecialAchievementId,
@@ -485,25 +484,22 @@ export function collectAchievementNotices(
 
 export interface SequentialPopupBaseline {
   selfExecuteCount: number;
-  repeatDrawCount: number;
   seenAchievementIds: ReadonlySet<string>;
 }
 
 export type SequentialPopupEvent =
   | { kind: 'self_execute'; seq: number; event: SelfExecuteEvent }
-  | { kind: 'repeat_draw'; seq: number; event: RepeatDrawStepEvent }
   | { kind: 'achievement'; seq: number; notice: AchievementNoticeSummary };
 
 export function createSequentialPopupBaseline(state: GameState): SequentialPopupBaseline {
   return {
     selfExecuteCount: state.selfExecuteEvents?.length ?? 0,
-    repeatDrawCount: state.repeatDrawEvents?.length ?? 0,
     seenAchievementIds: collectAchievementIdSet(state),
   };
 }
 
 /**
- * Collects newly recorded Self-Execute, Repeat-Draw, and Achievement popups since `baseline`,
+ * Collects newly recorded Self-Execute and Achievement popups since `baseline`,
  * sorted in exact causal chronological order by engine sequence number.
  */
 export function collectSequentialPopupEvents(
@@ -522,7 +518,6 @@ export function collectSequentialPopupEvents(
     showOpponentMoves = 'dogma',
     showHumanOpponentMoves,
     achievementPopups = true,
-    showPlayerTurnPopups = true,
     viewerId,
     suppressPopups = false,
   } = options;
@@ -540,20 +535,6 @@ export function collectSequentialPopupEvents(
       if (humanMode === 'off') continue;
     }
     events.push({ kind: 'self_execute', seq: ev.seq, event: ev });
-  }
-
-  const newRepeatDraws = (nextState.repeatDrawEvents ?? []).slice(baseline.repeatDrawCount);
-  for (const ev of newRepeatDraws) {
-    const actorIsAI = nextState.players.find((p) => p.id === ev.actorId)?.isAI ?? false;
-    // Decision 1 (Option 1B): RepeatDrawModal appears exclusively on active human's own Player Turn.
-    if (actorIsAI) continue;
-    if (viewerId && ev.actorId !== viewerId) continue;
-    if (!showPlayerTurnPopups) continue;
-    events.push({
-      kind: 'repeat_draw',
-      seq: ev.seq ?? Number.MAX_SAFE_INTEGER,
-      event: ev,
-    });
   }
 
   const achNotices = collectAchievementNoticesFromSeenIds(
