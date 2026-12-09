@@ -5,8 +5,13 @@ import {
   type BenchmarkMatchResult,
   type RunBenchmarkMatchOptions,
 } from '../engine/tdBenchmark';
-import { chooseActionForBackend, getActiveTDModel, getAIDifficultyProfile } from '../engine/tdWeights';
-import type { AIBackend, AIDecisionTrace, PlayerView, TurnAction } from '../engine/types';
+import type { TDFunnelModel } from '../engine/tdNetwork';
+import {
+  chooseActionForBackend,
+  getActiveTDModel,
+  getAIDifficultyProfile,
+} from '../engine/tdWeights';
+import type { AIBackend, AIDecisionTrace, GameVariant, PlayerView, TurnAction } from '../engine/types';
 
 function spawnAIWorker(): Worker | null {
   try {
@@ -27,12 +32,14 @@ export interface ArenaMatchRunner {
 
 /**
  * Runs AI Arena matches off the main UI thread via an inline Web Worker so Expert TD
- * never freezes the UI. Falls back to cooperative async chunking if Workers are blocked.
+ * never freezes the UI. Transfers each variant's active weights once per change instead
+ * of bundling a second copy of the JSON weight files inside the worker.
  */
 export function createArenaMatchRunner(): ArenaMatchRunner {
   let worker: Worker | null = spawnAIWorker();
   let cancelled = false;
   let nextId = 1;
+  const sentModels: Partial<Record<GameVariant, TDFunnelModel>> = {};
   const inflight = new Map<
     number,
     {
@@ -61,7 +68,6 @@ export function createArenaMatchRunner(): ArenaMatchRunner {
       }
     };
     w.onerror = () => {
-      // Fall back to cooperative async execution if the worker crashes or fails to load.
       const pending = Array.from(inflight.entries());
       inflight.clear();
       worker?.terminate();
@@ -82,9 +88,19 @@ export function createArenaMatchRunner(): ArenaMatchRunner {
       if (worker) {
         const id = nextId++;
         try {
+          const model = options.modelOverride ?? getActiveTDModel(options.variant);
+          let payloadOptions = options;
+          if (model && sentModels[options.variant] === model) {
+            // Worker already cached this model instance; omit redundant cloning.
+            const { modelOverride: _omitted, ...rest } = options;
+            payloadOptions = rest;
+          } else if (model) {
+            sentModels[options.variant] = model;
+            payloadOptions = { ...options, modelOverride: model };
+          }
           return await new Promise<BenchmarkMatchResult | null>((resolve, reject) => {
             inflight.set(id, { resolve, reject, onTurnProgress });
-            const req: AIWorkerRequest = { type: 'run_match', id, options };
+            const req: AIWorkerRequest = { type: 'run_match', id, options: payloadOptions };
             worker!.postMessage(req);
           });
         } catch {
@@ -112,6 +128,7 @@ export function createArenaMatchRunner(): ArenaMatchRunner {
 }
 
 let sharedGameplayWorker: Worker | null | undefined;
+let sharedSentModels: Partial<Record<GameVariant, TDFunnelModel>> = {};
 let sharedNextId = 1;
 const sharedInflight = new Map<
   number,
@@ -143,6 +160,7 @@ function getSharedGameplayWorker(): Worker | null {
   w.onerror = () => {
     const pending = Array.from(sharedInflight.values());
     sharedInflight.clear();
+    sharedSentModels = {};
     w.terminate();
     sharedGameplayWorker = null;
     for (const p of pending) p.reject(new Error('AI Worker failed'));
@@ -153,7 +171,7 @@ function getSharedGameplayWorker(): Worker | null {
 
 /**
  * Evaluates a single live-game AI move off the main UI thread when Web Workers are available,
- * copying any populated trace fields back into `traceOut`.
+ * sending each variant's active model once per weight change and copying trace fields back.
  */
 export async function chooseActionForBackendAsync(
   view: PlayerView,
@@ -162,11 +180,17 @@ export async function chooseActionForBackendAsync(
 ): Promise<TurnAction> {
   const worker = getSharedGameplayWorker();
   const profile = getAIDifficultyProfile(backend);
-  const overrideModel = profile.isTD ? getActiveTDModel(view.variant) : undefined;
+  const activeModel = profile.isTD ? getActiveTDModel(view.variant) : undefined;
 
   if (worker) {
     const id = sharedNextId++;
     try {
+      let modelToSend: TDFunnelModel | undefined;
+      if (activeModel && sharedSentModels[view.variant] !== activeModel) {
+        sharedSentModels[view.variant] = activeModel;
+        modelToSend = activeModel;
+      }
+
       const { action, trace } = await new Promise<{
         action: TurnAction;
         trace?: AIDecisionTrace;
@@ -178,7 +202,7 @@ export async function chooseActionForBackendAsync(
           view,
           backend,
           trace: traceOut ? { ...traceOut, candidates: [] } : undefined,
-          overrideModel,
+          overrideModel: modelToSend,
         };
         worker.postMessage(req);
       });
@@ -191,5 +215,5 @@ export async function chooseActionForBackendAsync(
     }
   }
 
-  return chooseActionForBackend(view, backend, traceOut, undefined, overrideModel);
+  return chooseActionForBackend(view, backend, traceOut, undefined, activeModel);
 }
