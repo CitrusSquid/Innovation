@@ -1,5 +1,9 @@
 [
   {
+    "version": "1.12.1",
+    "summary": "Moved AI Arena match execution and live AI turns into an inline Web Worker (sharing active model weights from the main thread without duplicating bundled JSON weights, with cooperative async fallback) so Expert TD never freezes the UI; updated the Match Setup and AI Arena '?' difficulty details plus About → AI (TD AI Methodology) to cover all six tiers (Very Easy, Easy, Medium, Hard, Expert, and Heuristic); locked icon-count leader colors to gold (#f6c945) and amber (#c88a1e) across all colour schemes; placed AI Arena's Cancel button beside the AI Arena title on the top bar with fixed sizing so no UI shifts between active, completed, and cancelled states; and anchored the Title Screen Install App prompt in the bottom footer slot so menu elements never shift."
+  },
+  {
     "version": "1.12",
     "summary": "Rebalanced and renamed AI difficulty tiers to eliminate the large skill gap between Medium and Hard: renamed Easy TD to Very Easy TD (~758 Elo), Medium TD to Easy TD (~923 Elo), and Full TD to Expert TD (~1633 Elo) while keeping Hard TD (~1512 Elo) and Heuristic (~1011 Elo) unchanged; introduced a new Medium TD AI tier combining Easy and Hard planner features (3 draw samples, 2 dogma worlds, 1-action opponent reply lookahead, fast Action-2 combo check, and 0.22 softmax temperature) landing at 1326.8 (±26.2) Elo anchored against Old Hard TD = 1500.0 across 1,260 benchmark games (95.8% vs Easy TD, 79.3% vs Heuristic, 27.3% vs Hard TD, and 30.0% vs Old Hard TD); added distinct Scholar/Warden/Navigator bot names for the new Medium tier; and updated AI_BENCHMARK_REPORT.md and backward-compatible storage/API normalization."
   },

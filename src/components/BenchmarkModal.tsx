@@ -211,7 +211,7 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
 
   const statusText = isRunning
     ? currentMatchProgress && currentMatchProgress.turn > 0
-      ? `Running ${results.length}/${runningTargetCount} (Match #${currentMatchProgress.match} · T${currentMatchProgress.turn})`
+      ? `Running ${results.length}/${runningTargetCount} · T${currentMatchProgress.turn}`
       : `Running ${results.length}/${runningTargetCount}`
     : wasCancelled
     ? `Cancelled (${results.length}/${runningTargetCount})`
@@ -316,7 +316,7 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
         >
           {/* Modal Header */}
           <div className="flex items-center justify-between gap-2 px-safe pt-safe pb-2.5 sm:px-5 sm:py-3.5 border-b border-t-border/15 shrink-0">
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={handleHeaderBack}
@@ -340,6 +340,19 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                   ? 'AI Arena'
                   : 'AI Arena Setup'}
               </h2>
+              {showResultsScreen && !inspectedMatch && (
+                <button
+                  type="button"
+                  onClick={handleCancelRun}
+                  disabled={!isRunning}
+                  aria-label="Cancel Benchmark"
+                  title={isRunning ? 'Cancel Benchmark' : 'Not running'}
+                  className="min-h-[36px] px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition-colors bg-[#8E2920] border-[#8E2920] text-[#F5EFE2] hover:bg-[#a63329] cursor-pointer disabled:bg-t-table disabled:border-t-border/15 disabled:text-t-text-disabled disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>Cancel</span>
+                </button>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-1.5 shrink-0">
@@ -727,8 +740,8 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
           <>
             {/* Live Progress Bar & Aggregate Summary */}
             <div className="px-4 sm:px-5 py-2.5 border-b border-t-border/15 bg-t-table/75 space-y-1 shrink-0">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-mono-num">
+              <div className="flex items-center justify-between gap-2 min-h-[24px] overflow-hidden">
+                <div className="flex items-center gap-2 text-xs sm:text-sm font-mono-num whitespace-nowrap min-w-0 truncate">
                   <span className="font-bold text-t-highlight">{statusText}</span>
                   <span className="text-t-text-sub">
                     · {variant === '1v1v1' ? '3p FFA' : variant} · Avg{' '}
@@ -740,17 +753,6 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                     </span>
                   )}
                 </div>
-
-                {isRunning && (
-                  <button
-                    type="button"
-                    onClick={handleCancelRun}
-                    className="min-h-[34px] px-3 rounded-lg bg-[#8E2920] text-[#F5EFE2] text-xs font-bold hover:bg-[#a63329] inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Square className="w-3.5 h-3.5 fill-current" />
-                    <span>Cancel</span>
-                  </button>
-                )}
               </div>
 
               {/* Line 1: Aggregate Wins Bar */}

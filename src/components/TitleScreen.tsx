@@ -305,25 +305,29 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 <span>{isStandalone ? 'Installed' : 'Install App'}</span>
               </button>
             </div>
-            {installHint && (
-              <div className="rounded-xl border border-t-border/20 bg-t-table px-3 py-2 text-xs text-t-text-soft flex items-start justify-between gap-2">
-                <span className="leading-snug">{installHint}</span>
-                <button
-                  type="button"
-                  onClick={dismissHint}
-                  className="text-[11px] text-t-highlight underline shrink-0 cursor-pointer"
-                >
-                  Dismiss
-                </button>
-              </div>
-            )}
             </div>
             <span className="pointer-events-none select-none absolute bottom-1.5 right-4 text-xs leading-none text-t-text-faint font-mono-num">
               {LATEST_VERSION}
             </span>
           </section>
-          <footer className="text-center text-xs text-t-text-faint">
-            Innovation is a trademark of Asmadi Games.
+          <footer className="relative text-center text-xs text-t-text-faint">
+            <span className={installHint ? 'invisible' : undefined} aria-hidden={Boolean(installHint)}>
+              Innovation is a trademark of Asmadi Games.
+            </span>
+            {installHint && (
+              <div className="absolute inset-x-0 top-0 flex justify-center">
+                <div className="w-full rounded-xl border border-t-border/20 bg-t-panel px-3 py-2 text-xs text-t-text-soft flex items-start justify-between gap-2 text-left shadow-lg">
+                  <span className="leading-snug">{installHint}</span>
+                  <button
+                    type="button"
+                    onClick={dismissHint}
+                    className="text-[11px] text-t-highlight underline shrink-0 cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            )}
           </footer>
           </>
         ) : (
