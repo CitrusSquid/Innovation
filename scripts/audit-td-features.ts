@@ -22,7 +22,15 @@ function parseArgs(argv: string[]) {
 
   const games = Math.max(1, Number(getVal('--games') ?? 30));
   const backendRaw = (getVal('--backend') ?? 'mixed') as CanonicalAIBackend | 'mixed';
-  const validBackends = new Set(['mixed', 'heuristic', 'td_easy', 'td_medium', 'td_hard', 'td_full']);
+  const validBackends = new Set([
+    'mixed',
+    'heuristic',
+    'td_very_easy',
+    'td_easy',
+    'td_medium',
+    'td_hard',
+    'td_expert',
+  ]);
   if (!validBackends.has(backendRaw)) {
     throw new Error(`Invalid --backend "${backendRaw}".`);
   }

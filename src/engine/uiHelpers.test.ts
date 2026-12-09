@@ -388,7 +388,7 @@ test('groupLogEntries supports newest-first and oldest-first ordering across tur
   );
   assert.deepEqual(
     newest[1].players[0].entries[1].subEntries.map((s) => s.id),
-    ['l1b', 'l1a']
+    ['l1a', 'l1b']
   );
 
   const oldest = groupLogEntries(log, false);
@@ -434,10 +434,11 @@ test('LATEST_VERSION reads dynamically from the first changelog entry', () => {
 });
 
 test('botNames assigns difficulty-specific pools and unique names for multiple bots', () => {
-  assert.ok(BOT_NAMES_BY_DIFFICULTY.td_full.includes('Archivist'));
+  assert.ok(BOT_NAMES_BY_DIFFICULTY.td_expert.includes('Archivist'));
   assert.ok(BOT_NAMES_BY_DIFFICULTY.td_hard.includes('Strategist'));
-  assert.ok(BOT_NAMES_BY_DIFFICULTY.td_medium.includes('Curator'));
-  assert.ok(BOT_NAMES_BY_DIFFICULTY.td_easy.includes('Apprentice'));
+  assert.ok(BOT_NAMES_BY_DIFFICULTY.td_medium.includes('Scholar'));
+  assert.ok(BOT_NAMES_BY_DIFFICULTY.td_easy.includes('Curator'));
+  assert.ok(BOT_NAMES_BY_DIFFICULTY.td_very_easy.includes('Apprentice'));
   assert.ok(BOT_NAMES_BY_DIFFICULTY.heuristic.includes('Automaton'));
 
   const picked = pickInitialBotNamesForSeats(
@@ -994,9 +995,9 @@ test('getSwipeModeOtherPlayers orders clockwise: Opponent 1, Ally (2v2), Opponen
   );
 });
 
-test('v1.10 debugShowFullChronicle and v1.11 version bump setting persistence', () => {
-  assert.equal(LATEST_VERSION, '1.11.6');
-  assert.equal(CHANGELOG_ENTRIES[0].version, '1.11.6');
+test('v1.10 debugShowFullChronicle and v1.12 version bump setting persistence', () => {
+  assert.equal(LATEST_VERSION, '1.12');
+  assert.equal(CHANGELOG_ENTRIES[0].version, '1.12');
   assert.equal(DEFAULT_SETTINGS.debugShowFullChronicle, false);
 
   const prevWindow = (globalThis as { window?: unknown }).window;
@@ -1661,8 +1662,8 @@ test('collectCompletedDogmaFailures reports 0-target Demands, empty hands, delay
   assert.equal(collectCompletedDogmaFailures(afterEmp, new Set()).length, 0);
 });
 
-test('chronicleDirection settings default to reverse and persist all three modes', () => {
-  assert.equal(DEFAULT_SETTINGS.chronicleDirection, 'reverse');
+test('chronicleDirection settings default to turns_up_actions_down (Inverse) and persist all three modes', () => {
+  assert.equal(DEFAULT_SETTINGS.chronicleDirection, 'turns_up_actions_down');
 
   const store = new Map<string, string>();
   const prevWindow = (globalThis as { window?: unknown }).window;
@@ -1680,7 +1681,7 @@ test('chronicleDirection settings default to reverse and persist all three modes
       assert.equal(loadSettings().chronicleDirection, mode);
     }
     store.set('innovation_4e_settings_v1', JSON.stringify({ chronicleDirection: 'bogus_mode' }));
-    assert.equal(loadSettings().chronicleDirection, 'reverse');
+    assert.equal(loadSettings().chronicleDirection, 'turns_up_actions_down');
   } finally {
     if (prevWindow === undefined) {
       delete (globalThis as { window?: unknown }).window;
@@ -1709,7 +1710,7 @@ test('groupLogEntries orders turns and actions accurately across all three chron
   assert.deepEqual(rev.map((t) => t.turn), [2, 1]);
   assert.deepEqual(rev[0].players[0].entries.map((i) => i.entry.id), ['t2_a2', 't2_a1']);
   assert.deepEqual(rev[1].players[0].entries.map((i) => i.entry.id), ['t1_a2', 't1_a1']);
-  assert.deepEqual(rev[1].players[0].entries[1].subEntries.map((s) => s.id), ['t1_a1_s2', 't1_a1_s1']);
+  assert.deepEqual(rev[1].players[0].entries[1].subEntries.map((s) => s.id), ['t1_a1_s1', 't1_a1_s2']);
 
   const mixed = groupLogEntries(entries, 'turns_up_actions_down');
   assert.deepEqual(mixed.map((t) => t.turn), [2, 1]);

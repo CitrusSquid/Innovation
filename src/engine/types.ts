@@ -43,10 +43,12 @@ export type UndoMode = 'off' | 'fair' | 'full';
 export type AIBackend =
   | 'heuristic'
   | 'td'
+  | 'td_very_easy'
   | 'td_easy'
   | 'td_medium'
   | 'td_hard'
-  | 'td_full';
+  | 'td_full'
+  | 'td_expert';
 
 export type GamePhase = 'setup' | 'playing' | 'gameover';
 

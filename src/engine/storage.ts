@@ -392,7 +392,15 @@ export interface PersistedMatchSetup {
   ];
 }
 
-const VALID_BACKENDS = new Set(['heuristic', 'td_easy', 'td_medium', 'td_hard', 'td_full']);
+const VALID_BACKENDS = new Set([
+  'heuristic',
+  'td_very_easy',
+  'td_easy',
+  'td_medium',
+  'td_hard',
+  'td_expert',
+  'td_full',
+]);
 
 export function saveLastMatchSetup(setup: PersistedMatchSetup): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
@@ -413,10 +421,10 @@ export function loadLastMatchSetup(): PersistedMatchSetup | null {
     const undoMode: PersistedMatchSetup['undoMode'] =
       parsed.undoMode === 'fair' || parsed.undoMode === 'full' ? parsed.undoMode : 'off';
     const rawBackends = Array.isArray(parsed.playerAIBackends) ? parsed.playerAIBackends : [];
-    const normalizeBackend = (val: unknown): CanonicalAIBackend =>
-      typeof val === 'string' && VALID_BACKENDS.has(val)
-        ? (val as CanonicalAIBackend)
-        : 'td_hard';
+    const normalizeBackend = (val: unknown): CanonicalAIBackend => {
+      if (typeof val !== 'string' || !VALID_BACKENDS.has(val)) return 'td_hard';
+      return val === 'td_full' ? 'td_expert' : (val as CanonicalAIBackend);
+    };
     return {
       undoMode,
       playerAIBackends: [

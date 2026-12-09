@@ -52,7 +52,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   mobileNavBar: false,
   colorBlindMode: false,
   iconNamesMode: 'icons',
-  chronicleDirection: 'reverse',
+  chronicleDirection: 'turns_up_actions_down',
   debugUnlocked: false,
   debugRevealHidden: false,
   debugShowFullChronicle: false,

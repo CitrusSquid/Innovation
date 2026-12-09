@@ -574,37 +574,45 @@ test('Weight registry importTDWeightBundleJson and resetTDWeights handle JSON va
 
 test('AI difficulty profiles normalize legacy td, toggle lookahead/softmax, and detect placeholder weights', () => {
   assert.equal(normalizeAIBackend(undefined), 'heuristic');
-  assert.equal(normalizeAIBackend('td'), 'td_full');
+  assert.equal(normalizeAIBackend('td'), 'td_expert');
+  assert.equal(normalizeAIBackend('td_full'), 'td_expert');
+  assert.equal(normalizeAIBackend('td_very_easy'), 'td_very_easy');
   assert.equal(normalizeAIBackend('td_easy'), 'td_easy');
 
+  const veryEasy = getAIDifficultyProfile('td_very_easy');
   const easy = getAIDifficultyProfile('td_easy');
   const med = getAIDifficultyProfile('td_medium');
   const hard = getAIDifficultyProfile('td_hard');
-  const full = getAIDifficultyProfile('td_full');
+  const expert = getAIDifficultyProfile('td_expert');
+
+  assert.equal(veryEasy.canLookAhead, false);
+  assert.equal(veryEasy.plannerOptions?.enableLookahead, false);
+  assert.equal(veryEasy.plannerOptions?.enableOpponentReply, false);
+  assert.ok((veryEasy.plannerOptions?.temperature ?? 0) > (easy.plannerOptions?.temperature ?? 0));
 
   assert.equal(easy.canLookAhead, false);
   assert.equal(easy.plannerOptions?.enableLookahead, false);
-  assert.equal(easy.plannerOptions?.enableOpponentReply, false);
-  assert.ok((easy.plannerOptions?.temperature ?? 0) > (med.plannerOptions?.temperature ?? 0));
 
-  assert.equal(med.canLookAhead, false);
-  assert.equal(med.plannerOptions?.enableLookahead, false);
+  assert.equal(med.canLookAhead, true);
+  assert.equal(med.plannerOptions?.enableLookahead, true);
+  assert.equal(med.plannerOptions?.action2BeamWidth, 0);
+  assert.ok((med.plannerOptions?.temperature ?? 0) > (hard.plannerOptions?.temperature ?? 0));
 
   assert.equal(hard.canLookAhead, true);
   assert.equal(hard.plannerOptions?.enableLookahead, true);
   assert.equal(hard.plannerOptions?.enableOpponentReply, true);
   assert.ok((hard.plannerOptions?.temperature ?? 0) > 0);
 
-  assert.equal(full.canLookAhead, true);
-  assert.equal(full.plannerOptions?.temperature, 0);
-  assert.equal(full.plannerOptions?.promptTemperature, 0);
-  assert.equal(full.plannerOptions?.epsilon, 0);
-  assert.equal(full.plannerOptions?.action2BeamWidth, 5);
-  assert.equal(full.plannerOptions?.drawSamples, 10);
-  assert.equal(full.plannerOptions?.dogmaSamples, 5);
-  assert.equal(full.plannerOptions?.oppReplySamples, 4);
-  assert.equal(full.plannerOptions?.action2DrawExpandCount, 3);
-  assert.equal(full.plannerOptions?.enableOppTwoAction, true);
+  assert.equal(expert.canLookAhead, true);
+  assert.equal(expert.plannerOptions?.temperature, 0);
+  assert.equal(expert.plannerOptions?.promptTemperature, 0);
+  assert.equal(expert.plannerOptions?.epsilon, 0);
+  assert.equal(expert.plannerOptions?.action2BeamWidth, 5);
+  assert.equal(expert.plannerOptions?.drawSamples, 10);
+  assert.equal(expert.plannerOptions?.dogmaSamples, 5);
+  assert.equal(expert.plannerOptions?.oppReplySamples, 4);
+  assert.equal(expert.plannerOptions?.action2DrawExpandCount, 3);
+  assert.equal(expert.plannerOptions?.enableOppTwoAction, true);
 
   assert.equal(typeof hasTrainedTDWeights('1v1'), 'boolean');
   assert.equal(getActiveTDModel('1v1').inputSize, getTDInputSize('1v1'));
@@ -657,7 +665,7 @@ test('runHeadlessBenchmarkMatch completes 1v1 and 2v2 matches cleanly with mixed
     matchIndex: 2,
     variant: '2v2',
     playerNames: ['Full A1', 'Heu B1', 'Med A2', 'Easy B2'],
-    playerAIBackends: ['td_full', 'heuristic', 'td_medium', 'td_easy'],
+    playerAIBackends: ['td_expert', 'heuristic', 'td_medium', 'td_very_easy'],
     seed: 20202,
     maxTurns: 300,
   });

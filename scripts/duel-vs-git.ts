@@ -20,6 +20,40 @@ function parseBackend(raw: string): CanonicalAIBackend {
     case 'heur':
     case 'h':
       return 'heuristic';
+    case 'td_very_easy':
+    case 'very_easy':
+    case 'veasy':
+      return 'td_very_easy';
+    case 'td_easy':
+    case 'easy':
+      return 'td_easy';
+    case 'td_medium':
+    case 'med':
+    case 'medium':
+      return 'td_medium';
+    case 'td_hard':
+    case 'hard':
+      return 'td_hard';
+    case 'td_expert':
+    case 'expert':
+    case 'td_full':
+    case 'full':
+    case 'td':
+      return 'td_expert';
+    default:
+      throw new Error(
+        `Unknown backend "${raw}". Use heuristic, td_very_easy, td_easy, td_medium, td_hard, or td_expert.`
+      );
+  }
+}
+
+function parseOldBackend(raw: string): string {
+  const norm = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  switch (norm) {
+    case 'heuristic':
+    case 'heur':
+    case 'h':
+      return 'heuristic';
     case 'td_easy':
     case 'easy':
       return 'td_easy';
@@ -33,9 +67,11 @@ function parseBackend(raw: string): CanonicalAIBackend {
     case 'td_full':
     case 'full':
     case 'td':
+    case 'td_expert':
+    case 'expert':
       return 'td_full';
     default:
-      throw new Error(`Unknown backend "${raw}". Use heuristic, td_easy, td_medium, td_hard, or td_full.`);
+      return raw.trim();
   }
 }
 
@@ -56,7 +92,7 @@ Options:
   --old-ref <ref>       Git commit/branch/tag for the Old AI (default: HEAD)
   --variant <v>         1v1 | 1v1v1 | 2v2 (default: 1v1)
   --games <N>           Number of paired matches (default: 40)
-  --new-backend <tier>  Working-tree AI tier (default: td_full)
+  --new-backend <tier>  Working-tree AI tier (default: td_expert)
   --old-backend <tier>  Old-commit AI tier (default: td_full)
   --seed <N>            Base deterministic seed (default: 202611)
   --max-turns <N>       Turn cap per game (default: 450)
@@ -73,8 +109,8 @@ Options:
     oldRef: getVal('--old-ref') ?? 'HEAD',
     variant: variantRaw as GameVariant,
     games: Math.max(1, Number(getVal('--games') ?? 40)),
-    newBackend: parseBackend(getVal('--new-backend') ?? 'td_full'),
-    oldBackend: parseBackend(getVal('--old-backend') ?? 'td_full'),
+    newBackend: parseBackend(getVal('--new-backend') ?? 'td_expert'),
+    oldBackend: parseOldBackend(getVal('--old-backend') ?? 'td_full'),
     seed: Number(getVal('--seed') ?? 202611),
     maxTurns: Math.max(10, Number(getVal('--max-turns') ?? 450)),
   };
@@ -149,7 +185,7 @@ class OldCommitBridge {
     });
   }
 
-  chooseAction(view: PlayerView, backend: CanonicalAIBackend, rngSeed: number): Promise<TurnAction> {
+  chooseAction(view: PlayerView, backend: string, rngSeed: number): Promise<TurnAction> {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.inflight.set(id, { resolve, reject });

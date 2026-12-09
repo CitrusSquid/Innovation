@@ -1,7 +1,11 @@
 [
   {
+    "version": "1.12",
+    "summary": "Rebalanced and renamed AI difficulty tiers to eliminate the large skill gap between Medium and Hard: renamed Easy TD to Very Easy TD (~758 Elo), Medium TD to Easy TD (~923 Elo), and Full TD to Expert TD (~1633 Elo) while keeping Hard TD (~1512 Elo) and Heuristic (~1011 Elo) unchanged; introduced a new Medium TD AI tier combining Easy and Hard planner features (3 draw samples, 2 dogma worlds, 1-action opponent reply lookahead, fast Action-2 combo check, and 0.22 softmax temperature) landing at 1326.8 (±26.2) Elo anchored against Old Hard TD = 1500.0 across 1,260 benchmark games (95.8% vs Easy TD, 79.3% vs Heuristic, 27.3% vs Hard TD, and 30.0% vs Old Hard TD); added distinct Scholar/Warden/Navigator bot names for the new Medium tier; and updated AI_BENCHMARK_REPORT.md and backward-compatible storage/API normalization."
+  },
+  {
     "version": "1.11.6",
-    "summary": "Prevented Dogma preview icon highlight boxes from shifting player header layouts on mobile and desktop, updated Undo to revert entire prompted Dogma actions (such as Engineering) instead of stopping at mid-action prompts, and appended running [Total X points] summaries to score-changing log entries."
+    "summary": "Prevented Dogma preview icon highlight boxes from shifting player header layouts on mobile and desktop, updated Undo to revert entire prompted Dogma actions (such as Engineering) instead of stopping at mid-action prompts, appended running [Total X points] summaries to score-changing log entries, and updated Chronical Direction options to Down / Up / Inverse (default) while keeping action subtext in chronological order across all three modes."
   },
   {
     "version": "1.11.5",

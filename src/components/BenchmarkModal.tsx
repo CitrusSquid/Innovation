@@ -488,9 +488,9 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
                       </div>
                     </div>
 
-                    {/* All 5 AI Difficulty Options */}
+                    {/* All 6 AI Difficulty Options */}
                     <div
-                      className="grid grid-cols-3 sm:grid-cols-5 gap-1 pt-1 border-t border-t-border/10"
+                      className="grid grid-cols-3 gap-1 pt-1 border-t border-t-border/10"
                       role="group"
                       aria-label={`${getSeatLabel(idx)} AI Difficulty`}
                     >

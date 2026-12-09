@@ -24,10 +24,11 @@ type BenchmarkMode = 'matchup' | 'gauntlet' | 'round-robin';
 
 const ALL_AI_TIERS: CanonicalAIBackend[] = [
   'heuristic',
+  'td_very_easy',
   'td_easy',
   'td_medium',
   'td_hard',
-  'td_full',
+  'td_expert',
 ];
 
 function parseAIToken(raw: string): CanonicalAIBackend {
@@ -37,6 +38,11 @@ function parseAIToken(raw: string): CanonicalAIBackend {
     case 'heur':
     case 'h':
       return 'heuristic';
+    case 'td_very_easy':
+    case 'very_easy':
+    case 'very_easy_td':
+    case 'veasy':
+      return 'td_very_easy';
     case 'td_easy':
     case 'easy':
     case 'easy_td':
@@ -50,14 +56,17 @@ function parseAIToken(raw: string): CanonicalAIBackend {
     case 'hard':
     case 'hard_td':
       return 'td_hard';
+    case 'td_expert':
+    case 'expert':
+    case 'expert_td':
     case 'td_full':
     case 'full':
     case 'full_td':
     case 'td':
-      return 'td_full';
+      return 'td_expert';
     default:
       throw new Error(
-        `Unknown AI tier "${raw}". Valid options: heuristic, td_easy, td_medium, td_hard, td_full`
+        `Unknown AI tier "${raw}". Valid options: heuristic, td_very_easy, td_easy, td_medium, td_hard, td_expert`
       );
   }
 }
@@ -77,13 +86,13 @@ Modes:
 Options:
   --variant <v>         1v1 | 1v1v1 | 2v2 (default: 1v1)
   --games <N>           Games per matchup (default: 40; paired seat swaps for fairness)
-  --ai1 <ai>            Primary AI for matchup / gauntlet challenger (default: td_full)
+  --ai1 <ai>            Primary AI for matchup / gauntlet challenger (default: td_expert)
   --ai2 <ai>            Opponent AI for matchup (default: heuristic)
   --ai3 <ai>            Optional 3rd seat AI for 1v1v1 matchup (defaults to --ai2)
   --opponents <list>    Comma-separated ordered list for gauntlet
                         (default: all other tiers vs --ai1)
   --ais <list>          Comma-separated ordered list for round-robin
-                        (default: heuristic,td_easy,td_medium,td_hard,td_full)
+                        (default: heuristic,td_very_easy,td_easy,td_medium,td_hard,td_expert)
   --weights <path>      Optional custom weights JSON bundle
   --workers <W>         Worker threads (default: min(8, cpuCount - 1))
   --seed <N>            Deterministic base seed (default: 202611)
@@ -93,7 +102,7 @@ Options:
   --help                Show this help
 
 AI Tiers:
-  heuristic | td_easy | td_medium | td_hard | td_full
+  heuristic | td_very_easy | td_easy | td_medium | td_hard | td_expert
 `.trim());
 }
 
@@ -134,7 +143,7 @@ function parseCliArgs(argv: string[]) {
       ? Math.max(0, Math.floor(Number(snapshotMaxRaw)))
       : 1000;
 
-  const ai1 = parseAIToken(getVal('--ai1') ?? getVal('--challenger') ?? 'td_full');
+  const ai1 = parseAIToken(getVal('--ai1') ?? getVal('--challenger') ?? 'td_expert');
   const ai2 = parseAIToken(getVal('--ai2') ?? 'heuristic');
   const ai3 = getVal('--ai3') ? parseAIToken(getVal('--ai3')!) : undefined;
 

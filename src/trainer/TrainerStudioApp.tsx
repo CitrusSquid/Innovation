@@ -20,7 +20,7 @@ import {
 import type { GameVariant } from '../engine/types';
 
 type StudioTab = 'models' | 'train' | 'benchmark';
-type BackendTier = 'heuristic' | 'td_easy' | 'td_medium' | 'td_hard' | 'td_full';
+type BackendTier = 'heuristic' | 'td_very_easy' | 'td_easy' | 'td_medium' | 'td_hard' | 'td_expert';
 type BenchMode = 'matchup' | 'gauntlet' | 'round-robin';
 
 interface VariantMetaInfo {
@@ -139,10 +139,11 @@ interface BenchmarkJobState {
 
 const ALL_VARIANTS: readonly GameVariant[] = ['1v1', '1v1v1', '2v2'];
 const TD_TIERS: ReadonlyArray<{ id: BackendTier; label: string }> = [
-  { id: 'td_full', label: 'Full TD' },
+  { id: 'td_expert', label: 'Expert TD' },
   { id: 'td_hard', label: 'Hard TD' },
   { id: 'td_medium', label: 'Med TD' },
   { id: 'td_easy', label: 'Easy TD' },
+  { id: 'td_very_easy', label: 'Very Easy TD' },
 ];
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -398,7 +399,7 @@ export const TrainerStudioApp: React.FC = () => {
   const [benchSeed, setBenchSeed] = useState(202611);
   const [contestants, setContestants] = useState<ContestantItem[]>([]);
   const [pickModelId, setPickModelId] = useState<string>('');
-  const [pickTier, setPickTier] = useState<BackendTier>('td_full');
+  const [pickTier, setPickTier] = useState<BackendTier>('td_expert');
   const [benchJob, setBenchJob] = useState<BenchmarkJobState | null>(null);
 
   const loadModels = useCallback(async () => {
@@ -414,9 +415,9 @@ export const TrainerStudioApp: React.FC = () => {
       const seedList: ContestantItem[] = [];
       if (primary) {
         seedList.push({
-          key: `${primary.id}::td_full::${Date.now()}`,
-          label: `${primary.name} (Full TD)`,
-          backend: 'td_full',
+          key: `${primary.id}::td_expert::${Date.now()}`,
+          label: `${primary.name} (Expert TD)`,
+          backend: 'td_expert',
           modelId: primary.id,
         });
       }

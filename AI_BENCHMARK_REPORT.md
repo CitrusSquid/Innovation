@@ -1,8 +1,34 @@
 # Innovation 4th Edition — AI Elo & Benchmarking Report
 
 **Baseline Commit (Old AI):** `f8ef817` (`v1.11.2: Horizontal inspector cards and inline icon punctuation`)  
-**Current Working Tree AI:** `Full v3 + Max^n` (`td_full` planner bug fixes, widened expectation sampling, and `1v1v1` Max^n opponent counter-play; neural network weights in `src/data/tdWeights.*.json` are unchanged)  
+**Current Working Tree AI (`v1.12`):** `Expert v3 + Max^n` (`td_expert`, formerly `td_full`) + **new `Medium TD AI` (`td_medium`)** bridging the gap between `Easy TD` (formerly `Medium TD`) and `Hard TD`; neural network weights in `src/data/tdWeights.*.json` are unchanged.  
 **Raw Log Source:** [`ai-elo-benchmark.log`](./ai-elo-benchmark.log)
+
+---
+
+## 0. `v1.12` AI Tier Rename & New Medium Tier (`1,260` Games)
+
+To eliminate the ~590 Elo gap between old `Medium TD` (`922.5`) and `Hard TD` (`1512.4`), `v1.12` renamed the existing tiers and introduced a new `Medium TD AI` (`td_medium`) combining `Easy` and `Hard` planner settings (`drawSamples=3`, `dogmaSamples=2`, `enableOpponentReply=true`, `enableLookahead=true`, `action2BeamWidth=0` fast Action-2 combo check, `temperature=0.22`, `promptTemperature=0.05`):
+
+### Tier Mapping (`v1.11.x` -> `v1.12`)
+| `v1.12` Tier | `v1.12` ID | Legacy (`v1.11.x`) Tier | Grand-Pooled / Anchored Elo (`Old Hard TD = 1500.0`) | 95% CI |
+|---|---|---|---:|---:|
+| **Expert TD AI** | `td_expert` *(alias `td_full`)* | Full TD AI (`td_full`) | **1632.8** | `± 13.7` |
+| **Hard TD AI** | `td_hard` | Hard TD AI (`td_hard`) | **1512.4** | `± 11.8` |
+| *Old Hard TD (`f8ef817`)* | — | *Old Hard TD* | **1500.0** | *anchor* |
+| **Medium TD AI (New)** | `td_medium` | *(New intermediate tier)* | **1326.8** | `± 26.2` |
+| **Heuristic** | `heuristic` | Heuristic | **1011.2** | `± 22.5` |
+| **Easy TD AI** | `td_easy` | Medium TD AI (`td_medium`) | **922.5** | `± 24.9` |
+| **Very Easy TD AI** | `td_very_easy` | Easy TD AI (`td_easy`) | **757.7** | `± 26.5` |
+
+### New `Medium TD AI` (`td_medium`) Benchmark Results (`1,260` `1v1` Games)
+* **Gauntlet (`seed=112010`, `14` workers, `400` games/pair = `1,200` games):**
+  * `Medium TD AI` vs `Easy TD AI` (`922.5` Elo): **`383W-17L-0D` (`95.8% ± 2.0%`)**, Avg `41.5t`
+  * `Medium TD AI` vs `Heuristic` (`1011.2` Elo): **`317W-83L-0D` (`79.3% ± 4.0%`)**, Avg `43.2t`
+  * `Medium TD AI` vs `Hard TD AI` (`1512.4` Elo): **`109W-291L-0D` (`27.3% ± 4.4%`)**, Avg `40.1t`
+* **Cross-Commit Anchor Duel (`seed=112020`, `60` paired games vs `Old Hard TD` @ `f8ef817` = `1500.0`):**
+  * `Medium TD AI` vs `Old Hard TD` (`f8ef817`): **`18W-42L-0D` (`30.0% ± 11.6%`)**, Avg `39.7t`
+* **Bradley-Terry MLE Elo (`1,260` games against fixed anchors):** **`1326.8 (± 26.2)`**
 
 ---
 

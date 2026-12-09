@@ -238,7 +238,7 @@ export function formatSpecialAwardCardName(
 
 export function groupLogEntries(
   log: ReadonlyArray<ActionLogEntry>,
-  directionOrNewestFirst: boolean | ChronicleDirection = 'reverse',
+  directionOrNewestFirst: boolean | ChronicleDirection = 'turns_up_actions_down',
   options?: { useFullChronicle?: boolean; viewerId?: string }
 ): TurnLogGroup[] {
   const direction: ChronicleDirection =
@@ -286,7 +286,7 @@ export function groupLogEntries(
       const rawSubs = byParent.get(entry.id) ?? [];
       const groupedItem: GroupedLogItem = {
         entry,
-        subEntries: actionsNewestTop ? [...rawSubs].reverse() : [...rawSubs],
+        subEntries: [...rawSubs],
       };
       const last = playerGroups[playerGroups.length - 1];
       if (last && last.actorId === entry.actorId) {

@@ -568,9 +568,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       </div>
                     </div>
 
-                    {/* All 5 AI options permanently shown below; greyed out if Human or missing TD weights */}
+                    {/* All 6 AI options permanently shown below; greyed out if Human or missing TD weights */}
                     <div
-                      className="grid grid-cols-3 sm:grid-cols-5 gap-1 pt-1 border-t border-t-border/10"
+                      className="grid grid-cols-3 gap-1 pt-1 border-t border-t-border/10"
                       role="group"
                       aria-label={`${getSeatLabel(idx)} AI Difficulty`}
                     >

@@ -16,7 +16,13 @@ import type { AIBackend, AIDecisionTrace, GameVariant, PlayerView, TurnAction } 
 const TD_WEIGHTS_STORAGE_KEY = 'innovation_4e_td_weights_v1';
 const ALL_VARIANTS: readonly GameVariant[] = ['1v1', '1v1v1', '2v2'];
 
-export type CanonicalAIBackend = 'heuristic' | 'td_easy' | 'td_medium' | 'td_hard' | 'td_full';
+export type CanonicalAIBackend =
+  | 'heuristic'
+  | 'td_very_easy'
+  | 'td_easy'
+  | 'td_medium'
+  | 'td_hard'
+  | 'td_expert';
 
 export interface AIDifficultyProfile {
   id: CanonicalAIBackend;
@@ -36,12 +42,12 @@ export const AI_DIFFICULTY_PROFILES: ReadonlyArray<AIDifficultyProfile> = [
     isTD: false,
     canLookAhead: true,
     description:
-      'Rule-based tactical evaluation with 1-action opponent lookahead and no neural network weights. Sits between Medium TD and Hard TD in strength.',
+      'Rule-based tactical evaluation with 1-action opponent lookahead and no neural network weights. Sits between Easy TD and Medium TD in strength.',
   },
   {
-    id: 'td_easy',
-    label: 'Easy TD AI',
-    shortLabel: 'Easy TD',
+    id: 'td_very_easy',
+    label: 'Very Easy TD AI',
+    shortLabel: 'Very Easy TD',
     isTD: true,
     canLookAhead: false,
     description:
@@ -61,9 +67,9 @@ export const AI_DIFFICULTY_PROFILES: ReadonlyArray<AIDifficultyProfile> = [
     },
   },
   {
-    id: 'td_medium',
-    label: 'Medium TD AI',
-    shortLabel: 'Med TD',
+    id: 'td_easy',
+    label: 'Easy TD AI',
+    shortLabel: 'Easy TD',
     isTD: true,
     canLookAhead: false,
     description:
@@ -75,6 +81,28 @@ export const AI_DIFFICULTY_PROFILES: ReadonlyArray<AIDifficultyProfile> = [
       enableLookahead: false,
       temperature: 1.05,
       promptTemperature: 0.25,
+      epsilon: 0,
+      preserveImmediateWin: true,
+      action2BeamWidth: 0,
+      oppReplySamples: 1,
+      enableOppTwoAction: false,
+    },
+  },
+  {
+    id: 'td_medium',
+    label: 'Medium TD AI',
+    shortLabel: 'Med TD',
+    isTD: true,
+    canLookAhead: true,
+    description:
+      'Neural network AI combining Easy and Hard tiers: balanced softmax variance, 1-action opponent reply, and fast Action-2 combo lookahead.',
+    plannerOptions: {
+      drawSamples: 3,
+      dogmaSamples: 2,
+      enableOpponentReply: true,
+      enableLookahead: true,
+      temperature: 0.22,
+      promptTemperature: 0.05,
       epsilon: 0,
       preserveImmediateWin: true,
       action2BeamWidth: 0,
@@ -105,9 +133,9 @@ export const AI_DIFFICULTY_PROFILES: ReadonlyArray<AIDifficultyProfile> = [
     },
   },
   {
-    id: 'td_full',
-    label: 'Full TD AI',
-    shortLabel: 'Full TD',
+    id: 'td_expert',
+    label: 'Expert TD AI',
+    shortLabel: 'Expert TD',
     isTD: true,
     canLookAhead: true,
     description:
@@ -139,13 +167,14 @@ const PROFILE_BY_ID = new Map<CanonicalAIBackend, AIDifficultyProfile>(
 );
 
 export function normalizeAIBackend(backend?: AIBackend): CanonicalAIBackend {
-  if (backend === 'td') return 'td_full';
+  if (backend === 'td' || backend === 'td_full') return 'td_expert';
   if (
     backend === 'heuristic' ||
+    backend === 'td_very_easy' ||
     backend === 'td_easy' ||
     backend === 'td_medium' ||
     backend === 'td_hard' ||
-    backend === 'td_full'
+    backend === 'td_expert'
   ) {
     return backend;
   }

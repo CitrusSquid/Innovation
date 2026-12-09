@@ -3,17 +3,21 @@ import { normalizeAIBackend, type CanonicalAIBackend } from './tdWeights';
 import type { AIBackend } from './types';
 
 type BotNamesConfigShape = Partial<Record<CanonicalAIBackend, unknown>> & {
+  expert?: unknown;
   full?: unknown;
+  td_full?: unknown;
   hard?: unknown;
   medium?: unknown;
   easy?: unknown;
+  very_easy?: unknown;
 };
 
 const FALLBACK_NAMES: Record<CanonicalAIBackend, readonly string[]> = {
-  td_full: ['Archivist', 'Oracle', 'Sovereign', 'Architect', 'Visionary', 'Grandmaster', 'Luminary'],
+  td_expert: ['Archivist', 'Oracle', 'Sovereign', 'Architect', 'Visionary', 'Grandmaster', 'Luminary'],
   td_hard: ['Strategist', 'Chancellor', 'Tactician', 'Magistrate', 'Alchemist', 'Cartographer', 'Consul', 'Regent'],
-  td_medium: ['Curator', 'Scribe', 'Artisan', 'Merchant', 'Steward', 'Chronicler', 'Surveyor', 'Envoy'],
-  td_easy: ['Apprentice', 'Novice', 'Tinker', 'Acolyte', 'Squire', 'Student', 'Initiate', 'Peddler'],
+  td_medium: ['Scholar', 'Warden', 'Marshal', 'Governor', 'Artificer', 'Navigator', 'Herald', 'Treasurer'],
+  td_easy: ['Curator', 'Scribe', 'Artisan', 'Merchant', 'Steward', 'Chronicler', 'Surveyor', 'Envoy'],
+  td_very_easy: ['Apprentice', 'Novice', 'Tinker', 'Acolyte', 'Squire', 'Student', 'Initiate', 'Peddler'],
   heuristic: ['Automaton', 'Clockwork', 'Abacus', 'Relic', 'Pendulum', 'Sundial'],
 };
 
@@ -35,10 +39,11 @@ function sanitizeNameList(raw: unknown, fallback: readonly string[]): string[] {
 
 function buildBotNamePools(config: BotNamesConfigShape): Record<CanonicalAIBackend, readonly string[]> {
   return {
-    td_full: sanitizeNameList(config.td_full ?? config.full, FALLBACK_NAMES.td_full),
+    td_expert: sanitizeNameList(config.td_expert ?? config.expert ?? config.td_full ?? config.full, FALLBACK_NAMES.td_expert),
     td_hard: sanitizeNameList(config.td_hard ?? config.hard, FALLBACK_NAMES.td_hard),
     td_medium: sanitizeNameList(config.td_medium ?? config.medium, FALLBACK_NAMES.td_medium),
     td_easy: sanitizeNameList(config.td_easy ?? config.easy, FALLBACK_NAMES.td_easy),
+    td_very_easy: sanitizeNameList(config.td_very_easy ?? config.very_easy, FALLBACK_NAMES.td_very_easy),
     heuristic: sanitizeNameList(config.heuristic, FALLBACK_NAMES.heuristic),
   };
 }

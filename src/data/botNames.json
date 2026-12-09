@@ -1,5 +1,5 @@
 {
-  "td_full": [
+  "td_expert": [
     "Archivist",
     "Oracle",
     "Sovereign",
@@ -19,6 +19,16 @@
     "Regent"
   ],
   "td_medium": [
+    "Scholar",
+    "Warden",
+    "Marshal",
+    "Governor",
+    "Artificer",
+    "Navigator",
+    "Herald",
+    "Treasurer"
+  ],
+  "td_easy": [
     "Curator",
     "Scribe",
     "Artisan",
@@ -28,7 +38,7 @@
     "Surveyor",
     "Envoy"
   ],
-  "td_easy": [
+  "td_very_easy": [
     "Apprentice",
     "Novice",
     "Tinker",

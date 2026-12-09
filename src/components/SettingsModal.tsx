@@ -470,8 +470,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 value={settings.chronicleDirection}
                 wideButtons
                 options={[
-                  { value: 'chronological', label: 'Chronological' },
-                  { value: 'reverse', label: 'Reverse' },
+                  { value: 'chronological', label: 'Down' },
+                  { value: 'reverse', label: 'Up' },
                   { value: 'turns_up_actions_down', label: 'Inverse' },
                 ]}
                 onChange={(next) => onUpdateSettings({ chronicleDirection: next })}
