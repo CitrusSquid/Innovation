@@ -84,6 +84,7 @@ export interface RunBenchmarkMatchOptions {
   modelOverride?: TDFunnelModel;
   modelOverridesBySeat?: Array<TDFunnelModel | undefined>;
   captureFinalState?: boolean;
+  onTurnProgress?: (turnNumber: number) => void;
 }
 
 function makeSeededRng(seed: number): () => number {
@@ -127,9 +128,18 @@ export function formatVictoryDetailLabel(
   return card ? `${base} (${card})` : base;
 }
 
-export function runHeadlessBenchmarkMatch(
-  opts: RunBenchmarkMatchOptions
-): BenchmarkMatchResult {
+interface BenchmarkMatchContext {
+  opts: RunBenchmarkMatchOptions;
+  seed: number;
+  maxTurns: number;
+  normalizedBackends: CanonicalAIBackend[];
+  state: GameState;
+  featBuf: Float32Array;
+  ws: ReturnType<typeof createForwardWorkspace>;
+  rng: () => number;
+}
+
+function initBenchmarkMatchContext(opts: RunBenchmarkMatchOptions): BenchmarkMatchContext {
   const seatCount = opts.variant === '1v1' ? 2 : opts.variant === '1v1v1' ? 3 : 4;
   const seed = opts.seed !== undefined ? ((opts.seed >>> 0) || 1) : generateRandomSeed();
   const maxTurns = opts.maxTurns ?? 450;
@@ -137,7 +147,7 @@ export function runHeadlessBenchmarkMatch(
     .slice(0, seatCount)
     .map((b) => normalizeAIBackend(b));
 
-  let state: GameState = createGame({
+  const state: GameState = createGame({
     variant: opts.variant,
     controlMode: 'vs_ai',
     playerNames: opts.playerNames.slice(0, seatCount),
@@ -148,30 +158,39 @@ export function runHeadlessBenchmarkMatch(
   });
 
   const inputSize = getTDInputSize(opts.variant);
-  const featBuf = new Float32Array(inputSize);
-  const ws = createForwardWorkspace(opts.variant === '1v1v1' ? 3 : 2, inputSize);
-  const rng = makeSeededRng(seed + 7919);
+  return {
+    opts,
+    seed,
+    maxTurns,
+    normalizedBackends,
+    state,
+    featBuf: new Float32Array(inputSize),
+    ws: createForwardWorkspace(opts.variant === '1v1v1' ? 3 : 2, inputSize),
+    rng: makeSeededRng(seed + 7919),
+  };
+}
 
-  let steps = 0;
-  while (state.phase !== 'gameover' && state.turnNumber <= maxTurns && steps < 4000) {
-    steps += 1;
-    const actorId =
-      state.pendingPrompts[0]?.playerId ?? state.players[state.currentPlayerIndex]?.id;
-    const actorIdx = state.players.findIndex((p) => p.id === actorId);
-    const actor = actorIdx >= 0 ? state.players[actorIdx] : undefined;
-    if (!actor) break;
-    const view = projectPlayerView(state, actor.id);
-    const seatModel = opts.modelOverridesBySeat?.[actorIdx] ?? opts.modelOverride;
-    const action = chooseActionForBackend(
-      view,
-      actor.aiBackend,
-      undefined,
-      { rng, featureBuf: featBuf, workspace: ws },
-      seatModel
-    );
-    state = applyAction(state, action, { mutateInPlace: true });
-  }
+function stepBenchmarkMatch(ctx: BenchmarkMatchContext): boolean {
+  const actorId =
+    ctx.state.pendingPrompts[0]?.playerId ?? ctx.state.players[ctx.state.currentPlayerIndex]?.id;
+  const actorIdx = ctx.state.players.findIndex((p) => p.id === actorId);
+  const actor = actorIdx >= 0 ? ctx.state.players[actorIdx] : undefined;
+  if (!actor) return false;
+  const view = projectPlayerView(ctx.state, actor.id);
+  const seatModel = ctx.opts.modelOverridesBySeat?.[actorIdx] ?? ctx.opts.modelOverride;
+  const action = chooseActionForBackend(
+    view,
+    actor.aiBackend,
+    undefined,
+    { rng: ctx.rng, featureBuf: ctx.featBuf, workspace: ctx.ws },
+    seatModel
+  );
+  ctx.state = applyAction(ctx.state, action, { mutateInPlace: true });
+  return true;
+}
 
+function finalizeBenchmarkMatchResult(ctx: BenchmarkMatchContext): BenchmarkMatchResult {
+  const { opts, seed, normalizedBackends, state } = ctx;
   const victory = state.victory;
   const winnerIds = victory ? victory.winnerPlayerIds : [];
   const winnerSet = new Set(winnerIds);
@@ -214,6 +233,48 @@ export function runHeadlessBenchmarkMatch(
     players,
     ...(opts.captureFinalState ? { finalState: state } : {}),
   };
+}
+
+export function runHeadlessBenchmarkMatch(
+  opts: RunBenchmarkMatchOptions
+): BenchmarkMatchResult {
+  const ctx = initBenchmarkMatchContext(opts);
+  let steps = 0;
+  let lastReportedTurn = -1;
+  while (ctx.state.phase !== 'gameover' && ctx.state.turnNumber <= ctx.maxTurns && steps < 4000) {
+    steps += 1;
+    if (!stepBenchmarkMatch(ctx)) break;
+    if (opts.onTurnProgress && ctx.state.turnNumber !== lastReportedTurn) {
+      lastReportedTurn = ctx.state.turnNumber;
+      opts.onTurnProgress(lastReportedTurn);
+    }
+  }
+  return finalizeBenchmarkMatchResult(ctx);
+}
+
+export async function runHeadlessBenchmarkMatchAsync(
+  opts: RunBenchmarkMatchOptions,
+  isCancelled?: () => boolean
+): Promise<BenchmarkMatchResult | null> {
+  const ctx = initBenchmarkMatchContext(opts);
+  let steps = 0;
+  let lastReportedTurn = -1;
+  let lastYieldAt = Date.now();
+  while (ctx.state.phase !== 'gameover' && ctx.state.turnNumber <= ctx.maxTurns && steps < 4000) {
+    if (isCancelled?.()) return null;
+    steps += 1;
+    if (!stepBenchmarkMatch(ctx)) break;
+    if (opts.onTurnProgress && ctx.state.turnNumber !== lastReportedTurn) {
+      lastReportedTurn = ctx.state.turnNumber;
+      opts.onTurnProgress(lastReportedTurn);
+    }
+    if (Date.now() - lastYieldAt >= 12) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      lastYieldAt = Date.now();
+    }
+  }
+  if (isCancelled?.()) return null;
+  return finalizeBenchmarkMatchResult(ctx);
 }
 
 export interface ArenaStats {

@@ -13,16 +13,17 @@ import {
   computeArenaStats,
   formatBenchmarkLogText,
   formatVictoryDetailLabel,
-  runHeadlessBenchmarkMatch,
   type BenchmarkMatchResult,
 } from '../engine/tdBenchmark';
 import {
   AI_DIFFICULTY_PROFILES,
   getAIDifficultyProfile,
+  getActiveTDModel,
   hasTrainedTDWeights,
   type CanonicalAIBackend,
 } from '../engine/tdWeights';
 import type { CardInstance, ColorStack, GameVariant } from '../engine/types';
+import { createArenaMatchRunner, type ArenaMatchRunner } from '../utils/aiWorkerClient';
 import { downloadTextFile } from '../utils/offlineExport';
 import { ColorStackView } from './CardView';
 import { COLOR_THEMES, ColorShapeMark, IconGlyph } from './IconGlyph';
@@ -58,6 +59,10 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
   >(['td_hard', 'td_hard', 'td_hard', 'td_hard']);
 
   const [isRunning, setIsRunning] = useState(false);
+  const [currentMatchProgress, setCurrentMatchProgress] = useState<{
+    match: number;
+    turn: number;
+  } | null>(null);
   const [showResultsScreen, setShowResultsScreen] = useState(false);
   const [wasCancelled, setWasCancelled] = useState(false);
   const [results, setResults] = useState<BenchmarkMatchResult[]>([]);
@@ -69,7 +74,7 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
   const [inspectedCard, setInspectedCard] = useState<CardInstance | null>(null);
 
   const cancelledRef = useRef(false);
-  const timerRef = useRef<number | null>(null);
+  const runnerRef = useRef<ArenaMatchRunner | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
 
   const tdWeightsAvailable = useMemo(
@@ -81,11 +86,12 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
   useEffect(() => {
     if (!open) {
       cancelledRef.current = true;
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
+      if (runnerRef.current) {
+        runnerRef.current.terminate();
+        runnerRef.current = null;
       }
       setIsRunning(false);
+      setCurrentMatchProgress(null);
       setCopiedLog(false);
       setLogNotice(null);
       setInspectedMatch(null);
@@ -97,8 +103,9 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
   useEffect(() => {
     return () => {
       cancelledRef.current = true;
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
+      if (runnerRef.current) {
+        runnerRef.current.terminate();
+        runnerRef.current = null;
       }
       if (noticeTimerRef.current !== null) {
         window.clearTimeout(noticeTimerRef.current);
@@ -136,58 +143,76 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
 
     const total = matchCount;
     const baseSeed = generateRandomSeed();
+    const modelOverride = tdWeightsAvailable ? getActiveTDModel(variant) : undefined;
+
+    if (runnerRef.current) {
+      runnerRef.current.terminate();
+      runnerRef.current = null;
+    }
+
+    const runner = createArenaMatchRunner();
+    runnerRef.current = runner;
 
     cancelledRef.current = false;
     setResults([]);
     setInspectedMatch(null);
     setWasCancelled(false);
     setRunningTargetCount(total);
+    setCurrentMatchProgress({ match: 1, turn: 0 });
     setShowResultsScreen(true);
     setIsRunning(true);
 
-    let index = 0;
-    const runNext = () => {
-      if (cancelledRef.current || index >= total) {
-        setIsRunning(false);
-        return;
+    void (async () => {
+      try {
+        for (let index = 0; index < total; index++) {
+          if (cancelledRef.current || runnerRef.current !== runner) break;
+          const matchNumber = index + 1;
+          setCurrentMatchProgress({ match: matchNumber, turn: 0 });
+          const matchRes = await runner.runMatch(
+            {
+              matchIndex: matchNumber,
+              variant,
+              playerNames: names,
+              playerAIBackends: backends,
+              seed: ((baseSeed + index * 101) >>> 0) || 1,
+              modelOverride,
+              captureFinalState: true,
+            },
+            (turn) => {
+              if (!cancelledRef.current && runnerRef.current === runner) {
+                setCurrentMatchProgress({ match: matchNumber, turn });
+              }
+            }
+          );
+          if (!matchRes || cancelledRef.current || runnerRef.current !== runner) break;
+          setResults((prev) => [...prev, matchRes]);
+        }
+      } finally {
+        if (runnerRef.current === runner) {
+          runner.terminate();
+          runnerRef.current = null;
+          setCurrentMatchProgress(null);
+          setIsRunning(false);
+        }
       }
-      const matchNumber = index + 1;
-      const matchRes = runHeadlessBenchmarkMatch({
-        matchIndex: matchNumber,
-        variant,
-        playerNames: names,
-        playerAIBackends: backends,
-        seed: ((baseSeed + index * 101) >>> 0) || 1,
-        captureFinalState: true,
-      });
-      if (cancelledRef.current) {
-        setIsRunning(false);
-        return;
-      }
-      setResults((prev) => [...prev, matchRes]);
-      index += 1;
-      if (index < total) {
-        timerRef.current = window.setTimeout(runNext, 12);
-      } else {
-        setIsRunning(false);
-      }
-    };
-
-    timerRef.current = window.setTimeout(runNext, 16);
+    })();
   };
 
   const handleCancelRun = () => {
     cancelledRef.current = true;
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
+    if (runnerRef.current) {
+      runnerRef.current.terminate();
+      runnerRef.current = null;
     }
+    setCurrentMatchProgress(null);
     setIsRunning(false);
     setWasCancelled(true);
   };
 
   const statusText = isRunning
-    ? `Running ${results.length}/${runningTargetCount}`
+    ? currentMatchProgress && currentMatchProgress.turn > 0
+      ? `Running ${results.length}/${runningTargetCount} (Match #${currentMatchProgress.match} · T${currentMatchProgress.turn})`
+      : `Running ${results.length}/${runningTargetCount}`
     : wasCancelled
     ? `Cancelled (${results.length}/${runningTargetCount})`
     : `Complete (${results.length}/${runningTargetCount})`;
@@ -785,7 +810,17 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
             <div className="flex-1 overflow-y-auto p-2.5 sm:p-3 space-y-1.5">
               {results.length === 0 ? (
                 <div className="py-10 text-center text-xs text-t-text-sub font-mono-num">
-                  Running match #1…
+                  {wasCancelled ? (
+                    'Benchmark cancelled before match #1 completed.'
+                  ) : (
+                    <>
+                      Running match #1
+                      {currentMatchProgress && currentMatchProgress.turn > 0
+                        ? ` · Turn ${currentMatchProgress.turn}`
+                        : ''}
+                      …
+                    </>
+                  )}
                 </div>
               ) : (
                 results.map((res) => (

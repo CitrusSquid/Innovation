@@ -14,7 +14,7 @@ import {
 import { applyColorSchemeToDocument } from './engine/themes';
 import { getHighestTopCardAge, getVisibleIconCounts } from './engine/splay';
 import { clearAutoMatch, clearUndoHistory, loadAutoMatch, loadUndoHistory, saveAutoMatch, saveUndoHistory } from './engine/storage';
-import { chooseActionForBackend } from './engine/tdWeights';
+import { chooseActionForBackendAsync } from './utils/aiWorkerClient';
 import { shouldInvalidateFairUndo } from './engine/undo';
 import {
   claimCompletedDogmaNoticeGroups,
@@ -939,55 +939,62 @@ export function App() {
       return;
     }
 
+    let cancelled = false;
     const timer = window.setTimeout(() => {
-      const promptPlayerId = gameState.pendingPrompts[0]?.playerId;
-      const actorId = promptPlayerId ?? gameState.players[gameState.currentPlayerIndex]?.id;
-      const actor = gameState.players.find((p) => p.id === actorId);
-      if (!actor || !actor.isAI) return;
+      void (async () => {
+        const promptPlayerId = gameState.pendingPrompts[0]?.playerId;
+        const actorId = promptPlayerId ?? gameState.players[gameState.currentPlayerIndex]?.id;
+        const actor = gameState.players.find((p) => p.id === actorId);
+        if (!actor || !actor.isAI) return;
 
-      const safeView = projectPlayerView(gameState, actor.id);
-      const trace: AIDecisionTrace | undefined =
-        settings.debugUnlocked && settings.debugShowAiDecisions
-          ? {
-              id: '',
-              turn: gameState.turnNumber,
-              actorId: actor.id,
-              actorName: actor.name,
-              actionLabel: '',
-              situationSummary: '',
-              chosenLabel: '',
-              candidates: [],
-            }
-          : undefined;
+        const safeView = projectPlayerView(gameState, actor.id);
+        const trace: AIDecisionTrace | undefined =
+          settings.debugUnlocked && settings.debugShowAiDecisions
+            ? {
+                id: '',
+                turn: gameState.turnNumber,
+                actorId: actor.id,
+                actorName: actor.name,
+                actionLabel: '',
+                situationSummary: '',
+                chosenLabel: '',
+                candidates: [],
+              }
+            : undefined;
 
-      const aiAction = chooseActionForBackend(safeView, actor.aiBackend, trace);
-      const nextState = applyAction(gameState, aiAction);
+        const aiAction = await chooseActionForBackendAsync(safeView, actor.aiBackend, trace);
+        if (cancelled) return;
+        const nextState = applyAction(gameState, aiAction);
 
-      const nextTraces = trace ? [...aiTracesRef.current.slice(-49), trace] : aiTracesRef.current;
-      aiTracesByStateRef.current.set(nextState, nextTraces);
-      if (trace) {
-        setAiTraces(nextTraces);
-      }
-
-      deliverActionPopups(gameState, nextState, actor.id, aiAction);
-
-      const mode = gameState.undoMode ?? 'off';
-      if (mode === 'fair') {
-        persistUndoHistory(nextState, [], []);
-      } else if (mode === 'full') {
-        if (isAllAI) {
-          persistUndoHistory(nextState, [...undoStackRef.current.slice(-49), gameState], []);
-        } else {
-          persistUndoHistory(nextState, undoStackRef.current, []);
+        const nextTraces = trace ? [...aiTracesRef.current.slice(-49), trace] : aiTracesRef.current;
+        aiTracesByStateRef.current.set(nextState, nextTraces);
+        if (trace) {
+          setAiTraces(nextTraces);
         }
-      }
 
-      saveAutoMatch(nextState);
-      setAutoSavedGame(nextState);
-      setGameState(nextState);
+        deliverActionPopups(gameState, nextState, actor.id, aiAction);
+
+        const mode = gameState.undoMode ?? 'off';
+        if (mode === 'fair') {
+          persistUndoHistory(nextState, [], []);
+        } else if (mode === 'full') {
+          if (isAllAI) {
+            persistUndoHistory(nextState, [...undoStackRef.current.slice(-49), gameState], []);
+          } else {
+            persistUndoHistory(nextState, undoStackRef.current, []);
+          }
+        }
+
+        saveAutoMatch(nextState);
+        setAutoSavedGame(nextState);
+        setGameState(nextState);
+      })();
     }, 420);
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [
     gameState,
     activeActor,
