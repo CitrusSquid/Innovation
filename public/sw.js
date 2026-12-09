@@ -1,4 +1,4 @@
-const CACHE_NAME = 'innovation-4e-v1.11.4';
+const CACHE_NAME = 'innovation-4e-v1.11.6';
 const PRECACHE_URLS = [
   './',
   './index.html',
