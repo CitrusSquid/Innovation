@@ -2338,14 +2338,18 @@ export const AboutModal: React.FC<{
                 </h3>
                 <p className="text-xs text-t-text-soft leading-relaxed">
                   The neural TD(λ) AI uses a 2-layer funnel network (855→192→80→2 in 1v1,
-                  1,028→192→80→3 in 3p FFA, and 1,221→256→80→2 in 2v2). It has access to no hidden
-                  information. Each mode was warmstarted on 2,000 Heuristic games and then trained
-                  across 30,000 self play games (λ = 0.7, γ = 0.995, cosine LR, fresh-target
-                  trajectory replay, and late-stage head-to-head Champion Gating) with 200 paired
-                  Arena games vs. Heuristic. At full strength, it searches up to 4 action-plies: a
-                  5-candidate Action-2 beam search (2-turn Action-1 → Action-2 combos with 3-draw
+                  1,028→192→80→3 in 3p FFA, and 1,221→256→80→2 in 2v2) with zero hidden
+                  information. Each mode was warmstarted on 2,000 Heuristic games and trained
+                  across 30,000 self-play games (λ = 0.7, γ = 0.995, cosine LR, fresh-target
+                  trajectory replay, and Champion Gating). Five TD tiers scale search depth and
+                  sampling from the same network (1v1 Elo anchored at Old Hard TD = 1,500): Very
+                  Easy (~758) and Easy (~923) use 1-ply softmax evaluation; Medium (~1,327)
+                  bridges Easy and Hard with 3 draw samples, 2 dogma worlds, 1-action opponent
+                  reply, and fast Action-2 combo checks; Hard (~1,512) adds 2-candidate Action-2
+                  beam search (up to 3 action-plies); and Expert (~1,633) runs full greedy
+                  Expectiminimax up to 4 action-plies with a 5-candidate Action-2 beam (3-draw
                   branching), full Dogma prompt continuation, and 4-world 2-action opponent
-                  counter-play + parallel 2nd-opponent threat check in multiplayer.
+                  counter-play plus Max^n multiplayer threat checks.
                 </p>
                 {onOpenBenchmark && (
                   <button

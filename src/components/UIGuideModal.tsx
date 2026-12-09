@@ -205,9 +205,9 @@ const GuideIconStrip: React.FC<GuideIconStripProps> = ({
       const numClass = isCompared
         ? ''
         : isSoleLeader
-        ? 'text-t-highlight font-bold'
+        ? 'text-[#f6c945] font-bold'
         : isTiedLeader
-        ? 'text-t-accent font-semibold'
+        ? 'text-[#c88a1e] font-semibold'
         : value > 0
         ? 'text-t-text-soft/90'
         : 'text-t-text-faint';

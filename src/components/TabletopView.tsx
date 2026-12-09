@@ -285,7 +285,7 @@ function getIconLeaderColorClass(
   const countAtMax = activePlayers.filter((p) => p.visibleIcons[icon] === maxVal).length;
   const mine = activePlayers.find((p) => p.id === playerId)?.visibleIcons[icon] ?? 0;
   if (mine === maxVal) {
-    return countAtMax === 1 ? 'text-t-highlight font-bold' : 'text-t-accent font-semibold';
+    return countAtMax === 1 ? 'text-[#f6c945] font-bold' : 'text-[#c88a1e] font-semibold';
   }
   return 'text-t-text';
 }

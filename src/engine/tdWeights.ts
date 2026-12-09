@@ -42,7 +42,7 @@ export const AI_DIFFICULTY_PROFILES: ReadonlyArray<AIDifficultyProfile> = [
     isTD: false,
     canLookAhead: true,
     description:
-      'Rule-based tactical evaluation with 1-action opponent lookahead and no neural network weights. Sits between Easy TD and Medium TD in strength.',
+      'Rule-based tactical evaluation with 1-action opponent lookahead and no neural network weights (~1,011 Elo). Sits between Easy TD and Medium TD in strength.',
   },
   {
     id: 'td_very_easy',
@@ -51,7 +51,7 @@ export const AI_DIFFICULTY_PROFILES: ReadonlyArray<AIDifficultyProfile> = [
     isTD: true,
     canLookAhead: false,
     description:
-      'Neural network AI with 1-ply evaluation, high softmax variance, and 4% random exploration; no Action-2 beam or opponent reply lookahead.',
+      'Neural network AI with 1-ply evaluation, high softmax variance, and 4% random exploration (~758 Elo); no Action-2 beam or opponent reply lookahead.',
     plannerOptions: {
       drawSamples: 1,
       dogmaSamples: 1,
@@ -73,7 +73,7 @@ export const AI_DIFFICULTY_PROFILES: ReadonlyArray<AIDifficultyProfile> = [
     isTD: true,
     canLookAhead: false,
     description:
-      'Neural network AI with 1-ply evaluation, moderate softmax variance, and greedy immediate wins; no Action-2 beam or opponent reply lookahead.',
+      'Neural network AI with 1-ply evaluation, moderate softmax variance, and greedy immediate wins (~923 Elo); no Action-2 beam or opponent reply lookahead.',
     plannerOptions: {
       drawSamples: 2,
       dogmaSamples: 1,
@@ -95,7 +95,7 @@ export const AI_DIFFICULTY_PROFILES: ReadonlyArray<AIDifficultyProfile> = [
     isTD: true,
     canLookAhead: true,
     description:
-      'Neural network AI combining Easy and Hard tiers: balanced softmax variance, 1-action opponent reply, and fast Action-2 combo lookahead.',
+      'Neural network AI combining Easy and Hard tiers (~1,327 Elo): 3 draw samples, 2 dogma worlds, balanced softmax variance, 1-action opponent reply, and fast Action-2 combo lookahead.',
     plannerOptions: {
       drawSamples: 3,
       dogmaSamples: 2,
@@ -117,7 +117,7 @@ export const AI_DIFFICULTY_PROFILES: ReadonlyArray<AIDifficultyProfile> = [
     isTD: true,
     canLookAhead: true,
     description:
-      'Neural network AI with mild turn-level variance, greedy prompts, 2-candidate Action-2 beam search (up to 3 action-plies), and 1-action opponent reply.',
+      'Neural network AI with mild turn-level variance, greedy prompts, 2-candidate Action-2 beam search (up to 3 action-plies), and 1-action opponent reply (~1,512 Elo).',
     plannerOptions: {
       drawSamples: 4,
       dogmaSamples: 2,
@@ -139,7 +139,7 @@ export const AI_DIFFICULTY_PROFILES: ReadonlyArray<AIDifficultyProfile> = [
     isTD: true,
     canLookAhead: true,
     description:
-      'Maximum-strength greedy TD AI with 5-candidate Action-2 beam search (up to 4 action-plies), 3-draw Action-2 branching, 4-world 2-action opponent counter-play, and multiplayer 2nd-opponent threat checks.',
+      'Maximum-strength greedy TD AI with 5-candidate Action-2 beam search (up to 4 action-plies), 3-draw Action-2 branching, 4-world 2-action opponent counter-play, and Max^n multiplayer threat checks (~1,633 Elo).',
     plannerOptions: {
       drawSamples: 10,
       dogmaSamples: 5,

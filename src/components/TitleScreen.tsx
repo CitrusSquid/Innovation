@@ -362,6 +362,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             {showDifficultyInfo && (
               <div className="rounded-lg border border-t-accent/45 bg-t-table p-3 text-xs space-y-1.5">
                 <div className="font-semibold text-t-highlight">AI Difficulty Details</div>
+                <p className="leading-snug text-t-text-sub">
+                  All AIs play with zero hidden information. TD tiers share the same TD(λ)
+                  neural network and scale in search depth and determinism (Elo anchored at Old
+                  Hard TD = 1,500):
+                </p>
                 {AI_DIFFICULTY_PROFILES.map((prof) => (
                   <div key={prof.id} className="leading-snug text-t-text-muted">
                     <strong className="text-t-text">{prof.label}:</strong> {prof.description}
