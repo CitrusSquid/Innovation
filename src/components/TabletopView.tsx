@@ -33,6 +33,7 @@ import {
   getSwipeModeOtherPlayers,
   groupLogEntries,
 } from '../engine/uiHelpers';
+import { useBackHandler } from '../contexts/BackNavigationContext';
 import { FormattedIconText, useIconNaming } from '../contexts/IconNamingContext';
 import type {
   AIDecisionTrace,
@@ -732,6 +733,26 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     const top = cards.length > 0 ? cards[cards.length - 1] : null;
     return top !== null && top.abilities.length > 0;
   });
+
+  useBackHandler(
+    actionMode !== 'none',
+    () => {
+      setActionMode('none');
+      setHoveredDogmaColor(null);
+    },
+    10
+  );
+  useBackHandler(setupMeldMode, () => setSetupMeldMode(false), 10);
+  useBackHandler(pendingMobileConfirm !== null, () => setPendingMobileConfirm(null), 12);
+  useBackHandler(pileSummary !== null, () => setPileSummary(null), 20);
+  useBackHandler(achievementsWonTarget !== null, () => setAchievementsWonTarget(null), 20);
+  useBackHandler(showJunkModal, () => setShowJunkModal(false), 20);
+  useBackHandler(showSpecialModal, () => setShowSpecialModal(false), 20);
+  useBackHandler(
+    showAchievePicker && canActOnTurn && eligibleAchieveAges.length > 0,
+    () => setShowAchievePicker(false),
+    20
+  );
 
   const handleMeldButtonPress = () => {
     if (!canActOnTurn || view.viewer.hand.length === 0) return;

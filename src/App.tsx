@@ -30,6 +30,7 @@ import {
   type PendingDogmaNoticeTracker,
   type SequentialPopupEvent,
 } from './engine/uiHelpers';
+import { BackNavigationProvider, useBackHandler } from './contexts/BackNavigationContext';
 import { IconNamingProvider } from './contexts/IconNamingContext';
 import { downloadTextFile } from './utils/offlineExport';
 import type {
@@ -304,7 +305,7 @@ function isMultiHumanState(state: GameState | null): boolean {
   return Boolean(state && state.players.filter((p) => !p.isAI).length > 1);
 }
 
-export function App() {
+function AppContent() {
   useDragScroll();
 
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
@@ -1340,6 +1341,8 @@ export function App() {
   const activePopup = popupQueue[0] ?? null;
   const visiblePopup = curtainContext.needsCurtain ? null : activePopup;
 
+  useBackHandler(visiblePopup !== null, dismissActivePopup, 40);
+
   return (
     <IconNamingProvider iconNamesMode={settings.iconNamesMode}>
       {!gameState || !playerView ? (
@@ -1616,6 +1619,14 @@ export function App() {
         </div>
       )}
     </IconNamingProvider>
+  );
+}
+
+export function App() {
+  return (
+    <BackNavigationProvider>
+      <AppContent />
+    </BackNavigationProvider>
   );
 }
 

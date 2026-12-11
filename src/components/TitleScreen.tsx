@@ -22,6 +22,7 @@ import type {
   GameVariant,
   UndoMode,
 } from '../engine/types';
+import { useBackHandler } from '../contexts/BackNavigationContext';
 import { useLongPress } from '../hooks/useLongPress';
 import { usePwaInstall } from '../hooks/usePwaInstall';
 
@@ -69,6 +70,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const { isStandalone, installHint, triggerInstall, dismissHint } = usePwaInstall();
   const [showPlaySetup, setShowPlaySetup] = useState(false);
   const [showDifficultyInfo, setShowDifficultyInfo] = useState(false);
+
+  useBackHandler(showPlaySetup, () => setShowPlaySetup(false), 10);
   const [variant, setVariant] = useState<GameVariant>('1v1');
   const [initialSetup] = useState(() => loadLastMatchSetup());
   const [undoMode, setUndoMode] = useState<UndoMode>(() => initialSetup?.undoMode ?? 'off');

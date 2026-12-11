@@ -26,6 +26,7 @@ import {
   SPECIAL_ACHIEVEMENTS,
 } from '../engine/constants';
 import { getStackVisibleIcons } from '../engine/splay';
+import { useBackHandler } from '../contexts/BackNavigationContext';
 import { FormattedIconText } from '../contexts/IconNamingContext';
 import {
   clearAutoMatch,
@@ -224,6 +225,10 @@ export const DogmaPromptModal: React.FC<{
     setInspectedCard(null);
     cardTapRef.current = null;
   }, [prompt]);
+
+  const isPromptVisible = Boolean(prompt && prompt.kind !== 'setup_meld');
+  useBackHandler(isPromptVisible, () => onInspectBoard?.(), 20);
+  useBackHandler(isPromptVisible && confirmingSkip, () => setConfirmingSkip(false), 25);
 
   if (!prompt || prompt.kind === 'setup_meld') return null;
 
@@ -1205,10 +1210,22 @@ export const CardInspectorModal: React.FC<{
   onDogma?: () => void;
   onMeld?: () => void;
   meldLabel?: string;
+  backPriority?: number;
   onClose: () => void;
-}> = ({ card, stack, dogmaParticipants, onDogma, onMeld, meldLabel = 'Meld', onClose }) => {
+}> = ({
+  card,
+  stack,
+  dogmaParticipants,
+  onDogma,
+  onMeld,
+  meldLabel = 'Meld',
+  backPriority = 30,
+  onClose,
+}) => {
   const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
   const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
+
+  useBackHandler(Boolean(card || stack), onClose, backPriority);
 
   useEffect(() => {
     setFocusedCardId(null);
@@ -1403,6 +1420,7 @@ export const CardInspectorModal: React.FC<{
 };
 
 export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  useBackHandler(true, onClose, 50);
   return (
   <div
     className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-black/75 p-0 sm:p-4"
@@ -1576,6 +1594,8 @@ export const SaveLoadModal: React.FC<{
   const [feedback, setFeedback] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const storageAvailable = useMemo(() => isLocalStorageAvailable(), []);
+
+  useBackHandler(true, onClose, 50);
 
   const handleSaveSlot = () => {
     if (!currentState) return;
@@ -1890,6 +1910,8 @@ export const CardBrowserModal: React.FC<{ onClose: () => void }> = ({ onClose })
   const [search, setSearch] = useState('');
   const [inspectedCard, setInspectedCard] = useState<CardInstance | null>(null);
 
+  useBackHandler(true, onClose, 50);
+
   const cardInstances = useMemo(
     () => BASE_CARD_DATABASE.map((def) => instantiateCard(def)),
     []
@@ -2059,7 +2081,11 @@ export const CardBrowserModal: React.FC<{ onClose: () => void }> = ({ onClose })
       </div>
 
       {inspectedCard && (
-        <CardInspectorModal card={inspectedCard} onClose={() => setInspectedCard(null)} />
+        <CardInspectorModal
+          card={inspectedCard}
+          backPriority={70}
+          onClose={() => setInspectedCard(null)}
+        />
       )}
     </>
   );
@@ -2218,6 +2244,9 @@ export const AboutModal: React.FC<{
   useEffect(() => {
     setSubView(initialSubView);
   }, [initialSubView]);
+
+  useBackHandler(true, onClose, 50);
+  useBackHandler(subView !== 'main', () => setSubView('main'), 60);
 
   const handleWeightFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
@@ -3134,6 +3163,7 @@ export const AllAISetupModal: React.FC<{
   onConfirmStart,
   onCancel,
 }) => {
+  useBackHandler(open, onCancel, 50);
   if (!open) return null;
 
   return (

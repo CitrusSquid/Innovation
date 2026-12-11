@@ -28,6 +28,7 @@ import { downloadTextFile } from '../utils/offlineExport';
 import { ColorStackView } from './CardView';
 import { COLOR_THEMES, ColorShapeMark, IconGlyph } from './IconGlyph';
 import { CardInspectorModal } from './Modals';
+import { useBackHandler } from '../contexts/BackNavigationContext';
 import { useIconNaming } from '../contexts/IconNamingContext';
 
 interface BenchmarkModalProps {
@@ -120,6 +121,38 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
     [results, activeSeatCount, variant]
   );
 
+  const handleCancelRun = () => {
+    cancelledRef.current = true;
+    if (runnerRef.current) {
+      runnerRef.current.terminate();
+      runnerRef.current = null;
+    }
+    setCurrentMatchProgress(null);
+    setIsRunning(false);
+    setWasCancelled(true);
+  };
+
+  useBackHandler(open, onClose, 50);
+  useBackHandler(
+    open && showResultsScreen,
+    () => {
+      if (isRunning) handleCancelRun();
+      setShowResultsScreen(false);
+      setCopiedLog(false);
+      setLogNotice(null);
+    },
+    60
+  );
+  useBackHandler(
+    open && showResultsScreen && inspectedMatch !== null,
+    () => {
+      setInspectedMatch(null);
+      setInspectedStack(null);
+      setInspectedCard(null);
+    },
+    70
+  );
+
   if (!open) return null;
 
   const getSeatLabel = (idx: number) => {
@@ -196,17 +229,6 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
         }
       }
     })();
-  };
-
-  const handleCancelRun = () => {
-    cancelledRef.current = true;
-    if (runnerRef.current) {
-      runnerRef.current.terminate();
-      runnerRef.current = null;
-    }
-    setCurrentMatchProgress(null);
-    setIsRunning(false);
-    setWasCancelled(true);
   };
 
   const statusText = isRunning
@@ -904,6 +926,7 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
       <CardInspectorModal
         stack={inspectedStack}
         card={inspectedCard}
+        backPriority={80}
         onClose={() => {
           setInspectedStack(null);
           setInspectedCard(null);

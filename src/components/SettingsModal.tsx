@@ -21,6 +21,7 @@ import type {
 } from '../engine/settings';
 import { COLOR_SCHEME_OPTIONS, getColorSchemeOption } from '../engine/themes';
 import type { Age, GameState } from '../engine/types';
+import { useBackHandler } from '../contexts/BackNavigationContext';
 import { usePwaInstall } from '../hooks/usePwaInstall';
 import { ColorShapeMark } from './IconGlyph';
 import { OfflineExportButton } from './OfflineExportButton';
@@ -245,10 +246,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     });
   }, [cardLocations, cardAgeFilter, cardSearch]);
 
-  if (!open) return null;
-
   const inActiveMatch = Boolean(currentState && currentState.phase !== 'gameover' && viewerId);
   const activeScheme = getColorSchemeOption(settings.colorScheme);
+
+  useBackHandler(open, onClose, 50);
+  useBackHandler(open && showColorSchemeMenu, () => setShowColorSchemeMenu(false), 60);
+  useBackHandler(
+    open && settings.debugUnlocked && showTakeCardPicker && inActiveMatch && Boolean(onDebugTakeCard),
+    () => setShowTakeCardPicker(false),
+    60
+  );
+
+  if (!open) return null;
 
   return (
     <>

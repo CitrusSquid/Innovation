@@ -22,6 +22,7 @@ import type {
 import { BASE_CARD_DATABASE, instantiateCard } from '../data/cards/catalog';
 import { CardTile, ColorStackView } from './CardView';
 import { IconGlyph } from './IconGlyph';
+import { useBackHandler } from '../contexts/BackNavigationContext';
 import { FormattedIconText } from '../contexts/IconNamingContext';
 
 interface UIGuideModalProps {
@@ -308,6 +309,7 @@ const ScaledPreviewFrame: React.FC<ScaledPreviewFrameProps> = ({
 };
 
 export const UIGuideModal: React.FC<UIGuideModalProps> = ({ layoutMode = 'auto', onClose }) => {
+  useBackHandler(true, onClose, 50);
   const [mode, setMode] = useState<'desktop' | 'mobile'>(() => {
     if (typeof window === 'undefined') return 'desktop';
     return computeIsHorizontalView(layoutMode, window.innerWidth, window.innerHeight)

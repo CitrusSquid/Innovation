@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Award, Eye, Search, TrendingUp } from 'lucide-react';
 import type { MatchChronologyEvent } from '../engine/types';
+import { useBackHandler } from '../contexts/BackNavigationContext';
 import { FormattedIconText } from '../contexts/IconNamingContext';
 
 export const PrivacyCurtain: React.FC<{
@@ -9,7 +10,11 @@ export const PrivacyCurtain: React.FC<{
   teamLabel?: string;
   detailLabel?: string;
   onReveal: () => void;
-}> = ({ playerName, phaseLabel, teamLabel, detailLabel, onReveal }) => (
+}> = ({ playerName, phaseLabel, teamLabel, detailLabel, onReveal }) => {
+  // Block lower board layers from reacting to Back while hiding another player's hand.
+  useBackHandler(true, () => {}, 45);
+
+  return (
   <div
     className="fixed inset-0 z-[70] bg-t-table flex flex-col items-center justify-center p-6 text-center"
     role="dialog"
@@ -43,7 +48,8 @@ export const PrivacyCurtain: React.FC<{
       </button>
     </div>
   </div>
-);
+  );
+};
 
 export const VictoryModal: React.FC<{
   summary: string;
@@ -77,6 +83,9 @@ export const VictoryModal: React.FC<{
   onReturnTitle,
 }) => {
   const [showChronicle, setShowChronicle] = useState(false);
+
+  useBackHandler(Boolean(onInspectBoard), () => onInspectBoard?.(), 20);
+  useBackHandler(showChronicle, () => setShowChronicle(false), 25);
 
   return (
     <div
