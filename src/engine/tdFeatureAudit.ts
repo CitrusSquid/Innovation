@@ -70,7 +70,7 @@ function classifySlotStatus(nonZeroCount: number, min: number, max: number): Fea
 
 /**
  * Simulates games across the requested variants and records per-slot empirical
- * activation stats for every compact per-variant v4 TD input feature.
+ * activation stats for every compact per-variant v5 TD input feature.
  */
 export function auditTDFeatureUsage(opts: FeatureAuditOptions = {}): FeatureAuditSummary {
   const variants: GameVariant[] = opts.variants ?? ['1v1', '1v1v1', '2v2'];
@@ -217,7 +217,7 @@ export function auditTDFeatureUsage(opts: FeatureAuditOptions = {}): FeatureAudi
 }
 
 export function formatFeatureAuditReport(summary: FeatureAuditSummary): string {
-  const lines: string[] = ['=== TD Feature Usage Audit (Compact Per-Variant v4) ==='];
+  const lines: string[] = ['=== TD Feature Usage Audit (Compact Per-Variant v5) ==='];
 
   for (const vr of summary.perVariant) {
     lines.push('');

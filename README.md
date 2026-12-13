@@ -20,7 +20,7 @@ A fan-made digital adaptation of *Innovation* (4th Edition) by Carl Chudyk.
 
 - **Game Modes**: **1v1**, **3p FFA**, and **2v2** variants.
 - **Fair, Non-Cheating AI**: Both rule-based Heuristic and `TD(λ)` neural network AI tiers do not have access to hidden information.
-- The Full TD AI is the best AI model. Easy, medium, and hard all reduce its capacity to some extent by handicapping, choosing suboptimal moves, etc. Heuristic functions roughly at the level of a medium TD AI.
+- The **Expert TD AI** is the strongest model (Expectiminimax up to 4 action-plies with Max^n multiplayer checks). Very Easy, Easy, Medium, and Hard scale search depth and non-achievement temperature cleanly from ~755 to ~1,670 1v1 Elo, while Heuristic (~1,067 Elo) sits just below Easy TD.
 - **Local Pass-and-Play & AI vs AI**: Privacy curtain handoff for multi-human play and auto/manual spectator modes for AI-only matches.
 - **Offline**: Functions entirely offline as an all-in-one `.html` file or installed PWA. AI weights are bundled. Saves in `localStorage` or `.json` files.
 - **Mobile and Desktop**: Separate layouts for mobile (vertical) and widescreen desktop/tablet viewports.
@@ -42,4 +42,4 @@ npm run build    # Build PWA + single-file dist/index.html
 - New AI weights may be trained. See [TD_TRAINING_GUIDE.md](./TD_TRAINING_GUIDE.md) for more information.
 - Training is via the CLI (`npm run train:td`) or standalone `trainer.html` (`npm run train:gui`).
 - There is an inbuilt **AI Arena** under **About → AI**, where you can click on completed matches to visualize their final state.
-- Training a new AI model takes roughly an hour for 25k games on modern hardware and must be done for each game mode.
+- Training a new 50k TD model takes ~3.5–7.5 hours per variant on a modern multi-core CPU (`npm run train:td` with `--workers`) and must be done separately for each game mode (`1v1`, `1v1v1`, `2v2`).

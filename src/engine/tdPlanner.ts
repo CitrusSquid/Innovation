@@ -47,6 +47,8 @@ export interface TDPlannerOptions {
   epsilon?: number;
   /** Softmax temperature (> 0) for Boltzmann turn-action sampling */
   temperature?: number;
+  /** Softmax temperature (> 0) for 2-way Achieve vs non-Achieve class sampling at actionsRemaining === 1 */
+  achieveTemperature?: number;
   /** Softmax temperature (> 0) for Dogma prompt choices (defaults to `temperature`) */
   promptTemperature?: number;
   /** Greedily force immediate winning plays (`winProb >= 0.999`) regardless of temperature */
@@ -844,6 +846,7 @@ export function chooseTDActionWithModel(
   const enableOppReply = enableLookahead ? (options?.enableOpponentReply ?? true) : false;
   const epsilon = options?.epsilon ?? 0;
   const temperature = options?.temperature ?? 0;
+  const achieveTemperature = options?.achieveTemperature ?? temperature;
   const promptTemperature = options?.promptTemperature ?? temperature;
   const preserveImmediateWin = options?.preserveImmediateWin ?? true;
   const action2BeamWidth = enableLookahead ? (options?.action2BeamWidth ?? 0) : 0;
@@ -1358,7 +1361,7 @@ export function chooseTDActionWithModel(
     view.actionsRemaining >= 2 &&
     scored.length > 0
   ) {
-    const beamCandidates = scored
+    const eligibleForBeam = scored
       .filter(
         (entry) =>
           !entry.isPureNoOp &&
@@ -1367,8 +1370,14 @@ export function chooseTDActionWithModel(
           entry.postAction1State.pendingPrompts.length === 0 &&
           entry.postAction1State.players[entry.postAction1State.currentPlayerIndex]?.id === aiId
       )
-      .sort((a, b) => b.utility - a.utility)
-      .slice(0, action2BeamWidth);
+      .sort((a, b) => b.utility - a.utility);
+    const beamCandidates = eligibleForBeam.slice(0, action2BeamWidth);
+    if (!beamCandidates.some((e) => e.cand.type === 'achieve')) {
+      const bestAchieve = eligibleForBeam.find((e) => e.cand.type === 'achieve');
+      if (bestAchieve) {
+        beamCandidates.push(bestAchieve);
+      }
+    }
 
     for (const entry of beamCandidates) {
       const states1 =
@@ -1548,31 +1557,66 @@ export function chooseTDActionWithModel(
         }
       }
       chosen = bestWin.cand;
-    } else if (epsilon > 0 && rng() < epsilon) {
-      const explorePool = selectionPool.filter((s) => !s.isPureNoOp);
-      const pool = explorePool.length > 0 ? explorePool : selectionPool;
-      chosen = pool[Math.floor(rng() * pool.length)].cand;
-    } else if (temperature > 0 && selectionPool.length > 1) {
-      let maxU = -Infinity;
-      for (const s of selectionPool) if (s.utility > maxU) maxU = s.utility;
-      const weights = selectionPool.map((s) => Math.exp(((s.utility - maxU) * 10) / temperature));
-      const wSum = weights.reduce((a, b) => a + b, 0);
-      let r = rng() * wSum;
-      let picked = selectionPool[0].cand;
-      for (let i = 0; i < selectionPool.length; i++) {
-        r -= weights[i];
-        if (r <= 0) {
-          picked = selectionPool[i].cand;
-          break;
+    } else {
+      let activePool = selectionPool;
+      let allowEpsilon = true;
+      if (view.actionsRemaining === 1) {
+        const achieveCands = selectionPool.filter((s) => s.cand.type === 'achieve');
+        const nonAchieveCands = selectionPool.filter((s) => s.cand.type !== 'achieve');
+        if (achieveCands.length > 0 && nonAchieveCands.length > 0) {
+          let bestAch = achieveCands[0];
+          for (let i = 1; i < achieveCands.length; i++) {
+            if (achieveCands[i].utility > bestAch.utility) bestAch = achieveCands[i];
+          }
+          const nonAchieveNonNoOp = nonAchieveCands.filter((s) => !s.isPureNoOp);
+          const nonAchieveCompare =
+            nonAchieveNonNoOp.length > 0 ? nonAchieveNonNoOp : nonAchieveCands;
+          let bestNonAch = nonAchieveCompare[0];
+          for (let i = 1; i < nonAchieveCompare.length; i++) {
+            if (nonAchieveCompare[i].utility > bestNonAch.utility) {
+              bestNonAch = nonAchieveCompare[i];
+            }
+          }
+          let takeAchieve = bestAch.utility >= bestNonAch.utility;
+          if (achieveTemperature > 0) {
+            const maxU = Math.max(bestAch.utility, bestNonAch.utility);
+            const wAch = Math.exp(((bestAch.utility - maxU) * 10) / achieveTemperature);
+            const wNonAch = Math.exp(((bestNonAch.utility - maxU) * 10) / achieveTemperature);
+            takeAchieve = rng() * (wAch + wNonAch) < wAch;
+          }
+          activePool = takeAchieve ? achieveCands : nonAchieveCands;
+          if (takeAchieve) {
+            allowEpsilon = false;
+          }
         }
       }
-      chosen = picked;
-    } else {
-      let best = selectionPool[0];
-      for (let i = 1; i < selectionPool.length; i++) {
-        if (selectionPool[i].utility > best.utility) best = selectionPool[i];
+
+      if (allowEpsilon && epsilon > 0 && rng() < epsilon) {
+        const explorePool = activePool.filter((s) => !s.isPureNoOp);
+        const pool = explorePool.length > 0 ? explorePool : activePool;
+        chosen = pool[Math.floor(rng() * pool.length)].cand;
+      } else if (temperature > 0 && activePool.length > 1) {
+        let maxU = -Infinity;
+        for (const s of activePool) if (s.utility > maxU) maxU = s.utility;
+        const weights = activePool.map((s) => Math.exp(((s.utility - maxU) * 10) / temperature));
+        const wSum = weights.reduce((a, b) => a + b, 0);
+        let r = rng() * wSum;
+        let picked = activePool[0].cand;
+        for (let i = 0; i < activePool.length; i++) {
+          r -= weights[i];
+          if (r <= 0) {
+            picked = activePool[i].cand;
+            break;
+          }
+        }
+        chosen = picked;
+      } else {
+        let best = activePool[0];
+        for (let i = 1; i < activePool.length; i++) {
+          if (activePool[i].utility > best.utility) best = activePool[i];
+        }
+        chosen = best.cand;
       }
-      chosen = best.cand;
     }
   }
 

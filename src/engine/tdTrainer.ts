@@ -26,7 +26,8 @@ import type { GameState, GameVariant, PlayerState, TurnAction } from './types';
 
 export const TD_DEFAULT_DISTILL_WEIGHT = 0.55;
 export const TD_DEFAULT_DISTILL_TEMPERATURE = 40;
-export const TD_DEFAULT_GAMMA = 0.995;
+export const TD_DEFAULT_GAMMA = 0.985;
+export const TD_DEFAULT_GAMMA_INTRA = 0.998;
 export const TD_DEFAULT_REPLAY_CAPACITY = 24000;
 export const TD_DEFAULT_EMA_TAU = 0.05;
 export const TD_DEFAULT_MAX_CHECKPOINTS = 8;
@@ -119,9 +120,15 @@ export class TDReplayBuffer {
   }
 }
 
+export interface TDTrajectoryReplayItem {
+  traj: Float32Array[];
+  terminalTarget: Float32Array;
+  turnNumbers?: number[];
+}
+
 export class TDTrajectoryReplayBuffer {
   private readonly capacity: number;
-  private readonly items: Array<{ traj: Float32Array[]; terminalTarget: Float32Array }> = [];
+  private readonly items: TDTrajectoryReplayItem[] = [];
   private writeIdx = 0;
 
   constructor(capacity = 1000) {
@@ -132,9 +139,11 @@ export class TDTrajectoryReplayBuffer {
     return this.items.length;
   }
 
-  add(traj: Float32Array[], terminalTarget: Float32Array): void {
+  add(traj: Float32Array[], terminalTarget: Float32Array, turnNumbers?: number[]): void {
     if (traj.length === 0) return;
-    const entry = { traj, terminalTarget };
+    const entry: TDTrajectoryReplayItem = turnNumbers
+      ? { traj, terminalTarget, turnNumbers }
+      : { traj, terminalTarget };
     if (this.items.length < this.capacity) {
       this.items.push(entry);
     } else {
@@ -143,14 +152,11 @@ export class TDTrajectoryReplayBuffer {
     }
   }
 
-  sample(
-    count: number,
-    seed: number
-  ): Array<{ traj: Float32Array[]; terminalTarget: Float32Array }> {
+  sample(count: number, seed: number): TDTrajectoryReplayItem[] {
     const n = this.items.length;
     if (n === 0 || count <= 0) return [];
     const take = Math.min(count, n);
-    const out = new Array<{ traj: Float32Array[]; terminalTarget: Float32Array }>(take);
+    const out = new Array<TDTrajectoryReplayItem>(take);
     let rng = seed >>> 0 || 1;
     for (let i = 0; i < take; i++) {
       rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
@@ -491,6 +497,7 @@ export interface EpisodeResult {
   winnerIds: string[];
   turns: number;
   trajectories: Float32Array[][];
+  trajectoryTurns?: number[][];
   targets: Float32Array[];
   distillTargets?: Float32Array[][];
   filteredNoOps: number;
@@ -516,6 +523,9 @@ export function playFastTrainingEpisode(
   });
 
   const trajectories: Float32Array[][] = Array.from({ length: seatCount }, () => []);
+  const trajectoryTurns: number[][] | undefined = recordTrajectories
+    ? Array.from({ length: seatCount }, () => [])
+    : undefined;
   const distillTargets: Float32Array[][] | undefined =
     recordTrajectories && recordHeuristicDistill
       ? Array.from({ length: seatCount }, () => [])
@@ -534,6 +544,7 @@ export function playFastTrainingEpisode(
 
     const prevPhase = state.phase;
     const prevPlayerId = state.players[state.currentPlayerIndex]?.id;
+    const prevTurnNumber = state.turnNumber;
     const wasPromptFree = state.pendingPrompts.length === 0;
     const action = choosePolicy(state, actorId);
 
@@ -571,6 +582,9 @@ export function playFastTrainingEpisode(
       if (!skipNoOp && idx !== -1 && !state.players[idx].eliminated) {
         const vec = extractTDFeaturesFromState(state, turnOwnerId, featureBuf);
         trajectories[idx].push(Float32Array.from(vec));
+        if (trajectoryTurns) {
+          trajectoryTurns[idx].push(prevTurnNumber);
+        }
         if (distillTargets) {
           distillTargets[idx].push(computeHeuristicDistillTarget(state, idx));
         }
@@ -586,6 +600,9 @@ export function playFastTrainingEpisode(
         const nextIdx = state.currentPlayerIndex;
         const vecNext = extractTDFeaturesFromState(state, nextActive.id, featureBuf);
         trajectories[nextIdx].push(Float32Array.from(vecNext));
+        if (trajectoryTurns) {
+          trajectoryTurns[nextIdx].push(state.turnNumber);
+        }
         if (distillTargets) {
           distillTargets[nextIdx].push(computeHeuristicDistillTarget(state, nextIdx));
         }
@@ -603,6 +620,7 @@ export function playFastTrainingEpisode(
     winnerIds: Array.from(winnerSet),
     turns: state.turnNumber,
     trajectories,
+    ...(trajectoryTurns ? { trajectoryTurns } : {}),
     targets,
     ...(distillTargets ? { distillTargets } : {}),
     filteredNoOps,
@@ -732,7 +750,16 @@ export function runWarmstartPretraining(
     for (let idx = 0; idx < ep.trajectories.length; idx++) {
       const traj = ep.trajectories[idx];
       if (traj.length === 0) continue;
-      const tdTargets = computeTDLambdaTargets(model, traj, ep.targets[idx], lambda, ws, gamma);
+      const tdTargets = computeTDLambdaTargets(
+        model,
+        traj,
+        ep.targets[idx],
+        lambda,
+        ws,
+        gamma,
+        ep.trajectoryTurns?.[idx],
+        TD_DEFAULT_GAMMA_INTRA
+      );
       const dTargets = ep.distillTargets?.[idx];
       for (let t = 0; t < traj.length; t++) {
         pairXs.push(traj[t]);
@@ -865,7 +892,7 @@ export function runTDLambdaSelfPlay(
   let vsCkptDraws = 0;
   let winNoOps = 0;
 
-  let freshTrajs: Array<{ traj: Float32Array[]; terminalTarget: Float32Array }> = [];
+  let freshTrajs: TDTrajectoryReplayItem[] = [];
   let freshPairCount = 0;
 
   for (let g = 0; g < opts.games; g++) {
@@ -897,6 +924,7 @@ export function runTDLambdaSelfPlay(
             action2BeamWidth: 0,
             enableOppTwoAction: false,
             temperature: 0.05,
+            achieveTemperature: 0.02,
             promptTemperature: 0,
             preserveImmediateWin: true,
             rng,
@@ -914,6 +942,7 @@ export function runTDLambdaSelfPlay(
           enableOppTwoAction: false,
           epsilon: baseEpsilon * turnScale,
           temperature: effTemp,
+          achieveTemperature: 0.03,
           promptTemperature: effTemp * 0.35,
           preserveImmediateWin: true,
           rng,
@@ -957,7 +986,11 @@ export function runTDLambdaSelfPlay(
     for (let idx = 0; idx < ep.trajectories.length; idx++) {
       const traj = ep.trajectories[idx];
       if (traj.length === 0) continue;
-      freshTrajs.push({ traj, terminalTarget: ep.targets[idx] });
+      freshTrajs.push({
+        traj,
+        terminalTarget: ep.targets[idx],
+        ...(ep.trajectoryTurns?.[idx] ? { turnNumbers: ep.trajectoryTurns[idx] } : {}),
+      });
       freshPairCount += traj.length;
     }
 
@@ -978,13 +1011,15 @@ export function runTDLambdaSelfPlay(
           item.terminalTarget,
           opts.lambda,
           ws,
-          gamma
+          gamma,
+          item.turnNumbers,
+          TD_DEFAULT_GAMMA_INTRA
         );
         for (let t = 0; t < item.traj.length; t++) {
           trainXs.push(item.traj[t]);
           trainYs.push(targets[t]);
         }
-        trajReplay.add(item.traj, item.terminalTarget);
+        trajReplay.add(item.traj, item.terminalTarget, item.turnNumbers);
       }
 
       const replayTrajCount = Math.min(trajReplay.size, freshTrajs.length);
@@ -996,7 +1031,9 @@ export function runTDLambdaSelfPlay(
           item.terminalTarget,
           opts.lambda,
           ws,
-          gamma
+          gamma,
+          item.turnNumbers,
+          TD_DEFAULT_GAMMA_INTRA
         );
         for (let t = 0; t < item.traj.length; t++) {
           trainXs.push(item.traj[t]);
@@ -1188,7 +1225,8 @@ export function evaluateTDVsTDArena(
   challenger: TDFunnelModel,
   opponent: TDFunnelModel,
   numGames = 60,
-  seed = 777000
+  seed = 777000,
+  maxActions = 450
 ): TDMatchupStats {
   const maxH1 = Math.max(challenger.hidden1Size, opponent.hidden1Size);
   const maxH2 = Math.max(challenger.hidden2Size, opponent.hidden2Size, TD_HIDDEN_2);
@@ -1224,7 +1262,8 @@ export function evaluateTDVsTDArena(
           workspace: ws,
         });
       },
-      false
+      false,
+      maxActions
     );
 
     totalTurns += ep.turns;

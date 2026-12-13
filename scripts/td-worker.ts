@@ -86,6 +86,7 @@ export type WorkerJobResponse =
         leagueMode?: 'self' | 'heuristic' | 'checkpoint';
         opponentSeatIds?: string[];
         trajectories: Float32Array[][];
+        trajectoryTurns?: number[][];
         targets: Float32Array[];
         distillTargets?: Float32Array[][];
         filteredNoOps: number;
@@ -167,6 +168,7 @@ if (parentPort) {
           turns: ep.turns,
           winnerIds: ep.winnerIds,
           trajectories: ep.trajectories,
+          ...(ep.trajectoryTurns ? { trajectoryTurns: ep.trajectoryTurns } : {}),
           targets: ep.targets,
           ...(ep.distillTargets ? { distillTargets: ep.distillTargets } : {}),
           filteredNoOps: ep.filteredNoOps,
@@ -201,6 +203,7 @@ if (parentPort) {
                 action2BeamWidth: 0,
                 enableOppTwoAction: false,
                 temperature: 0.05,
+                achieveTemperature: 0.02,
                 promptTemperature: 0,
                 preserveImmediateWin: true,
                 rng,
@@ -218,6 +221,7 @@ if (parentPort) {
               enableOppTwoAction: false,
               epsilon: req.epsilon * turnScale,
               temperature: effTemp,
+              achieveTemperature: 0.03,
               promptTemperature: effTemp * 0.35,
               preserveImmediateWin: true,
               rng,
@@ -237,6 +241,7 @@ if (parentPort) {
           leagueMode: league.mode,
           opponentSeatIds: Array.from(league.opponentSeats),
           trajectories: ep.trajectories,
+          ...(ep.trajectoryTurns ? { trajectoryTurns: ep.trajectoryTurns } : {}),
           targets: ep.targets,
           filteredNoOps: ep.filteredNoOps,
         };

@@ -1,12 +1,97 @@
 # Innovation 4th Edition — AI Elo & Benchmarking Report
 
-**Baseline Commit (Old AI):** `f8ef817` (`v1.11.2: Horizontal inspector cards and inline icon punctuation`)  
-**Current Working Tree AI (`v1.12`):** `Expert v3 + Max^n` (`td_expert`, formerly `td_full`) + **new `Medium TD AI` (`td_medium`)** bridging the gap between `Easy TD` (formerly `Medium TD`) and `Hard TD`; neural network weights in `src/data/tdWeights.*.json` are unchanged.  
-**Raw Log Source:** [`ai-elo-benchmark.log`](./ai-elo-benchmark.log)
+**Current Release (`v1.13`):** **Feature Architecture v5 + 50k TD(λ) Self-Play + Action-2 Achieve Gating + Rebalanced Difficulty Ladder** (`src/data/tdWeights.*.json` retrained from scratch across `4,000` warmstart + `50,000` TD self-play games per variant).  
+**Baseline Anchor (`1500.0` Elo):** `Old Hard TD` @ commit `f8ef817` (`v1.11.2`)  
+**Previous Architecture (`v4`):** Commit `acec3d7` (`v1.12.2`, `featureVersion: 4`, 30k-trained weights)
 
 ---
 
-## 0. `v1.12` AI Tier Rename & New Medium Tier (`1,260` Games)
+## v1.13 (`Feature v5`, `50k` Training, `A2` Achieve Gating & Tuned Elo Spread — `8,850` Games)
+
+### 1. Architecture, Training & Planner Changes (`v4 -> v5 / v1.13`)
+1. **Dense `v5` Feature Cleanup ([`src/engine/tdFeatures.ts`](./src/engine/tdFeatures.ts)):** Bumped `TD_FEATURE_VERSION = 5` (`827 / 997 / 1,180` inputs for `1v1 / 1v1v1 / 2v2`). Removed self/ally readiness cliffs and collinear anti-achieve proxies (`actions_remaining`, duplicate `Block A == B0`, `self_ready_std_ach`, `slot0_self_ready_std_ach`, `slot1_ally_ready_std_ach`, `self_has_ready_std_ach`, `self_score_to_next_ach`, `std_ach_remaining`, `min_std_ach_age`, `max_std_ach_age`, `opp_score_to_next_ach`, `opp_ready_std_ach`, `self_within_5_of_next_ach`, `opp_within_5_of_next_ach`, `blue_has_demand`, `eliminated`, `has_space_traffic_risk`, duplicate `persona` flags, `team_ach_div6`, `opp_team_ach_div6`, `ally_score_*`, `ally_can_claim_next_ach`, `ally_ready_std_ach`) and added `self_contested_ready_ach`.
+2. **Turn-Boundary vs Intra-Turn Discounting ([`src/engine/tdNetwork.ts`](./src/engine/tdNetwork.ts)):** Set turn-boundary `γ = 0.985` with intra-turn `γ_intra = 0.998` across `trajectoryTurns` so claiming achievements inside a turn is not artificially penalized relative to delaying into the next turn.
+3. **50k Self-Play Training ([`scripts/train-td.ts`](./scripts/train-td.ts)):** Trained all three models fresh (`--fresh`, `4,000` warmstart + `50,000` TD self-play games, Champion Gating vs best historical checkpoint, `26` workers):
+   * **`1v1` (`tdWeights.1v1.json`, `1259.9 KB`):** Champion `@ 45,032/50,000` — **`195W-5L-0D` (`97.5% ± 2.2%`)**, avg `34.8t` vs Heuristic (`12,421s`).
+   * **`1v1v1` (`tdWeights.1v1v1.json`, `1496.3 KB`):** Champion `@ 50,000/50,000` — **`153W-47L-0D` (`76.5% ± 5.9%`)**, avg `33.4t` vs 2× Heuristic (`20,773s`).
+   * **`2v2` (`tdWeights.2v2.json`, `2331.9 KB`):** Champion `@ 50,000/50,000` — **`188W-12L-0D` (`94.0% ± 3.3%`)**, avg `33.0t` vs Heuristic (`26,662s`).
+4. **Action-2 Achieve Gating & Non-Achievement Temperature Smoothing ([`src/engine/tdPlanner.ts`](./src/engine/tdPlanner.ts), [`src/engine/tdProfiles.ts`](./src/engine/tdProfiles.ts)):** Separated `achieveTemperature` (`0.14 / 0.08 / 0.03 / 0 / 0`) from general action `temperature` (`2.35 / 0.55 / 0.32 / 0.14 / 0`) and prompt `promptTemperature` (`0.85 / 0.12 / 0.08 / 0 / 0`), and retained the best eligible `achieve` candidate in Action-1 `beamCandidates` so mid-to-top tiers never drop obvious achievements via softmax noise or beam eviction.
+
+### 2. Achievement Miss-Rate & Raw-NN Valuation Diagnostics (`1v1`, `40g`/tier vs `td_hard`)
+| Tier | `v4` (`acec3d7`) Miss Rate | `v5` Pre-Tune Miss Rate | `v5` Tuned (`v1.13`) Miss Rate | `v1.13` Breakdown (`softmax / rawNN / oppReply`) |
+|---|---:|---:|---:|---|
+| `td_very_easy` | `43.5%` (`10/23`) | `27.8%` (`5/18`) | **`31.6%`** (`6/19`) | `1 / 5 / 0` |
+| `td_easy` | `56.1%` (`32/57`) | `35.7%` (`5/14`) | **`16.7%`** (`13/78`) | `3 / 10 / 0` |
+| `td_medium` | `22.1%` (`27/122`) | `8.8%` (`7/80`) | **`7.4%`** (`6/81`) | `0 / 5 / 1` |
+| `td_hard` | `22.2%` (`34/153`) | `9.5%` (`10/105`) | **`14.4%`** (`15/104`)* | `0 / 14 / 1` *(120g `T=0.15` probe: **`6.2%`**, `18/290`)* |
+| `td_expert` | `16.7%` (`18/108`) | `8.6%` (`10/116`) | **`13.5%`** (`17/126`) | `0 / 15 / 2` |
+| `heuristic` | `3.3%` (`1/30`) | `3.2%` (`1/31`) | **`0.0%`** (`0/22`) | — |
+
+* **Raw-NN `V(afterAchieve) - V(before)` (`td_medium` midgame):** shifted from **`-0.0111`** in `v4` (`1v1`, `324` samples) to **`+0.0196`** (`1v1`, `348` samples, `24.4%` negative), **`+0.0240`** (`1v1v1`, `179` samples, `19.6%` negative), and **`+0.0024`** (`2v2`, `175` samples, `32.0%` negative).
+
+### 3. Joint Bradley-Terry / Luce-Shepard 12-Model Elo Standings (`8,850` Games)
+Evaluates **`6,240` fresh post-tuning games** (`2,520` round-robin + `1,290` within-`v5` matchups + `2,430` cross-commit duels) plus **`2,610` unedited `td_expert` / `td_very_easy` / `heuristic` cross-commit anchors**, anchored at **`Old Hard TD (f8ef817) = 1500.0` Elo** per variant:
+
+#### A. `1v1` (`43` Matchups, `3,060` Games, Reduced $\chi^2 = 1.35$)
+| Rank | Model | Elo | ±95% vs Anchor | Games |
+|---:|---|---:|---:|---:|
+| #1 | **Expert TD (`v5` / `v1.13`)** | **1670.4** | `± 41.3` | 840 |
+| #2 | Expert TD (`v4` / `acec3d7`) | 1642.4 | `± 55.1` | 320 |
+| #3 | Hard TD (`v4` / `acec3d7`) | 1550.6 | `± 60.8` | 270 |
+| #4 | **Hard TD (`v5` / `v1.13`)** | **1509.2** | `± 41.1` | 870 |
+| #5 | Old Hard TD (`f8ef817` Anchor) | **1500.0** | *anchor* | 490 |
+| #6 | Medium TD (`v4` / `acec3d7`) | 1409.3 | `± 66.7` | 240 |
+| #7 | **Medium TD (`v5` / `v1.13`)** | **1307.7** | `± 47.0` | 750 |
+| #8 | **Easy TD (`v5` / `v1.13`)** | **1103.4** | `± 58.2` | 750 |
+| #9 | **Heuristic (Legacy)** | **1067.0** | `± 58.5` | 720 |
+| #10 | Easy TD (`v4` / `acec3d7`) | 944.8 | `± 79.6` | 180 |
+| #11 | **Very Easy TD (`v5` / `v1.13`)** | **754.7** | `± 75.0` | 510 |
+| #12 | Very Easy TD (`v4` / `acec3d7`) | 705.8 | `± 91.2` | 180 |
+
+* *Adjacent `v5` Tier Gaps (`1v1`):* Very Easy → Easy `+348.7 (±56.1)` · Easy → Medium `+204.3 (±45.8)` · Medium → Hard `+201.5 (±39.9)` · Hard → Expert `+161.1 (±36.7)`.
+* *`1v1` 6-AI Round-Robin (`60g`/pair, `900g`):* Expert `91.0%` (`273W-27L`) · Hard `76.7%` (`230W-70L`) · Medium `59.0%` (`177W-123L`) · Easy `37.3%` (`112W-188L`) · Heuristic `29.7%` (`89W-211L`) · Very Easy `6.3%` (`19W-281L`).
+
+#### B. `1v1v1` / 3p FFA (`42` Matchups, `2,760` Games, Reduced $\chi^2 = 0.83$)
+| Rank | Model | Elo | ±95% vs Anchor | Games |
+|---:|---|---:|---:|---:|
+| #1 | Expert TD (`v4` / `acec3d7`) | 1623.3 | `± 57.8` | 330 |
+| #2 | **Expert TD (`v5` / `v1.13`)** | **1595.3** | `± 39.6` | 840 |
+| #3 | Hard TD (`v4` / `acec3d7`) | 1503.0 | `± 60.7` | 270 |
+| #4 | Old Hard TD (`f8ef817` Anchor) | **1500.0** | *anchor* | 480 |
+| #5 | **Hard TD (`v5` / `v1.13`)** | **1492.8** | `± 41.4` | 870 |
+| #6 | Medium TD (`v4` / `acec3d7`) | 1437.6 | `± 68.0` | 240 |
+| #7 | **Medium TD (`v5` / `v1.13`)** | **1364.6** | `± 49.0` | 600 |
+| #8 | **Easy TD (`v5` / `v1.13`)** | **1232.1** | `± 64.2` | 510 |
+| #9 | **Heuristic (Legacy)** | **1226.8** | `± 59.5` | 660 |
+| #10 | Easy TD (`v4` / `acec3d7`) | 1101.1 | `± 80.7` | 180 |
+| #11 | Very Easy TD (`v4` / `acec3d7`) | 991.2 | `± 81.4` | 180 |
+| #12 | **Very Easy TD (`v5` / `v1.13`)** | **911.5** | `± 83.4` | 360 |
+
+* *Adjacent `v5` Tier Gaps (`1v1v1`):* Very Easy → Easy `+320.6 (±69.0)` · Easy → Medium `+132.6 (±58.9)` · Medium → Hard `+128.1 (±41.2)` · Hard → Expert `+102.6 (±35.2)`.
+* *`1v1v1` 6-AI Round-Robin (`48g`/pair, `720g`):* Expert `91.7%` (`219W-19L-2D`) · Hard `75.8%` (`181W-57L-2D`) · Medium `59.2%` (`142W-98L`) · Easy `40.0%` (`96W-144L`) · Heuristic `25.2%` (`60W-179L-1D`) · Very Easy `8.1%` (`19W-220L-1D`).
+
+#### C. `2v2` Team Mode (`43` Matchups, `3,030` Games, Reduced $\chi^2 = 1.17$)
+| Rank | Model | Elo | ±95% vs Anchor | Games |
+|---:|---|---:|---:|---:|
+| #1 | Expert TD (`v4` / `acec3d7`) | 1608.8 | `± 53.5` | 330 |
+| #2 | **Expert TD (`v5` / `v1.13`)** | **1600.3** | `± 39.9` | 810 |
+| #3 | Old Hard TD (`f8ef817` Anchor) | **1500.0** | *anchor* | 480 |
+| #4 | Hard TD (`v4` / `acec3d7`) | 1493.9 | `± 58.8` | 270 |
+| #5 | **Hard TD (`v5` / `v1.13`)** | **1483.3** | `± 40.5` | 840 |
+| #6 | Medium TD (`v4` / `acec3d7`) | 1366.9 | `± 63.6` | 240 |
+| #7 | **Medium TD (`v5` / `v1.13`)** | **1313.7** | `± 45.2` | 750 |
+| #8 | **Easy TD (`v5` / `v1.13`)** | **1173.8** | `± 53.7` | 750 |
+| #9 | **Heuristic (Legacy)** | **1087.5** | `± 54.5` | 720 |
+| #10 | Easy TD (`v4` / `acec3d7`) | 1004.1 | `± 75.1` | 180 |
+| #11 | Very Easy TD (`v4` / `acec3d7`) | 896.7 | `± 78.6` | 180 |
+| #12 | **Very Easy TD (`v5` / `v1.13`)** | **875.0** | `± 66.5` | 510 |
+
+* *Adjacent `v5` Tier Gaps (`2v2`):* Very Easy → Easy `+298.8 (±49.5)` · Easy → Medium `+140.0 (±41.4)` · Medium → Hard `+169.6 (±37.7)` · Hard → Expert `+116.9 (±36.2)`.
+* *`2v2` 6-AI Round-Robin (`60g`/pair, `900g`):* Expert `88.7%` (`266W-34L`) · Hard `75.5%` (`226W-73L-1D`) · Medium `57.2%` (`171W-128L-1D`) · Easy `40.0%` (`120W-180L`) · Heuristic `31.0%` (`92W-206L-2D`) · Very Easy `7.7%` (`23W-277L`).
+
+---
+
+## Historical: `v1.12` AI Tier Rename & New Medium Tier (`1,260` Games)
 
 To eliminate the ~590 Elo gap between old `Medium TD` (`922.5`) and `Hard TD` (`1512.4`), `v1.12` renamed the existing tiers and introduced a new `Medium TD AI` (`td_medium`) combining `Easy` and `Hard` planner settings (`drawSamples=3`, `dogmaSamples=2`, `enableOpponentReply=true`, `enableLookahead=true`, `action2BeamWidth=0` fast Action-2 combo check, `temperature=0.22`, `promptTemperature=0.05`):
 
@@ -307,17 +392,17 @@ npm run bench:ai -- --mode matchup --variant 2v2 --ai1 td_full --ai2 td_hard --g
 The repository already includes [`scripts/duel-vs-git.ts`](./scripts/duel-vs-git.ts), which archives an older git commit cleanly into `.duel-old-worktree/` and runs paired seat-swapped matches between the working tree and `--old-ref`:
 
 ```powershell
-# Quick 1v1 duel: Working-Tree Full v3 vs Old Full TD @ commit f8ef817
-npx tsx scripts/duel-vs-git.ts --old-ref f8ef817 --variant 1v1 --games 40 --new-backend td_full --old-backend td_full
+# Quick 1v1 duel: Working-Tree Expert TD vs Old Hard TD @ commit f8ef817 (24 parallel workers)
+npx tsx scripts/duel-vs-git.ts --old-ref f8ef817 --variant 1v1 --games 60 --new-backend td_expert --old-backend td_hard --workers 24
 
-# 1v1v1 duel: 1x Working-Tree Full v3 (Max^n) vs 2x Old Full TD @ commit f8ef817
-npx tsx scripts/duel-vs-git.ts --old-ref f8ef817 --variant 1v1v1 --games 60 --new-backend td_full --old-backend td_full
+# 1v1v1 duel: 1x Working-Tree Expert TD vs 2x Old Hard TD @ commit f8ef817
+npx tsx scripts/duel-vs-git.ts --old-ref f8ef817 --variant 1v1v1 --games 60 --new-backend td_expert --old-backend td_hard --workers 24
 
-# 2v2 duel: Working-Tree Full v3 vs Old Full TD @ commit f8ef817
-npx tsx scripts/duel-vs-git.ts --old-ref f8ef817 --variant 2v2 --games 40 --new-backend td_full --old-backend td_full
+# 2v2 duel: Working-Tree Expert TD vs Old Hard TD @ commit f8ef817
+npx tsx scripts/duel-vs-git.ts --old-ref f8ef817 --variant 2v2 --games 60 --new-backend td_expert --old-backend td_hard --workers 24
 ```
 
-*(Note: `duel-vs-git.ts` runs games sequentially in a single loop with JSON IPC to `.duel-old-worktree/`, so keep `--games` modest or parallelize seed slices across multiple terminals if targeting 200+ games. Also, if changes are currently uncommitted, `--old-ref HEAD` resolves to `f8ef817`; once committed, pass `--old-ref f8ef817` explicitly.)*
+*(Note: `duel-vs-git.ts` spawns parallel worker threads via `--workers <N>` with persistent `.duel-old-worktree/` bridges for fast 100+ game duels.)*
 
 ### C. Play Interactively in the Browser Against `Old Full TD`
 Since planner search settings live in code (`src/engine/tdPlanner.ts` + `src/engine/tdWeights.ts`), spin up a separate `git worktree` at `f8ef817` to play human games or test UI behavior directly against the pre-change AI:

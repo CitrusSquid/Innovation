@@ -26,12 +26,14 @@ import {
   TD_DEFAULT_DISTILL_WEIGHT,
   TD_DEFAULT_EMA_TAU,
   TD_DEFAULT_GAMMA,
+  TD_DEFAULT_GAMMA_INTRA,
   TD_DEFAULT_MAX_CHECKPOINTS,
   TD_DEFAULT_REPLAY_CAPACITY,
   TDTrajectoryReplayBuffer,
   trainVariantModel,
   type ArenaStats,
   type TDMatchupStats,
+  type TDTrajectoryReplayItem,
   type WindowProgressStats,
 } from '../src/engine/tdTrainer';
 import type { GameVariant } from '../src/engine/types';
@@ -381,7 +383,16 @@ async function trainVariantParallel(
           for (let idx = 0; idx < ep.trajectories.length; idx++) {
             const traj = ep.trajectories[idx];
             if (traj.length === 0) continue;
-            const targets = computeTDLambdaTargets(model, traj, ep.targets[idx], lambda, ws, args.gamma);
+            const targets = computeTDLambdaTargets(
+              model,
+              traj,
+              ep.targets[idx],
+              lambda,
+              ws,
+              args.gamma,
+              ep.trajectoryTurns?.[idx],
+              TD_DEFAULT_GAMMA_INTRA
+            );
             const dTargets = ep.distillTargets?.[idx];
             for (let t = 0; t < traj.length; t++) {
               pairXs.push(traj[t]);
@@ -535,7 +546,7 @@ async function trainVariantParallel(
         )
         .filter((p): p is Promise<WorkerJobResponse> => p !== null);
 
-      const freshTrajs: Array<{ traj: Float32Array[]; terminalTarget: Float32Array }> = [];
+      const freshTrajs: TDTrajectoryReplayItem[] = [];
       const trainXs: Float32Array[] = [];
       const trainYs: Float32Array[] = [];
       const responses = await Promise.all(promises);
@@ -564,7 +575,11 @@ async function trainVariantParallel(
           for (let idx = 0; idx < ep.trajectories.length; idx++) {
             const traj = ep.trajectories[idx];
             if (traj.length === 0) continue;
-            freshTrajs.push({ traj, terminalTarget: ep.targets[idx] });
+            freshTrajs.push({
+              traj,
+              terminalTarget: ep.targets[idx],
+              ...(ep.trajectoryTurns?.[idx] ? { turnNumbers: ep.trajectoryTurns[idx] } : {}),
+            });
           }
           model.trainedGames += 1;
         }
@@ -578,13 +593,15 @@ async function trainVariantParallel(
           item.terminalTarget,
           args.lambda,
           ws,
-          args.gamma
+          args.gamma,
+          item.turnNumbers,
+          TD_DEFAULT_GAMMA_INTRA
         );
         for (let t = 0; t < item.traj.length; t++) {
           trainXs.push(item.traj[t]);
           trainYs.push(targets[t]);
         }
-        trajReplay.add(item.traj, item.terminalTarget);
+        trajReplay.add(item.traj, item.terminalTarget, item.turnNumbers);
       }
 
       const replayTrajCount = Math.min(trajReplay.size, freshTrajs.length);
@@ -596,7 +613,9 @@ async function trainVariantParallel(
           item.terminalTarget,
           args.lambda,
           ws,
-          args.gamma
+          args.gamma,
+          item.turnNumbers,
+          TD_DEFAULT_GAMMA_INTRA
         );
         for (let t = 0; t < item.traj.length; t++) {
           trainXs.push(item.traj[t]);
@@ -877,7 +896,7 @@ function loadAnchorModels(
   const raw = JSON.parse(fs.readFileSync(absPath, 'utf-8'));
   const checked = validateTDModelBundle(raw);
   if (!checked.valid || !checked.bundle) {
-    throw new Error(`Invalid --best-anchor v4 bundle (${anchorPath}): ${checked.error}`);
+    throw new Error(`Invalid --best-anchor bundle (${anchorPath}): ${checked.error}`);
   }
   for (const [k, v] of Object.entries(checked.bundle.variants)) {
     if (v) {

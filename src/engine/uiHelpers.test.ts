@@ -995,9 +995,9 @@ test('getSwipeModeOtherPlayers orders clockwise: Opponent 1, Ally (2v2), Opponen
   );
 });
 
-test('v1.10 debugShowFullChronicle and v1.12.2 version bump setting persistence', () => {
-  assert.equal(LATEST_VERSION, '1.12.2');
-  assert.equal(CHANGELOG_ENTRIES[0].version, '1.12.2');
+test('v1.10 debugShowFullChronicle and v1.13 version bump setting persistence', () => {
+  assert.equal(LATEST_VERSION, '1.13');
+  assert.equal(CHANGELOG_ENTRIES[0].version, '1.13');
   assert.equal(DEFAULT_SETTINGS.debugShowFullChronicle, false);
 
   const prevWindow = (globalThis as { window?: unknown }).window;

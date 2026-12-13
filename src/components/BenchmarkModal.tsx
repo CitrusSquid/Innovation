@@ -430,9 +430,9 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
               <div className="rounded-lg border border-t-accent/45 bg-t-table p-3 text-xs space-y-1.5">
                 <div className="font-semibold text-t-highlight">AI Difficulty Guide</div>
                 <p className="leading-snug text-t-text-sub">
-                  All AIs play with zero hidden information. TD tiers share the same TD(λ)
-                  neural network and scale in search depth and determinism (Elo anchored at Old
-                  Hard TD = 1,500):
+                  All AIs play with zero hidden information. TD tiers share the same v5 TD(λ)
+                  neural network and scale in search depth and non-achievement determinism (1v1 Elo
+                  anchored at Old Hard TD = 1,500; see About → AI for 3p FFA &amp; 2v2):
                 </p>
                 {AI_DIFFICULTY_PROFILES.map((prof) => (
                   <div key={prof.id} className="leading-snug text-t-text-muted">

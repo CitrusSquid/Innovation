@@ -755,7 +755,9 @@ export function updateEMATargetModel(
 
 /**
  * Computes backward TD(lambda) targets G_t^lambda along one trajectory using `model`,
- * applying simplex-preserving temporal discounting (`gamma` toward uniform prior `1/K`).
+ * applying simplex-preserving temporal discounting toward uniform prior `1/K`.
+ * When `trajectoryTurns` is provided, steps within the same turn use `gammaIntra` (0.998)
+ * while cross-turn transitions use `gamma` (`gammaTurn`, default 0.985).
  */
 export function computeTDLambdaTargets(
   model: TDFunnelModel,
@@ -763,14 +765,17 @@ export function computeTDLambdaTargets(
   terminalTarget: Float32Array,
   lambda: number,
   ws: TDForwardWorkspace,
-  gamma = 0.995
+  gamma = 0.985,
+  trajectoryTurns?: ReadonlyArray<number>,
+  gammaIntra = 0.998
 ): Float32Array[] {
   const T = trajectoryFeatures.length;
   if (T === 0) return [];
 
   const outSize = model.outputSize;
   const uniform = 1 / outSize;
-  const oneMinusGamma = 1 - gamma;
+  const useTurnBoundary =
+    trajectoryTurns !== undefined && trajectoryTurns.length === T;
   const values: Float32Array[] = new Array(T);
   for (let t = 0; t < T; t++) {
     const probs = forwardTDFunnel(model, trajectoryFeatures[t], ws);
@@ -782,11 +787,16 @@ export function computeTDLambdaTargets(
   targets[T - 1] = nextReturn;
 
   for (let t = T - 2; t >= 0; t--) {
+    const stepGamma =
+      useTurnBoundary && trajectoryTurns![t] === trajectoryTurns![t + 1]
+        ? gammaIntra
+        : gamma;
+    const oneMinusGamma = 1 - stepGamma;
     const g = new Float32Array(outSize);
     const vNext = values[t + 1];
     for (let k = 0; k < outSize; k++) {
-      const discV = gamma * vNext[k] + oneMinusGamma * uniform;
-      const discNext = gamma * nextReturn[k] + oneMinusGamma * uniform;
+      const discV = stepGamma * vNext[k] + oneMinusGamma * uniform;
+      const discNext = stepGamma * nextReturn[k] + oneMinusGamma * uniform;
       g[k] = (1 - lambda) * discV + lambda * discNext;
     }
     targets[t] = g;
@@ -807,12 +817,23 @@ export function updateEpisodeTrajectoryTDLambda(
   lambda: number,
   learningRate: number,
   ws: TDTrainWorkspace,
-  gamma = 0.995
+  gamma = 0.985,
+  trajectoryTurns?: ReadonlyArray<number>,
+  gammaIntra = 0.998
 ): number {
   const T = trajectoryFeatures.length;
   if (T === 0) return 0;
 
-  const targets = computeTDLambdaTargets(model, trajectoryFeatures, terminalTarget, lambda, ws, gamma);
+  const targets = computeTDLambdaTargets(
+    model,
+    trajectoryFeatures,
+    terminalTarget,
+    lambda,
+    ws,
+    gamma,
+    trajectoryTurns,
+    gammaIntra
+  );
   let totalLoss = 0;
   for (let t = 0; t < T; t++) {
     totalLoss += updateTDFunnelTowardTarget(

@@ -1,17 +1,15 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import readline from 'node:readline';
-import { applyAction, createGame } from '../src/engine/engine';
-import { projectPlayerView } from '../src/engine/playerView';
-import { formatVictoryDetailLabel } from '../src/engine/tdBenchmark';
-import { getTDInputSize } from '../src/engine/tdFeatures';
-import { createForwardWorkspace } from '../src/engine/tdNetwork';
-import {
-  chooseActionForBackend,
-  type CanonicalAIBackend,
-} from '../src/engine/tdWeights';
-import type { GameVariant, PlayerView, TurnAction } from '../src/engine/types';
+import { Worker } from 'node:worker_threads';
+import type { CanonicalAIBackend } from '../src/engine/tdWeights';
+import type { GameVariant } from '../src/engine/types';
+import type {
+  DuelMatchResult,
+  DuelWorkerResponse,
+  DuelWorkerTask,
+} from './duel-worker';
 
 function parseBackend(raw: string): CanonicalAIBackend {
   const norm = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
@@ -96,6 +94,7 @@ Options:
   --old-backend <tier>  Old-commit AI tier (default: td_full)
   --seed <N>            Base deterministic seed (default: 202611)
   --max-turns <N>       Turn cap per game (default: 450)
+  --workers <N>         Parallel worker threads (default: auto up to 8)
 `.trim());
     process.exit(0);
   }
@@ -105,6 +104,8 @@ Options:
     throw new Error(`Invalid --variant "${variantRaw}". Use 1v1, 1v1v1, or 2v2.`);
   }
 
+  const defaultWorkers = Math.max(1, Math.min(8, Math.floor(os.cpus().length / 2)));
+
   return {
     oldRef: getVal('--old-ref') ?? 'HEAD',
     variant: variantRaw as GameVariant,
@@ -113,14 +114,7 @@ Options:
     oldBackend: parseOldBackend(getVal('--old-backend') ?? 'td_full'),
     seed: Number(getVal('--seed') ?? 202611),
     maxTurns: Math.max(10, Number(getVal('--max-turns') ?? 450)),
-  };
-}
-
-function makeSeededRng(seed: number): () => number {
-  let s = seed >>> 0 || 1;
-  return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 4294967296;
+    workers: Math.max(1, Number(getVal('--workers') ?? defaultWorkers)),
   };
 }
 
@@ -146,80 +140,64 @@ rl.on('line', (line: string) => {
 });
 `;
 
-class OldCommitBridge {
-  private child: ChildProcess;
+class DuelWorkerPool {
+  private workers: Worker[] = [];
   private nextId = 1;
-  private inflight = new Map<number, { resolve: (a: TurnAction) => void; reject: (e: unknown) => void }>();
+  private inflight = new Map<
+    number,
+    { resolve: (r: DuelWorkerResponse) => void; reject: (err: unknown) => void }
+  >();
 
-  constructor(worktreeDir: string) {
-    const responderPath = path.join(worktreeDir, '.duel_responder.ts');
-    fs.writeFileSync(responderPath, RESPONDER_SOURCE, 'utf-8');
-    const tsxCli = path.resolve('node_modules/tsx/dist/cli.mjs');
-    this.child = spawn(process.execPath, [tsxCli, responderPath], {
-      cwd: worktreeDir,
-      stdio: ['pipe', 'pipe', 'inherit'],
-    });
-
-    const rl = readline.createInterface({ input: this.child.stdout!, crlfDelay: Infinity });
-    rl.on('line', (line: string) => {
-      if (!line.trim()) return;
-      try {
-        const msg = JSON.parse(line) as { id: number; action: TurnAction };
-        const entry = this.inflight.get(msg.id);
-        if (entry) {
+  constructor(size: number) {
+    const workerUrl = new URL('./duel-worker.ts', import.meta.url);
+    const execArgv = process.execArgv.filter((a) => !a.startsWith('--eval'));
+    for (let i = 0; i < size; i++) {
+      const w = new Worker(workerUrl, { execArgv });
+      w.on('message', (msg: DuelWorkerResponse) => {
+        const cb = this.inflight.get(msg.id);
+        if (cb) {
           this.inflight.delete(msg.id);
-          entry.resolve(msg.action);
+          cb.resolve(msg);
         }
-      } catch (err) {
-        for (const [, p] of this.inflight) p.reject(err);
+      });
+      w.on('error', (err) => {
+        for (const cb of this.inflight.values()) cb.reject(err);
         this.inflight.clear();
-      }
-    });
+      });
+      this.workers.push(w);
+    }
+  }
 
-    this.child.on('exit', (code) => {
-      if (this.inflight.size > 0) {
-        const err = new Error(`Old-commit responder exited unexpectedly (code=${String(code)})`);
-        for (const [, p] of this.inflight) p.reject(err);
-        this.inflight.clear();
-      }
+  run(workerIdx: number, task: DuelWorkerTask): Promise<DuelWorkerResponse> {
+    return new Promise((resolve, reject) => {
+      this.inflight.set(task.id, { resolve, reject });
+      this.workers[workerIdx].postMessage(task);
     });
   }
 
-  chooseAction(view: PlayerView, backend: string, rngSeed: number): Promise<TurnAction> {
-    const id = this.nextId++;
-    return new Promise((resolve, reject) => {
-      this.inflight.set(id, { resolve, reject });
-      this.child.stdin!.write(JSON.stringify({ id, view, backend, rngSeed }) + '\n');
-    });
+  nextTaskId(): number {
+    return this.nextId++;
   }
 
   async close(): Promise<void> {
-    if (this.child.exitCode !== null || this.child.killed) return;
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
+    await Promise.all(
+      this.workers.map(async (w, idx) => {
         try {
-          this.child.kill('SIGKILL');
+          await Promise.race([
+            this.run(idx, { type: 'shutdown', id: this.nextTaskId() }),
+            new Promise((resolve) => setTimeout(resolve, 2500)),
+          ]);
         } catch {
           // ignore
         }
-        resolve();
-      }, 1500);
-      this.child.once('close', () => {
-        clearTimeout(timer);
-        resolve();
-      });
-      try {
-        this.child.stdin?.end();
-      } catch {
-        // ignore
-      }
-      try {
-        this.child.kill();
-      } catch {
-        clearTimeout(timer);
-        resolve();
-      }
-    });
+        try {
+          await w.terminate();
+        } catch {
+          // ignore
+        }
+      })
+    );
+    this.workers = [];
   }
 }
 
@@ -227,7 +205,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const repoRoot = process.cwd();
   const worktreeDir = path.resolve(repoRoot, '.duel-old-worktree');
-  let bridge: OldCommitBridge | null = null;
+  let pool: DuelWorkerPool | null = null;
 
   const cleanupSync = () => {
     try {
@@ -240,9 +218,9 @@ async function main() {
   };
 
   const cleanup = async () => {
-    if (bridge) {
-      await bridge.close();
-      bridge = null;
+    if (pool) {
+      await pool.close();
+      pool = null;
     }
     cleanupSync();
   };
@@ -260,9 +238,10 @@ async function main() {
       cwd: repoRoot,
       encoding: 'utf-8',
     }).trim();
+    const numWorkers = Math.min(args.workers, args.games);
 
     console.log(
-      `=== Cross-Commit Duel: New (${args.newBackend}) vs Old @ ${args.oldRef} (${resolvedSha}, ${args.oldBackend}) | ${args.variant} | ${args.games} games ===`
+      `=== Cross-Commit Duel: New (${args.newBackend}) vs Old @ ${args.oldRef} (${resolvedSha}, ${args.oldBackend}) | ${args.variant} | ${args.games} games | ${numWorkers} workers ===`
     );
 
     fs.mkdirSync(worktreeDir, { recursive: true });
@@ -274,104 +253,55 @@ async function main() {
     );
     execFileSync('tar', ['-xf', tarPath, '-C', worktreeDir], { stdio: 'pipe' });
     fs.rmSync(tarPath, { force: true });
-    bridge = new OldCommitBridge(worktreeDir);
+    fs.writeFileSync(path.join(worktreeDir, '.duel_responder.ts'), RESPONDER_SOURCE, 'utf-8');
 
-    const seatCount = args.variant === '1v1' ? 2 : args.variant === '1v1v1' ? 3 : 4;
-    const inputSize = getTDInputSize(args.variant);
-    const featBuf = new Float32Array(inputSize);
-    const ws = createForwardWorkspace(args.variant === '1v1v1' ? 3 : 2, inputSize);
+    pool = new DuelWorkerPool(numWorkers);
 
     let newWins = 0;
     let oldWins = 0;
     let draws = 0;
     let totalTurns = 0;
+    let done = 0;
     const reasons: Record<string, number> = {};
     const reportEvery = args.games <= 10 ? 1 : 5;
+    let nextReport = reportEvery;
+    let nextGame = 0;
     const t0 = Date.now();
 
-    for (let g = 0; g < args.games; g++) {
-      const newSeatIds = new Set<string>();
-      let gameSeed: number;
-      if (args.variant === '1v1') {
-        gameSeed = args.seed + Math.floor(g / 2) * 101;
-        newSeatIds.add(g % 2 === 1 ? 'p2' : 'p1');
-      } else if (args.variant === '2v2') {
-        gameSeed = args.seed + Math.floor(g / 2) * 101;
-        if (g % 2 === 1) {
-          newSeatIds.add('p2');
-          newSeatIds.add('p4');
-        } else {
-          newSeatIds.add('p1');
-          newSeatIds.add('p3');
-        }
-      } else {
-        gameSeed = args.seed + Math.floor(g / 3) * 101;
-        newSeatIds.add(`p${(g % 3) + 1}`);
-      }
-
-      const state = createGame({
-        variant: args.variant,
-        controlMode: 'vs_ai',
-        playerNames: Array.from({ length: seatCount }, (_, idx) => {
-          const pid = `p${idx + 1}`;
-          return newSeatIds.has(pid) ? `New_${pid}` : `Old_${pid}`;
-        }),
-        playerIsAI: Array.from({ length: seatCount }, () => true),
-        seed: gameSeed,
-        fastSimulation: true,
-      });
-
-      const rng = makeSeededRng(gameSeed + 7919);
-      let actionRngSeed = (gameSeed + 1337) >>> 0 || 1;
-      let steps = 0;
-
-      while (state.phase !== 'gameover' && state.turnNumber <= args.maxTurns && steps < 4000) {
-        steps += 1;
-        const actorId =
-          state.pendingPrompts[0]?.playerId ?? state.players[state.currentPlayerIndex]?.id;
-        if (!actorId) break;
-        const pv = projectPlayerView(state, actorId);
-
-        let action: TurnAction;
-        if (newSeatIds.has(actorId)) {
-          action = chooseActionForBackend(pv, args.newBackend, undefined, {
-            rng,
-            featureBuf: featBuf,
-            workspace: ws,
+    await Promise.all(
+      Array.from({ length: numWorkers }, async (_, workerIdx) => {
+        while (nextGame < args.games) {
+          const g = nextGame++;
+          const resp = await pool!.run(workerIdx, {
+            type: 'run',
+            id: pool!.nextTaskId(),
+            worktreeDir,
+            variant: args.variant,
+            newBackend: args.newBackend,
+            oldBackend: args.oldBackend,
+            seed: args.seed,
+            maxTurns: args.maxTurns,
+            gameIndices: [g],
           });
-        } else {
-          actionRngSeed = (Math.imul(actionRngSeed, 1664525) + 1013904223) >>> 0;
-          action = await bridge.chooseAction(pv, args.oldBackend, actionRngSeed);
+          for (const res of resp.results ?? []) {
+            done += 1;
+            totalTurns += res.turns;
+            reasons[res.reasonLabel] = (reasons[res.reasonLabel] ?? 0) + 1;
+            if (res.winner === 'new') newWins += 1;
+            else if (res.winner === 'old') oldWins += 1;
+            else draws += 1;
+          }
+          if (done >= nextReport || done === args.games) {
+            while (nextReport <= done) nextReport += reportEvery;
+            const rate = ((newWins + 0.5 * draws) / done) * 100;
+            const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
+            console.log(
+              `  [${done}/${args.games}] New ${newWins}W - ${oldWins}L - ${draws}D (${rate.toFixed(1)}%) | avgTurns=${(totalTurns / done).toFixed(1)} | ${elapsed}s`
+            );
+          }
         }
-
-        applyAction(state, action, { mutateInPlace: true });
-      }
-
-      totalTurns += state.turnNumber;
-      const reasonLabel = formatVictoryDetailLabel(
-        state.victory?.reason ?? 'turn_cap',
-        state.victory?.summary
-      );
-      reasons[reasonLabel] = (reasons[reasonLabel] ?? 0) + 1;
-
-      const winners = state.victory?.winnerPlayerIds ?? [];
-      if (winners.length === 0) {
-        draws += 1;
-      } else if (winners.some((id) => newSeatIds.has(id))) {
-        newWins += 1;
-      } else {
-        oldWins += 1;
-      }
-
-      const done = g + 1;
-      if (done % reportEvery === 0 || done === args.games) {
-        const rate = ((newWins + 0.5 * draws) / done) * 100;
-        const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
-        console.log(
-          `  [${done}/${args.games}] New ${newWins}W - ${oldWins}L - ${draws}D (${rate.toFixed(1)}%) | avgTurns=${(totalTurns / done).toFixed(1)} | ${elapsed}s`
-        );
-      }
-    }
+      })
+    );
 
     const p = (newWins + 0.5 * draws) / args.games;
     const ci95 = 1.96 * Math.sqrt((p * (1 - p)) / args.games);

@@ -1,5 +1,9 @@
 [
   {
+    "version": "1.13",
+    "summary": "Upgraded the neural TD(λ) AI to feature architecture v5 (827 / 997 / 1,180 dense inputs for 1v1 / 3p FFA / 2v2), removing sparse flags, readiness cliffs, and collinear achievement proxies while splitting turn-boundary discounting (γ = 0.985) from intra-turn steps (γ_intra = 0.998) so claiming eligible achievements organically increases raw network win probability (-0.0111 → +0.0196 in 1v1 midgame); separated Action-2 2-way achieve gating (achieveTemperature) from general action softmax and retained best achieve moves in the Action-1 beam to reduce 1v1 missed achievements across all tiers (Easy 56.1% → 16.7%, Medium 22.1% → 7.4%, Hard 22.2% → 6.2%–14.4%, Expert 16.7% → 8.6%–13.5%, with 0 softmax misses on Medium/Hard/Expert); retrained all three models cleanly across 4,000 Heuristic warmstart + 50,000 TD self-play games with Champion Gating (97.5% vs Heuristic in 1v1 @ 45,032g, 76.5% in 3p FFA @ 50,000g, and 94.0% in 2v2 @ 50,000g); rebalanced Easy (T=0.55), Medium (T=0.32), and Hard (T=0.14) non-achievement softmax temperatures across 8,850 benchmark games anchored at Old Hard TD (f8ef817) = 1,500 Elo for a smooth difficulty ladder across 1v1 (755 / 1,103 / 1,308 / 1,509 / 1,670; Heuristic 1,067), 3p FFA (912 / 1,232 / 1,365 / 1,493 / 1,595; Heuristic 1,227), and 2v2 (875 / 1,174 / 1,314 / 1,483 / 1,600; Heuristic 1,088); parallelized scripts/duel-vs-git.ts with multi-worker support; and updated About → AI, Match Setup / AI Arena difficulty guides, README.md, TD_TRAINING_GUIDE.md, and AI_BENCHMARK_REPORT.md."
+  },
+  {
     "version": "1.12.2",
     "summary": "Handled mobile and Android browser back navigation so back swipes step up through open modals, sub-menus, inspectors, popups, and transient turn selection modes—stopping at the Title Screen or active game board without quitting the game, while keeping the pass-and-play privacy curtain protected."
   },
