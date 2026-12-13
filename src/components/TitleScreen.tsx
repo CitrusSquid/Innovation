@@ -25,6 +25,7 @@ import type {
 import { useBackHandler } from '../contexts/BackNavigationContext';
 import { useLongPress } from '../hooks/useLongPress';
 import { usePwaInstall } from '../hooks/usePwaInstall';
+import { PwaInstallHintText } from './PwaInstallHintText';
 
 interface TitleScreenProps {
   autoSavedGame: GameState | null;
@@ -320,7 +321,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             {installHint && (
               <div className="absolute inset-x-0 top-0 flex justify-center">
                 <div className="w-full rounded-xl border border-t-border/20 bg-t-panel px-3 py-2 text-xs text-t-text-soft flex items-start justify-between gap-2 text-left shadow-lg">
-                  <span className="leading-snug">{installHint}</span>
+                  <span className="leading-snug">
+                    <PwaInstallHintText hint={installHint} />
+                  </span>
                   <button
                     type="button"
                     onClick={dismissHint}

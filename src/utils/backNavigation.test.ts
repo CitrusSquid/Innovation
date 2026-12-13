@@ -8,6 +8,8 @@ import {
 class MockBrowserHistory implements HistoryAdapter {
   entries: unknown[] = [{ initial: true }];
   index = 0;
+  pushCount = 0;
+  goCalls: number[] = [];
   private onPopState: ((state: unknown) => void) | null = null;
 
   bindController(controller: BackNavigationController): void {
@@ -23,12 +25,14 @@ class MockBrowserHistory implements HistoryAdapter {
   }
 
   pushState(data: unknown): void {
+    this.pushCount += 1;
     this.entries = this.entries.slice(0, this.index + 1);
     this.entries.push(data);
     this.index = this.entries.length - 1;
   }
 
   go(delta: number): void {
+    this.goCalls.push(delta);
     const nextIndex = this.index + delta;
     if (nextIndex < 0 || nextIndex >= this.entries.length) {
       return;
@@ -49,6 +53,16 @@ class MockBrowserHistory implements HistoryAdapter {
     return true;
   }
 
+  simulateUserBackSkipping(skipCount: number): boolean {
+    const nextIndex = this.index - 1 - skipCount;
+    if (nextIndex < 0) {
+      return false; // Skipped past base -> would exit app!
+    }
+    this.index = nextIndex;
+    this.onPopState?.(this.entries[this.index]);
+    return true;
+  }
+
   simulateUserForward(): boolean {
     if (this.index + 1 >= this.entries.length) {
       return false;
@@ -65,11 +79,14 @@ async function flushMicrotasks(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 10));
 }
 
-test('delays guard push until user activation, then keeps root back inside app', () => {
+test('delays guard push until user activation, captures first root back with toast, and exits on quick second back', () => {
   const history = new MockBrowserHistory();
+  const promptStates: boolean[] = [];
   const controller = new BackNavigationController(history, {
     token: 'tok1',
     initialActivated: false,
+    exitConfirmTimeoutMs: 120,
+    onExitPromptChange: (visible) => promptStates.push(visible),
   });
   history.bindController(controller);
 
@@ -83,23 +100,92 @@ test('delays guard push until user activation, then keeps root back inside app',
   assert.equal(history.entries.length, 2);
   assert.equal(history.index, 1);
 
-  // Swiping back at root hits base (index 0) and immediately re-arms guard (index 1), never quitting
+  // First back at root lands on base (index 0), captures it, and shows exit prompt without pushState
+  const pushesBefore = history.pushCount;
   assert.equal(history.simulateUserBack(), true);
-  assert.equal(history.index, 1);
-  assert.equal(history.entries.length, 2);
+  assert.equal(history.index, 0);
+  assert.equal(history.pushCount, pushesBefore);
+  assert.equal(controller.isExitArmed(), true);
+  assert.deepEqual(promptStates, [true]);
 
-  // A second consecutive back swipe also stays in the app
-  assert.equal(history.simulateUserBack(), true);
-  assert.equal(history.index, 1);
+  // Quick second back at index 0 exits naturally
+  assert.equal(history.simulateUserBack(), false);
 
   controller.destroy();
 });
 
-test('closes stacked modals and sub-menus in priority order before stopping at root', async () => {
+test('re-arms guard via history.go(+1) after exit prompt timeout expires so next back stays in app', async () => {
   const history = new MockBrowserHistory();
+  const promptStates: boolean[] = [];
+  const controller = new BackNavigationController(history, {
+    token: 'tok_timeout',
+    initialActivated: true,
+    exitConfirmTimeoutMs: 40,
+    onExitPromptChange: (visible) => promptStates.push(visible),
+  });
+  history.bindController(controller);
+
+  assert.equal(history.index, 1);
+  const pushesBefore = history.pushCount;
+
+  // First back at root -> shows toast, sits at index 0
+  assert.equal(history.simulateUserBack(), true);
+  assert.equal(history.index, 0);
+  assert.equal(controller.isExitArmed(), true);
+  assert.deepEqual(promptStates, [true]);
+
+  // Wait past timeout -> toast hides and guard re-arms with history.go(+1) without calling pushState
+  await new Promise((resolve) => setTimeout(resolve, 70));
+  assert.equal(controller.isExitArmed(), false);
+  assert.deepEqual(promptStates, [true, false]);
+  assert.equal(history.index, 1);
+  assert.equal(history.pushCount, pushesBefore);
+  assert.deepEqual(history.goCalls, [1]);
+
+  // Subsequent back is captured again instead of quitting
+  assert.equal(history.simulateUserBack(), true);
+  assert.equal(controller.isExitArmed(), true);
+  assert.deepEqual(promptStates, [true, false, true]);
+
+  controller.destroy();
+});
+
+test('user interaction during exit prompt window dismisses toast and re-arms guard', () => {
+  const history = new MockBrowserHistory();
+  const promptStates: boolean[] = [];
+  const controller = new BackNavigationController(history, {
+    token: 'tok_interact',
+    initialActivated: true,
+    exitConfirmTimeoutMs: 500,
+    onExitPromptChange: (visible) => promptStates.push(visible),
+  });
+  history.bindController(controller);
+
+  assert.equal(history.simulateUserBack(), true);
+  assert.equal(history.index, 0);
+  assert.equal(controller.isExitArmed(), true);
+
+  // User taps something in the app instead of pressing Back again
+  controller.markActivated();
+  assert.equal(controller.isExitArmed(), false);
+  assert.equal(history.index, 1);
+  assert.deepEqual(promptStates, [true, false]);
+
+  // Next root back captures again
+  assert.equal(history.simulateUserBack(), true);
+  assert.equal(controller.isExitArmed(), true);
+
+  controller.destroy();
+});
+
+test('closes stacked modals and sub-menus in priority order before root double-back exit', async () => {
+  const history = new MockBrowserHistory();
+  const promptStates: boolean[] = [];
   const controller = new BackNavigationController(history, {
     token: 'tok2',
     initialActivated: true,
+    exitConfirmTimeoutMs: 200,
+    onExitPromptChange: (visible) => promptStates.push(visible),
   });
   history.bindController(controller);
 
@@ -137,6 +223,7 @@ test('closes stacked modals and sub-menus in priority order before stopping at r
   assert.equal(subViewOpen, true);
   assert.equal(aboutOpen, true);
   assert.equal(history.index, 3);
+  assert.deepEqual(promptStates, []);
 
   // Back #2 -> closes About sub-view (priority 60)
   assert.equal(history.simulateUserBack(), true);
@@ -145,6 +232,7 @@ test('closes stacked modals and sub-menus in priority order before stopping at r
   assert.equal(subViewOpen, false);
   assert.equal(aboutOpen, true);
   assert.equal(history.index, 2);
+  assert.deepEqual(promptStates, []);
 
   // Back #3 -> closes About modal (priority 50), returning to Title/Game root
   assert.equal(history.simulateUserBack(), true);
@@ -152,11 +240,16 @@ test('closes stacked modals and sub-menus in priority order before stopping at r
   assert.deepEqual(events, ['close:inspector', 'close:subview', 'close:about']);
   assert.equal(aboutOpen, false);
   assert.equal(history.index, 1);
+  assert.deepEqual(promptStates, []);
 
-  // Back #4 -> at root, does NOT exit and re-arms guard
+  // Back #4 -> at root, captures and shows exit prompt without quitting
   assert.equal(history.simulateUserBack(), true);
-  assert.equal(history.index, 1);
+  assert.equal(history.index, 0);
+  assert.deepEqual(promptStates, [true]);
   assert.deepEqual(events, ['close:inspector', 'close:subview', 'close:about']);
+
+  // Back #5 -> quick second back at root exits
+  assert.equal(history.simulateUserBack(), false);
 
   controller.destroy();
 });
@@ -200,9 +293,12 @@ test('programmatic UI close trims history without firing onBack and handles rapi
 
 test('multi-level backdrop close trims multiple history entries cleanly', async () => {
   const history = new MockBrowserHistory();
+  const promptStates: boolean[] = [];
   const controller = new BackNavigationController(history, {
     token: 'tok4',
     initialActivated: true,
+    exitConfirmTimeoutMs: 200,
+    onExitPromptChange: (visible) => promptStates.push(visible),
   });
   history.bindController(controller);
 
@@ -224,14 +320,16 @@ test('multi-level backdrop close trims multiple history entries cleanly', async 
   assert.equal(closedByBack, 0);
   assert.equal(history.index, 1);
 
-  // Guard still prevents quitting at root
+  // First root back is captured with exit prompt; second exits
   assert.equal(history.simulateUserBack(), true);
-  assert.equal(history.index, 1);
+  assert.equal(history.index, 0);
+  assert.deepEqual(promptStates, [true]);
+  assert.equal(history.simulateUserBack(), false);
 
   controller.destroy();
 });
 
-test('no-op blocker prevents lower handlers from closing and re-arms history', async () => {
+test('no-op blocker prevents lower handlers from closing and re-arms history via forward go without pushState', async () => {
   const history = new MockBrowserHistory();
   const controller = new BackNavigationController(history, {
     token: 'tok5',
@@ -249,13 +347,15 @@ test('no-op blocker prevents lower handlers from closing and re-arms history', a
   await flushMicrotasks();
   assert.equal(history.index, 3);
 
+  const pushesBefore = history.pushCount;
   assert.equal(history.simulateUserBack(), true);
   assert.equal(lowerClosed, false);
 
-  // Wait past POP_FALLBACK_RECONCILE_MS (60ms) so blocker re-arms
+  // Wait past POP_FALLBACK_RECONCILE_MS (60ms) so blocker re-arms via history.go(+1)
   await new Promise((resolve) => setTimeout(resolve, 90));
   assert.equal(history.index, 3);
   assert.equal(lowerClosed, false);
+  assert.equal(history.pushCount, pushesBefore);
 
   controller.destroy();
 });
@@ -283,6 +383,107 @@ test('browser forward navigation does not invoke onBack', async () => {
   assert.equal(history.simulateUserForward(), true);
   await flushMicrotasks();
   assert.equal(closed, false);
+  assert.equal(history.index, 1);
+
+  controller.destroy();
+});
+
+test('recovers cleanly via history.go(+1) when browser skips guard entry while closing a modal', async () => {
+  const history = new MockBrowserHistory();
+  const promptStates: boolean[] = [];
+  const controller = new BackNavigationController(history, {
+    token: 'tok_skip',
+    initialActivated: true,
+    exitConfirmTimeoutMs: 200,
+    onExitPromptChange: (visible) => promptStates.push(visible),
+  });
+  history.bindController(controller);
+
+  let settingsOpen = true;
+  controller.register('settings', 50, () => {
+    settingsOpen = false;
+    controller.unregister('settings');
+  });
+  await flushMicrotasks();
+  assert.equal(history.index, 2);
+
+  const pushesBefore = history.pushCount;
+  // Simulate Chrome History Manipulation Intervention skipping entry 1 (jumping 2 -> 0)
+  assert.equal(history.simulateUserBackSkipping(1), true);
+  await flushMicrotasks();
+
+  // Modal closed without showing exit prompt, and guard was restored to index 1 without pushState
+  assert.equal(settingsOpen, false);
+  assert.deepEqual(promptStates, []);
+  assert.equal(controller.isExitArmed(), false);
+  assert.equal(history.index, 1);
+  assert.equal(history.pushCount, pushesBefore);
+
+  // Subsequent root back still captures with exit prompt instead of quitting
+  assert.equal(history.simulateUserBack(), true);
+  assert.equal(history.index, 0);
+  assert.deepEqual(promptStates, [true]);
+
+  controller.destroy();
+});
+
+test('triggerTopBack invokes highest priority handler for iOS standalone swipe fallback', async () => {
+  const history = new MockBrowserHistory();
+  const controller = new BackNavigationController(history, {
+    token: 'tok_ios',
+    initialActivated: true,
+  });
+  history.bindController(controller);
+
+  assert.equal(controller.triggerTopBack(), false);
+
+  const closed: string[] = [];
+  controller.register('settings', 50, () => {
+    closed.push('settings');
+    controller.unregister('settings');
+  });
+  controller.register('scheme', 60, () => {
+    closed.push('scheme');
+    controller.unregister('scheme');
+  });
+  await flushMicrotasks();
+  assert.equal(history.index, 3);
+
+  assert.equal(controller.triggerTopBack(), true);
+  await flushMicrotasks();
+  assert.deepEqual(closed, ['scheme']);
+  assert.equal(history.index, 2);
+
+  assert.equal(controller.triggerTopBack(), true);
+  await flushMicrotasks();
+  assert.deepEqual(closed, ['scheme', 'settings']);
+  assert.equal(history.index, 1);
+  assert.equal(controller.triggerTopBack(), false);
+
+  controller.destroy();
+});
+
+test('handleVisibilityVisible clears stale exit prompt and restores guard after returning from background', async () => {
+  const history = new MockBrowserHistory();
+  const promptStates: boolean[] = [];
+  const controller = new BackNavigationController(history, {
+    token: 'tok_vis',
+    initialActivated: true,
+    exitConfirmTimeoutMs: 500,
+    onExitPromptChange: (visible) => promptStates.push(visible),
+  });
+  history.bindController(controller);
+
+  assert.equal(history.simulateUserBack(), true);
+  assert.equal(history.index, 0);
+  assert.equal(controller.isExitArmed(), true);
+
+  // User exits/backgrounds app and later returns
+  controller.handleVisibilityVisible();
+  await flushMicrotasks();
+
+  assert.equal(controller.isExitArmed(), false);
+  assert.deepEqual(promptStates, [true, false]);
   assert.equal(history.index, 1);
 
   controller.destroy();

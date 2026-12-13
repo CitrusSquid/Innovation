@@ -5,6 +5,16 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+export const GITHUB_PAGES_URL = 'https://citrussquid.github.io/Innovation/';
+
+function detectGitHubPages(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.location.origin.toLowerCase() === 'https://citrussquid.github.io' &&
+    window.location.pathname.toLowerCase().startsWith('/innovation')
+  );
+}
+
 function detectStandalone(): boolean {
   if (typeof window === 'undefined') return false;
   const nav = window.navigator as Navigator & { standalone?: boolean };
@@ -75,6 +85,7 @@ export function usePwaInstall() {
   const isLocalFile =
     typeof window !== 'undefined' &&
     (window.location.protocol === 'file:' || window.location.protocol === 'content:');
+  const isGitHubPages = detectGitHubPages();
   const isIosSafari = detectIosSafari();
   const isStandalone = sharedIsStandalone;
   const hasNativePrompt = sharedDeferredPrompt !== null;
@@ -101,6 +112,15 @@ export function usePwaInstall() {
       return;
     }
 
+    if (!isGitHubPages) {
+      setInstallHint((prev) =>
+        prev
+          ? null
+          : `Visit ${GITHUB_PAGES_URL} to install as a PWA or use settings -> Save Offline HTML`
+      );
+      return;
+    }
+
     if (isIosSafari) {
       setInstallHint((prev) =>
         prev ? null : 'In Safari, tap Share → Add to Home Screen to install for offline play.'
@@ -111,15 +131,16 @@ export function usePwaInstall() {
     setInstallHint((prev) =>
       prev
         ? null
-        : 'Open the GitHub Pages site in Chrome, Edge, or Safari to install as an app, or use Settings → Save Offline HTML.'
+        : 'Open in Chrome, Edge, or Safari to install as a PWA, or use Settings → Save Offline HTML.'
     );
-  }, [isIosSafari]);
+  }, [isGitHubPages, isIosSafari]);
 
   return {
     canInstall,
     hasNativePrompt,
     isStandalone,
     isLocalFile,
+    isGitHubPages,
     isIosSafari,
     installHint,
     triggerInstall,

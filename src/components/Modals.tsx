@@ -2335,6 +2335,47 @@ export const AboutModal: React.FC<{
                   or designer Carl Chudyk. Innovation is a trademark of Asmadi Games. All game
                   rules, card names, and concepts belong to their respective owners.
                 </p>
+                <div className="pt-1 space-y-2.5 text-xs sm:text-sm text-t-text-muted leading-relaxed">
+                  <p className="font-semibold text-t-text">About this game:</p>
+                  <p>
+                    This is an entirely vibe coded project, made with Gemini Hydrogen and Neon.
+                    What a time we live in. Over the last few years, AI has gone from a curiosity
+                    to something we can now use to make a finished project. I don&apos;t have much
+                    coding experience and work a full time job in another field, so without it I
+                    would never have been able to make this. I was able to rapidly iterate and
+                    complete this in a few weeks, while also using it as an easily accessible
+                    source of information to improve my skills and knowledge. Prior to this, I never
+                    knew how to use Git, how to design a UI, or how to create an AI for a board
+                    game. I hope you enjoy playing this as much as I enjoyed making it.
+                  </p>
+                  <p>
+                    Let me know via the{' '}
+                    <a
+                      href="https://boardgamegeek.com/thread/3804492/innovation-4th-edition-unofficial-digital-adaption"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-t-highlight underline hover:text-t-highlight-bright"
+                    >
+                      Innovation BoardGameGeek thread
+                    </a>{' '}
+                    or{' '}
+                    <a
+                      href="https://github.com/citricsquid"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-t-highlight underline hover:text-t-highlight-bright"
+                    >
+                      GitHub
+                    </a>{' '}
+                    if you find any issues, have any suggestions, or if you can consistently beat
+                    the Expert level AI. I&apos;d love to know how it holds up.
+                  </p>
+                  <p>
+                    I would like to also offer a thank you to Asmadi Games for letting me produce
+                    this unofficial version of their wonderful creation, and for everyone who has
+                    offered me feedback and found bugs in the game.
+                  </p>
+                </div>
               </div>
 
               <div className="pt-3 border-t border-t-border/15 space-y-3">

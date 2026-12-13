@@ -25,6 +25,7 @@ import { useBackHandler } from '../contexts/BackNavigationContext';
 import { usePwaInstall } from '../hooks/usePwaInstall';
 import { ColorShapeMark } from './IconGlyph';
 import { OfflineExportButton } from './OfflineExportButton';
+import { PwaInstallHintText } from './PwaInstallHintText';
 
 interface SettingsModalProps {
   open: boolean;
@@ -523,7 +524,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
                 {canInstall && installHint && (
                   <p className="text-[11px] text-t-text-soft bg-t-table border border-t-border/20 rounded-lg px-3 py-2">
-                    {installHint}
+                    <PwaInstallHintText hint={installHint} />
                   </p>
                 )}
               </section>
