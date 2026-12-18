@@ -1,4 +1,4 @@
-const CACHE_NAME = 'innovation-4e-v1.13';
+const CACHE_NAME = 'innovation-4e-v1.14';
 const PRECACHE_URLS = [
   './index.html',
   './manifest.webmanifest',
