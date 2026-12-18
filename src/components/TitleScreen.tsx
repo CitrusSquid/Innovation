@@ -17,6 +17,7 @@ import {
 import { hasHumanOpponents, resolveUndoMode } from '../engine/undo';
 import { loadLastMatchSetup, saveLastMatchSetup } from '../engine/storage';
 import type {
+  AIAssistanceMode,
   GameConfig,
   GameState,
   GameVariant,
@@ -76,6 +77,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const [variant, setVariant] = useState<GameVariant>('1v1');
   const [initialSetup] = useState(() => loadLastMatchSetup());
   const [undoMode, setUndoMode] = useState<UndoMode>(() => initialSetup?.undoMode ?? 'off');
+  const [aiAssistanceEnabled, setAiAssistanceEnabled] = useState<boolean>(() =>
+    Boolean(initialSetup?.aiAssistanceEnabled)
+  );
   const [playerIsAI, setPlayerIsAI] = useState<[boolean, boolean, boolean, boolean]>(DEFAULT_AI_IS_AI);
   const [playerAIBackends, setPlayerAIBackends] = useState<
     [CanonicalAIBackend, CanonicalAIBackend, CanonicalAIBackend, CanonicalAIBackend]
@@ -184,15 +188,20 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       return resolved;
     });
     const humanCount = aiFlags.filter((x) => !x).length;
+    const allAI = humanCount === 0;
     const resolvedUndo = resolveUndoMode(undoMode, variant, aiFlags);
+    const resolvedAiAssistance: AIAssistanceMode =
+      !aiAssistanceEnabled || !tdWeightsAvailable ? 'off' : allAI ? 'full' : 'on';
     saveLastMatchSetup({
       undoMode: resolvedUndo,
+      aiAssistanceEnabled,
       playerAIBackends,
     });
     onStartGame({
       variant,
       controlMode: humanCount > 1 ? 'pass_and_play' : 'vs_ai',
       undoMode: resolvedUndo,
+      aiAssistanceMode: resolvedAiAssistance,
       playerNames: names,
       playerIsAI: aiFlags,
       playerAIBackends: backends,
@@ -200,6 +209,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   };
 
   const activeSeatAiFlags = playerIsAI.slice(0, activeSeatCount);
+  const allActiveSeatsAI = activeSeatAiFlags.every(Boolean);
   const humanOpponentsPresent = hasHumanOpponents(variant, activeSeatAiFlags);
   const effectiveUndoMode = resolveUndoMode(undoMode, variant, activeSeatAiFlags);
 
@@ -227,7 +237,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           : 'justify-center px-4 py-8 sm:px-8'
       }`}
     >
-      <div className={`w-full ${showPlaySetup ? 'sm:max-w-lg' : 'max-w-md space-y-6'}`}>
+      <div className={`w-full ${showPlaySetup ? 'sm:max-w-md' : 'max-w-md space-y-6'}`}>
         {!showPlaySetup && (
           <div className="text-center">
             <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-t-text">
@@ -337,8 +347,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </footer>
           </>
         ) : (
-          <section className="min-h-screen sm:min-h-0 rounded-none sm:rounded-xl bg-t-panel border border-t-border/20 px-safe pt-safe pb-4 sm:p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-t-border/15">
+          <section className="min-h-screen sm:min-h-0 rounded-none sm:rounded-xl bg-t-panel border border-t-border/20 px-safe pt-safe pb-3 sm:p-3.5 shadow-2xl space-y-2.5">
+            <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-t-border/15">
               <div className="flex items-center gap-2.5 min-w-0">
                 <button
                   type="button"
@@ -386,16 +396,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             )}
 
             {autoSavedGame && autoSavedGame.phase !== 'gameover' && (
-              <div className="rounded-xl bg-t-table border border-t-accent/50 p-3.5 space-y-2.5">
+              <div className="rounded-lg bg-t-table border border-t-accent/50 p-2.5 space-y-1.5">
                 <div className="text-xs text-t-text-soft">
                   {autoSavedGame.variant} · Turn {autoSavedGame.turnNumber} ·{' '}
                   {autoSavedGame.players.map((p) => p.name).join(' vs ')}
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={onResumeAutoSave}
-                    className="flex-1 inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-lg bg-t-text text-t-on-text-btn text-sm font-semibold hover:bg-t-text-soft cursor-pointer whitespace-nowrap"
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg bg-t-text text-t-on-text-btn text-sm font-semibold hover:bg-t-text-soft cursor-pointer whitespace-nowrap"
                   >
                     <RotateCcw className="w-4 h-4" />
                     <span>Resume Match</span>
@@ -404,7 +414,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     type="button"
                     onClick={onDeleteAutoSave}
                     aria-label="Delete saved match"
-                    className="inline-flex items-center justify-center min-h-[42px] px-3 py-2 rounded-lg border border-t-border/25 text-xs font-medium text-t-text-soft hover:bg-[#8E2920]/40 hover:border-[#E26D5C] cursor-pointer"
+                    className="inline-flex items-center justify-center min-h-[36px] px-2.5 py-1.5 rounded-lg border border-t-border/25 text-xs font-medium text-t-text-soft hover:bg-[#8E2920]/40 hover:border-[#E26D5C] cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -412,13 +422,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </div>
             )}
 
-            <div className="space-y-1.5">
-              <div className="grid grid-cols-3 gap-2">
+            <div className="space-y-1">
+              <div className="grid grid-cols-3 gap-1.5">
                 <button
                   type="button"
                   onClick={() => setVariant('1v1')}
                   aria-pressed={variant === '1v1'}
-                  className={`min-h-[44px] rounded-lg border text-sm font-semibold transition-colors cursor-pointer ${
+                  className={`min-h-[36px] rounded-lg border text-sm font-semibold transition-colors cursor-pointer ${
                     variant === '1v1'
                       ? 'bg-t-text text-t-on-text-btn border-t-text'
                       : 'bg-t-table text-t-text-muted border-t-border/20 hover:border-t-border/50'
@@ -430,7 +440,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   type="button"
                   onClick={() => setVariant('1v1v1')}
                   aria-pressed={variant === '1v1v1'}
-                  className={`min-h-[44px] rounded-lg border text-sm font-semibold transition-colors cursor-pointer ${
+                  className={`min-h-[36px] rounded-lg border text-sm font-semibold transition-colors cursor-pointer ${
                     variant === '1v1v1'
                       ? 'bg-t-text text-t-on-text-btn border-t-text'
                       : 'bg-t-table text-t-text-muted border-t-border/20 hover:border-t-border/50'
@@ -442,7 +452,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   type="button"
                   onClick={() => setVariant('2v2')}
                   aria-pressed={variant === '2v2'}
-                  className={`min-h-[44px] rounded-lg border text-sm font-semibold transition-colors cursor-pointer ${
+                  className={`min-h-[36px] rounded-lg border text-sm font-semibold transition-colors cursor-pointer ${
                     variant === '2v2'
                       ? 'bg-t-text text-t-on-text-btn border-t-text'
                       : 'bg-t-table text-t-text-muted border-t-border/20 hover:border-t-border/50'
@@ -451,7 +461,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   2 v 2
                 </button>
               </div>
-              <div className="min-h-5 flex items-center justify-center text-xs font-mono-num text-t-highlight">
+              <div className="flex items-center justify-center text-[11px] font-mono-num text-t-highlight">
                 {variant === '1v1'
                   ? '6 achievements required to win'
                   : variant === '1v1v1'
@@ -470,56 +480,94 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               type="button"
               data-start="true"
               onClick={launch}
-              className="w-full min-h-[48px] rounded-xl bg-t-accent text-t-on-accent font-bold text-base flex items-center justify-center gap-2 hover:bg-t-accent-hover transition-colors shadow-lg cursor-pointer"
+              className="w-full min-h-[40px] rounded-lg bg-t-accent text-t-on-accent font-bold text-sm flex items-center justify-center gap-2 hover:bg-t-accent-hover transition-colors shadow-lg cursor-pointer"
             >
-              <Play className="w-5 h-5 fill-current" />
+              <Play className="w-4 h-4 fill-current" />
               <span>Start Match</span>
             </button>
 
-            <div className="rounded-lg border border-t-border/15 bg-t-table/65 px-3 py-2 flex items-center justify-between gap-3">
-              <div className="text-xs font-semibold text-t-text">Undo</div>
-              <div
-                className="inline-grid grid-cols-3 rounded-lg bg-t-table border border-t-border/20 p-0.5 shrink-0"
-                role="group"
-                aria-label="Undo mode"
-              >
-                {(
-                  [
-                    { id: 'off', label: 'Off' },
-                    { id: 'fair', label: 'Fair' },
-                    { id: 'full', label: 'Full' },
-                  ] as const
-                ).map((opt) => {
-                  const disabled = opt.id === 'full' && humanOpponentsPresent;
-                  const active = effectiveUndoMode === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => setUndoMode(opt.id)}
-                      aria-pressed={active}
-                      title={
-                        disabled
-                          ? 'Full undo is unavailable in matches with human opponents'
-                          : undefined
-                      }
-                      className={`min-h-[30px] px-3 rounded-md text-xs font-semibold transition-colors ${
-                        disabled
-                          ? 'opacity-35 cursor-not-allowed text-t-text-faint'
-                          : active
-                          ? 'bg-t-accent text-t-on-accent cursor-pointer'
-                          : 'text-t-text-sub hover:text-t-text cursor-pointer'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
+            <div className="rounded-lg border border-t-border/15 bg-t-table/70 divide-y divide-t-border/12">
+              <div className="px-2.5 py-1.5 flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-t-text">Undo</div>
+                <div
+                  className="inline-grid grid-cols-3 rounded-md bg-t-table border border-t-border/20 p-0.5 shrink-0"
+                  role="group"
+                  aria-label="Undo mode"
+                >
+                  {(
+                    [
+                      { id: 'off', label: 'Off' },
+                      { id: 'fair', label: 'Fair' },
+                      { id: 'full', label: 'Full' },
+                    ] as const
+                  ).map((opt) => {
+                    const disabled = opt.id === 'full' && humanOpponentsPresent;
+                    const active = effectiveUndoMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => setUndoMode(opt.id)}
+                        aria-pressed={active}
+                        title={
+                          disabled
+                            ? 'Full undo is unavailable in matches with human opponents'
+                            : undefined
+                        }
+                        className={`min-h-[26px] px-2.5 rounded text-xs font-semibold transition-colors ${
+                          disabled
+                            ? 'opacity-35 cursor-not-allowed text-t-text-faint'
+                            : active
+                            ? 'bg-t-accent text-t-on-accent cursor-pointer'
+                            : 'text-t-text-sub hover:text-t-text cursor-pointer'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="px-2.5 py-1.5 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-t-text">AI Engine Assistance</div>
+                  {!tdWeightsAvailable ? (
+                    <div className="text-[10.5px] text-t-text-faint leading-tight">
+                      Requires TD weights for this mode
+                    </div>
+                  ) : allActiveSeatsAI && aiAssistanceEnabled ? (
+                    <div className="text-[10.5px] text-t-highlight leading-tight">
+                      Defaults to Full (Main AI + True win %)
+                    </div>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={aiAssistanceEnabled && tdWeightsAvailable}
+                  aria-label="AI Engine Assistance"
+                  disabled={!tdWeightsAvailable}
+                  onClick={() => setAiAssistanceEnabled((v) => !v)}
+                  className={`shrink-0 inline-flex items-center w-10 h-5 rounded-full p-0.5 transition-colors ${
+                    !tdWeightsAvailable
+                      ? 'opacity-40 cursor-not-allowed bg-t-elevated'
+                      : aiAssistanceEnabled
+                      ? 'bg-t-accent cursor-pointer'
+                      : 'bg-t-elevated cursor-pointer'
+                  }`}
+                >
+                  <span
+                    className={`w-4 h-4 rounded-full bg-t-text shadow transition-transform ${
+                      aiAssistanceEnabled && tdWeightsAvailable ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
               </div>
             </div>
 
-            <div className="flex flex-col gap-2.5">
+            <div className="flex flex-col gap-1.5">
               {Array.from({ length: activeSeatCount }, (_, idx) => {
                 const isAI = playerIsAI[idx];
                 const isTeamA = variant === '2v2' && idx % 2 === 0;
@@ -528,7 +576,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 return (
                   <div
                     key={idx}
-                    className={`rounded-lg border p-2.5 space-y-2 ${
+                    className={`rounded-lg border p-2 space-y-1.5 ${
                       isTeamA
                         ? 'bg-t-team-a-bg/90 border-t-team-a-border/45'
                         : isTeamB
@@ -536,23 +584,23 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                         : 'bg-t-table/65 border-t-border/15'
                     }`}
                   >
-                    <label
-                      htmlFor={`p${idx + 1}-name`}
-                      className="block text-[11px] font-medium text-t-text-sub"
-                    >
-                      {getSeatLabel(idx)}
-                    </label>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <label
+                        htmlFor={`p${idx + 1}-name`}
+                        className="text-[11px] font-medium text-t-text-sub w-16 shrink-0 truncate"
+                      >
+                        {getSeatLabel(idx)}
+                      </label>
                       <input
                         id={`p${idx + 1}-name`}
                         type="text"
                         maxLength={15}
                         value={playerNames[idx]}
                         onChange={(e) => setSeatName(idx, e.target.value)}
-                        className="flex-1 min-w-0 min-h-[38px] rounded-lg bg-t-table border border-t-border/25 px-3 text-sm text-t-text"
+                        className="flex-1 min-w-0 min-h-[30px] rounded-md bg-t-table border border-t-border/25 px-2.5 text-xs sm:text-sm text-t-text"
                       />
                       <div
-                        className="grid grid-cols-2 rounded-lg bg-t-table border border-t-border/20 p-0.5 shrink-0"
+                        className="grid grid-cols-2 rounded-md bg-t-table border border-t-border/20 p-0.5 shrink-0"
                         role="group"
                         aria-label={`${getSeatLabel(idx)} controller`}
                       >
@@ -560,7 +608,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                           type="button"
                           onClick={() => setSeatIsAI(idx, false)}
                           aria-pressed={!isAI}
-                          className={`min-h-[34px] px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                          className={`min-h-[26px] px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
                             !isAI
                               ? 'bg-t-accent text-t-on-accent'
                               : 'text-t-text-sub hover:text-t-text'
@@ -572,7 +620,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                           type="button"
                           onClick={() => setSeatIsAI(idx, true)}
                           aria-pressed={isAI}
-                          className={`min-h-[34px] px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                          className={`min-h-[26px] px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
                             isAI
                               ? 'bg-t-accent text-t-on-accent'
                               : 'text-t-text-sub hover:text-t-text'
@@ -601,7 +649,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                               if (!disabled) setSeatAIBackend(idx, prof.id);
                             }}
                             aria-pressed={active}
-                            className={`min-h-[34px] px-1.5 rounded-md text-[11px] font-semibold border transition-colors whitespace-nowrap truncate ${
+                            className={`min-h-[28px] px-1.5 rounded text-[11px] font-semibold border transition-colors whitespace-nowrap truncate ${
                               disabled
                                 ? 'bg-t-table/50 border-t-border/10 text-t-text-disabled opacity-35 cursor-not-allowed'
                                 : active

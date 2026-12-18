@@ -20,6 +20,8 @@ import {
   meldCardInstance,
   recordAchievementPopupSeq,
   recordChronologyAchievement,
+  recordMatchReplayStep,
+  recordTurnSnapshot,
   removeCardFromHand,
   syncLastLoggedScores,
 } from './keywords';
@@ -27,6 +29,7 @@ import { generateRandomSeed, shuffleWithSeed } from './rng';
 import { createEmptyBoard, getHighestTopCardAge, getTopCard } from './splay';
 import { resolveUndoMode } from './undo';
 import type {
+  AIAssistanceMode,
   Age,
   CardColor,
   CardDefinition,
@@ -36,6 +39,7 @@ import type {
   OpponentMoveHighlight,
   PlayerState,
   TurnAction,
+  UndoMode,
 } from './types';
 
 export interface LegalTurnOptions {
@@ -205,6 +209,7 @@ export function createGame(
     variant: config.variant,
     controlMode: resolvedControlMode,
     undoMode: resolvedUndoMode,
+    aiAssistanceMode: config.aiAssistanceMode ?? 'off',
     ...(config.fastSimulation ? { fastSimulation: true } : {}),
     phase: 'setup',
     turnNumber: 0,
@@ -228,13 +233,26 @@ export function createGame(
     setupSelections: {},
     pendingPrompts,
     activeDogma: null,
-    actionStats: { tuckedOrScoredCount: 0 },
     lastTurnActionsByPlayer: config.fastSimulation ? undefined : {},
     junkedStandardAges: [],
     highestAgeReachedByPlayer: config.fastSimulation
       ? undefined
       : Object.fromEntries(players.map((p) => [p.id, 1])),
     chronologyEvents: config.fastSimulation ? undefined : [],
+    turnSnapshots: config.fastSimulation ? undefined : [],
+    matchHistory: config.fastSimulation
+      ? undefined
+      : {
+          seed,
+          variant: config.variant,
+          controlMode: resolvedControlMode,
+          playerNames: players.map((p) => p.name),
+          playerIsAI: players.map((p) => p.isAI),
+          playerAIBackends: players.map((p) => p.aiBackend ?? 'heuristic'),
+          manualEndTurn: Boolean(config.manualEndTurn),
+          manualEndTurnForAI: Boolean(config.manualEndTurnForAI),
+          steps: [],
+        },
     log: initialLog,
     victory: null,
   };
@@ -312,9 +330,15 @@ function recordLastTurnHighlight(
 
 function advanceToNextTurn(state: GameState): void {
   if (state.phase === 'gameover') return;
+  recordTurnSnapshot(state);
   let nextIdx = (state.currentPlayerIndex + 1) % state.players.length;
-  while (state.players[nextIdx].eliminated) {
+  let checked = 0;
+  while (state.players[nextIdx].eliminated && checked < state.players.length) {
     nextIdx = (nextIdx + 1) % state.players.length;
+    checked += 1;
+  }
+  if (state.players[nextIdx].eliminated) {
+    return;
   }
   state.currentPlayerIndex = nextIdx;
   state.turnNumber += 1;
@@ -342,22 +366,53 @@ export function setManualEndTurn(
   manual: boolean,
   manualForAI?: boolean
 ): GameState {
+  const prevManual = Boolean(rawState.manualEndTurn);
+  const prevManualForAI = rawState.manualEndTurnForAI;
+  const activeRaw = rawState.players[rawState.currentPlayerIndex];
+  const nextManualForAI = manualForAI !== undefined ? manualForAI : prevManualForAI;
+  const shouldHoldTurn = manual && (!activeRaw?.isAI || Boolean(nextManualForAI));
+  const needsAdvance =
+    !shouldHoldTurn &&
+    rawState.phase === 'playing' &&
+    rawState.pendingPrompts.length === 0 &&
+    rawState.actionsRemaining <= 0;
+  if (prevManual === manual && prevManualForAI === nextManualForAI && !needsAdvance) {
+    return rawState;
+  }
   const state = cloneGameState(rawState);
   state.manualEndTurn = manual;
   if (manualForAI !== undefined) {
     state.manualEndTurnForAI = manualForAI;
   }
-  const activePlayer = state.players[state.currentPlayerIndex];
-  const shouldHoldTurn =
-    manual && (!activePlayer?.isAI || Boolean(state.manualEndTurnForAI));
-  if (
-    !shouldHoldTurn &&
-    state.phase === 'playing' &&
-    state.pendingPrompts.length === 0 &&
-    state.actionsRemaining <= 0
-  ) {
+  if (needsAdvance) {
     advanceToNextTurn(state);
   }
+  recordMatchReplayStep(state, {
+    kind: 'set_manual_end_turn',
+    manual,
+    ...(manualForAI !== undefined ? { manualForAI } : {}),
+  });
+  return state;
+}
+
+/**
+ * Updates the active match's Undo mode mid-game (used by Debug Tools).
+ */
+export function setGameUndoMode(rawState: GameState, undoMode: UndoMode): GameState {
+  const state = cloneGameState(rawState);
+  state.undoMode = undoMode;
+  return state;
+}
+
+/**
+ * Updates the active match's AI Engine Assistance mode mid-game (used by Debug Tools).
+ */
+export function setGameAiAssistanceMode(
+  rawState: GameState,
+  aiAssistanceMode: AIAssistanceMode
+): GameState {
+  const state = cloneGameState(rawState);
+  state.aiAssistanceMode = aiAssistanceMode;
   return state;
 }
 
@@ -370,14 +425,12 @@ function advanceTurnOrAction(state: GameState): void {
   const activePlayer = state.players[state.currentPlayerIndex];
   if (activePlayer?.eliminated) {
     state.actionsRemaining = 0;
-    state.actionStats = { tuckedOrScoredCount: 0 };
     state.revealedCardIds = [];
     advanceToNextTurn(state);
     return;
   }
 
   state.actionsRemaining = Math.max(0, state.actionsRemaining - 1);
-  state.actionStats = { tuckedOrScoredCount: 0 };
   state.revealedCardIds = [];
 
   if (state.actionsRemaining <= 0) {
@@ -399,11 +452,13 @@ function finalizeSetupIfReady(state: GameState): void {
     const card = removeCardFromHand(player, chosenId);
     meldCardInstance(state, player.id, card);
     meldedByPlayer.push({ playerIndex: i, playerId: player.id, cardName: card.name });
-    appendLog(state, player.id, `Melded starting card ${card.name} (Age ${card.age} ${card.color}).`);
+    appendLog(state, player.id, `Melded starting card ${card.name} [${card.age}].`);
   }
 
-  // First player: card title first in alphabetical order
-  meldedByPlayer.sort((a, b) => a.cardName.localeCompare(b.cardName) || a.playerIndex - b.playerIndex);
+  // First player: card title first in deterministic ASCII order
+  meldedByPlayer.sort(
+    (a, b) => (a.cardName < b.cardName ? -1 : a.cardName > b.cardName ? 1 : 0) || a.playerIndex - b.playerIndex
+  );
   const first = meldedByPlayer[0];
   state.currentPlayerIndex = first.playerIndex;
   appendLog(
@@ -423,6 +478,7 @@ function finalizeSetupIfReady(state: GameState): void {
     for (const p of state.players) {
       state.highestAgeReachedByPlayer[p.id] = getHighestTopCardAge(p.board);
     }
+    recordTurnSnapshot(state, 0);
   }
 }
 
@@ -465,7 +521,7 @@ function advanceActiveDogma(state: GameState, initiatingPlayerId?: string): void
       stepCardName
     );
     flushStepLogsToSelfExecute(state, ctx, step);
-    if (outcome === 'gameover') {
+    if (outcome === 'gameover' || (state.phase as string) === 'gameover') {
       state.activeDogma = null;
       return;
     }
@@ -534,6 +590,23 @@ export function applyAction(
   options?: { mutateInPlace?: boolean }
 ): GameState {
   const state = options?.mutateInPlace ? rawState : cloneGameState(rawState);
+  const res = applyActionCore(state, action);
+  const clonedAction: TurnAction =
+    action.type === 'answer_prompt'
+      ? {
+          ...action,
+          ...(action.selectedCardIds ? { selectedCardIds: [...action.selectedCardIds] } : {}),
+          ...(action.orderedCardIds ? { orderedCardIds: [...action.orderedCardIds] } : {}),
+        }
+      : { ...action };
+  recordMatchReplayStep(res, { kind: 'action', action: clonedAction });
+  if (res.phase === 'gameover') {
+    recordTurnSnapshot(res);
+  }
+  return res;
+}
+
+function applyActionCore(state: GameState, action: TurnAction): GameState {
   syncLastLoggedScores(state);
 
   if (state.phase === 'gameover') {
@@ -571,28 +644,27 @@ export function applyAction(
     state.pendingPrompts.shift();
 
     if (state.activeDogma) {
-      const step = state.activeDogma.steps[state.activeDogma.currentStepIndex];
-      state.activeDogma.selfExecuteDepth = step?.selfExecuteDepth ?? 0;
-      state.activeDogma.stepLogCursor = state.log.length;
-      state.activeDogma.promptRespondentId = top.playerId;
-      const outcome = resolveDogmaPromptAnswer(state, state.activeDogma, top, action);
-      if (state.activeDogma) {
-        delete state.activeDogma.promptRespondentId;
-      }
-      flushStepLogsToSelfExecute(state, state.activeDogma, step);
-      if (outcome === 'gameover') {
+      const ctx = state.activeDogma;
+      const step = ctx.steps[ctx.currentStepIndex];
+      ctx.selfExecuteDepth = step?.selfExecuteDepth ?? 0;
+      ctx.stepLogCursor = state.log.length;
+      ctx.promptRespondentId = top.playerId;
+      const outcome = resolveDogmaPromptAnswer(state, ctx, top, action);
+      delete ctx.promptRespondentId;
+      flushStepLogsToSelfExecute(state, ctx, step);
+      if (outcome === 'gameover' || (state.phase as string) === 'gameover' || !state.activeDogma) {
         state.activeDogma = null;
         return state;
       }
       if (outcome === 'dogma_complete') {
-        state.activeDogma.currentStepIndex = state.activeDogma.steps.length;
+        ctx.currentStepIndex = ctx.steps.length;
         advanceActiveDogma(state, action.playerId);
         return state;
       }
       if (outcome === 'awaiting_prompt') {
         return state;
       }
-      state.activeDogma.currentStepIndex += 1;
+      ctx.currentStepIndex += 1;
       advanceActiveDogma(state, action.playerId);
       return state;
     }
@@ -642,6 +714,13 @@ export function applyAction(
         fullMessage: res.card
           ? `Drew ${res.card.name} [${res.card.age}] from Age ${res.drawnFromAge}${emptyNote}.`
           : undefined,
+        ...(res.card
+          ? {
+              viewerMessages: {
+                [currentPlayer.id]: `Drew ${res.card.name} [${res.card.age}] from Age ${res.drawnFromAge}${emptyNote}.`,
+              },
+            }
+          : {}),
       }
     );
     advanceTurnOrAction(state);
@@ -652,7 +731,7 @@ export function applyAction(
     const card = removeCardFromHand(currentPlayer, action.cardInstanceId);
     meldCardInstance(state, currentPlayer.id, card);
     recordLastTurnHighlight(state, currentPlayer.id, { kind: 'meld', color: card.color });
-    appendLog(state, currentPlayer.id, `Melded ${card.name} (Age ${card.age} ${card.color}).`);
+    appendLog(state, currentPlayer.id, `Melded ${card.name} [${card.age}].`);
     advanceTurnOrAction(state);
     return state;
   }

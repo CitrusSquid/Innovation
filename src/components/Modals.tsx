@@ -19,7 +19,6 @@ import { CHANGELOG_ENTRIES, LATEST_VERSION } from '../data/changelog';
 import { getSpecialAchievementProgressLabel } from '../engine/ai';
 import {
   AGE_NAMES,
-  ALL_AGES,
   ALL_COLORS,
   COLOR_LABELS,
   formatIconText,
@@ -39,11 +38,11 @@ import {
   serializeGameState,
   type SaveSlotRecord,
 } from '../engine/storage';
-import type { AppSettings, ShowOpponentMovesMode } from '../engine/settings';
+import type { AppSettings } from '../engine/settings';
 import {
   getTDWeightMetadata,
-  importTDWeightBundleJson,
-  resetTDWeights,
+  importTDWeightBundleJsonAsync,
+  resetTDWeightsAsync,
   type TDVariantMetadata,
 } from '../engine/tdWeights';
 import type {
@@ -81,6 +80,61 @@ import { CardTile, groupCountByAge } from './CardView';
 import { COLOR_THEMES, ColorShapeMark, IconGlyph } from './IconGlyph';
 import { OfflineExportButton } from './OfflineExportButton';
 import { downloadTextFile } from '../utils/offlineExport';
+
+interface EscapeEntry {
+  id: symbol;
+  priority: number;
+  seq: number;
+  onClose: () => void;
+}
+
+const activeEscapeEntries: EscapeEntry[] = [];
+let nextEscapeSeq = 1;
+let escapeListenerAttached = false;
+
+function handleGlobalEscapeKeyDown(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || activeEscapeEntries.length === 0) return;
+  let top = activeEscapeEntries[0];
+  for (let i = 1; i < activeEscapeEntries.length; i++) {
+    const candidate = activeEscapeEntries[i];
+    if (
+      candidate.priority > top.priority ||
+      (candidate.priority === top.priority && candidate.seq > top.seq)
+    ) {
+      top = candidate;
+    }
+  }
+  e.preventDefault();
+  top.onClose();
+}
+
+function useEscapeKey(active: boolean, onClose: () => void, priority = 50) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!active || typeof window === 'undefined') return;
+    const entry: EscapeEntry = {
+      id: Symbol('escape'),
+      priority,
+      seq: nextEscapeSeq++,
+      onClose: () => onCloseRef.current(),
+    };
+    activeEscapeEntries.push(entry);
+    if (!escapeListenerAttached) {
+      window.addEventListener('keydown', handleGlobalEscapeKeyDown);
+      escapeListenerAttached = true;
+    }
+    return () => {
+      const idx = activeEscapeEntries.indexOf(entry);
+      if (idx >= 0) activeEscapeEntries.splice(idx, 1);
+      if (activeEscapeEntries.length === 0 && escapeListenerAttached) {
+        window.removeEventListener('keydown', handleGlobalEscapeKeyDown);
+        escapeListenerAttached = false;
+      }
+    };
+  }, [active, priority]);
+}
 
 const DOGMA_PARTICIPANT_TONE_CLASSES: Record<
   DogmaParticipantStatus['highlight'],
@@ -781,6 +835,8 @@ export const PileSummaryModal: React.FC<{
     setCardSortOrder('desc');
   }, [target]);
 
+  useEscapeKey(Boolean(target), onClose, 50);
+
   if (!target) return null;
 
   const items = target.cards ?? target.backs ?? [];
@@ -1226,20 +1282,12 @@ export const CardInspectorModal: React.FC<{
   const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
 
   useBackHandler(Boolean(card || stack), onClose, backPriority);
+  useEscapeKey(Boolean(card || stack), onClose, Math.max(50, 100 - backPriority));
 
   useEffect(() => {
     setFocusedCardId(null);
     setHoveredCardId(null);
   }, [stack, card]);
-
-  useEffect(() => {
-    if (!card && !stack) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [card, stack, onClose]);
 
   if (!card && !stack) return null;
 
@@ -1421,6 +1469,7 @@ export const CardInspectorModal: React.FC<{
 
 export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   useBackHandler(true, onClose, 50);
+  useEscapeKey(true, onClose, 50);
   return (
   <div
     className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-black/75 p-0 sm:p-4"
@@ -1585,8 +1634,9 @@ export const RulesModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 export const SaveLoadModal: React.FC<{
   currentState: GameState | null;
   onLoadState: (state: GameState) => void;
+  onDeleteAutoSave?: () => void;
   onClose: () => void;
-}> = ({ currentState, onLoadState, onClose }) => {
+}> = ({ currentState, onLoadState, onDeleteAutoSave, onClose }) => {
   const [slots, setSlots] = useState<SaveSlotRecord[]>(() => listSaveSlots());
   const [autoSave, setAutoSave] = useState<GameState | null>(() => loadAutoMatch());
   const [slotName, setSlotName] = useState('');
@@ -1596,6 +1646,7 @@ export const SaveLoadModal: React.FC<{
   const storageAvailable = useMemo(() => isLocalStorageAvailable(), []);
 
   useBackHandler(true, onClose, 50);
+  useEscapeKey(true, onClose, 50);
 
   const handleSaveSlot = () => {
     if (!currentState) return;
@@ -1807,6 +1858,7 @@ export const SaveLoadModal: React.FC<{
                   onClick={() => {
                     clearAutoMatch();
                     setAutoSave(null);
+                    onDeleteAutoSave?.();
                   }}
                   aria-label="Delete last saved match"
                   className="min-h-[38px] px-2.5 rounded border border-t-border/20 text-xs text-t-text-muted hover:bg-t-text/10 cursor-pointer"
@@ -1911,6 +1963,7 @@ export const CardBrowserModal: React.FC<{ onClose: () => void }> = ({ onClose })
   const [inspectedCard, setInspectedCard] = useState<CardInstance | null>(null);
 
   useBackHandler(true, onClose, 50);
+  useEscapeKey(true, onClose, 50);
 
   const cardInstances = useMemo(
     () => BASE_CARD_DATABASE.map((def) => instantiateCard(def)),
@@ -1940,6 +1993,15 @@ export const CardBrowserModal: React.FC<{ onClose: () => void }> = ({ onClose })
       );
     });
   }, [cardInstances, selectedAge, selectedColor, search]);
+
+  const [visibleLimit, setVisibleLimit] = useState(36);
+  useEffect(() => {
+    setVisibleLimit(36);
+  }, [selectedAge, selectedColor, search]);
+  const visibleCards = useMemo(
+    () => filtered.slice(0, visibleLimit),
+    [filtered, visibleLimit]
+  );
 
   return (
     <>
@@ -2064,17 +2126,30 @@ export const CardBrowserModal: React.FC<{ onClose: () => void }> = ({ onClose })
                 No cards match the current filter.
               </div>
             ) : (
-              <div className="flex flex-wrap justify-center sm:justify-start gap-3">
-                {filtered.map((card) => (
-                  <CardTile
-                    key={card.instanceId}
-                    card={card}
-                    compact
-                    colorBlindMode
-                    onClick={() => setInspectedCard(card)}
-                  />
-                ))}
-              </div>
+              <>
+                <div className="flex flex-wrap justify-center sm:justify-start gap-3">
+                  {visibleCards.map((card) => (
+                    <CardTile
+                      key={card.instanceId}
+                      card={card}
+                      compact
+                      colorBlindMode
+                      onClick={() => setInspectedCard(card)}
+                    />
+                  ))}
+                </div>
+                {visibleCards.length < filtered.length && (
+                  <div className="mt-4 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleLimit((prev) => prev + 36)}
+                      className="min-h-[38px] px-4 rounded-lg border border-t-border/25 bg-t-table text-xs font-semibold text-t-text hover:border-t-highlight cursor-pointer"
+                    >
+                      Show more ({visibleCards.length} of {filtered.length})
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -2106,6 +2181,7 @@ export const AchieveModal: React.FC<{
   onClaim,
   onClose,
 }) => {
+  useEscapeKey(open, onClose, 50);
   if (!open) return null;
 
   const sortedBacks = [...standardAchievementBacks].sort((a, b) => a.age - b.age);
@@ -2247,6 +2323,13 @@ export const AboutModal: React.FC<{
 
   useBackHandler(true, onClose, 50);
   useBackHandler(subView !== 'main', () => setSubView('main'), 60);
+  useEscapeKey(true, () => {
+    if (subView !== 'main') {
+      setSubView('main');
+    } else {
+      onClose();
+    }
+  }, 50);
 
   const handleWeightFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
@@ -2256,7 +2339,7 @@ export const AboutModal: React.FC<{
       const updated = new Set<string>();
       for (const file of files) {
         const text = await file.text();
-        const res = importTDWeightBundleJson(text);
+        const res = await importTDWeightBundleJsonAsync(text);
         if (!res.ok) {
           setTdStatus({
             kind: 'err',
@@ -2360,7 +2443,7 @@ export const AboutModal: React.FC<{
                     </a>{' '}
                     or{' '}
                     <a
-                      href="https://github.com/citricsquid"
+                      href="https://github.com/citrussquid"
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-t-highlight underline hover:text-t-highlight-bright"
@@ -2512,12 +2595,20 @@ export const AboutModal: React.FC<{
                     <button
                       type="button"
                       onClick={() => {
-                        resetTDWeights();
-                        setTdMeta(getTDWeightMetadata());
-                        onWeightsChanged?.();
-                        setTdStatus({
-                          kind: 'ok',
-                          text: 'Reset all variants to bundled weights.',
+                        void resetTDWeightsAsync().then((res) => {
+                          setTdMeta(getTDWeightMetadata());
+                          onWeightsChanged?.();
+                          if (res.ok) {
+                            setTdStatus({
+                              kind: 'ok',
+                              text: 'Reset all variants to bundled weights.',
+                            });
+                          } else {
+                            setTdStatus({
+                              kind: 'err',
+                              text: res.error ?? 'Reset in-memory weights, but failed to clear persisted weights.',
+                            });
+                          }
                         });
                       }}
                       className="min-h-[40px] rounded-lg border border-t-border/25 bg-t-panel px-3 text-xs font-semibold text-t-text-soft hover:border-t-highlight/50 inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
@@ -2599,6 +2690,7 @@ export const OpponentMoveModal: React.FC<{
   notice: OpponentMoveNotice | null;
   onDismiss: () => void;
 }> = ({ notice, onDismiss }) => {
+  useEscapeKey(Boolean(notice), onDismiss, 60);
   if (!notice) return null;
 
   const displayTitle = formatOpponentMoveDisplayTitle(notice);
@@ -2688,7 +2780,18 @@ export const OpponentMoveModal: React.FC<{
           </div>
         )}
 
-        <p className="text-center text-[11px] text-t-text-faint">Click anywhere to continue</p>
+        <div className="flex justify-center pt-0.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDismiss();
+            }}
+            className="text-center text-[11px] text-t-text-faint hover:text-t-text underline-offset-2 hover:underline px-3 py-1 rounded cursor-pointer"
+          >
+            Click anywhere to continue
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -2699,6 +2802,7 @@ export const SelfExecuteModal: React.FC<{
   isRecap?: boolean;
   onDismiss: () => void;
 }> = ({ event, isRecap = false, onDismiss }) => {
+  useEscapeKey(Boolean(event), onDismiss, 60);
   if (!event) return null;
 
   const displayTitle = isRecap
@@ -2764,7 +2868,18 @@ export const SelfExecuteModal: React.FC<{
           </div>
         )}
 
-        <p className="text-center text-[11px] text-t-text-faint">Click anywhere to continue</p>
+        <div className="flex justify-center pt-0.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDismiss();
+            }}
+            className="text-center text-[11px] text-t-text-faint hover:text-t-text underline-offset-2 hover:underline px-3 py-1 rounded cursor-pointer"
+          >
+            Click anywhere to continue
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -2774,6 +2889,7 @@ export const CardActionNoticeModal: React.FC<{
   notice: DogmaFailureNoticeSummary | null;
   onDismiss: () => void;
 }> = ({ notice, onDismiss }) => {
+  useEscapeKey(Boolean(notice), onDismiss, 60);
   const sourceCard = useMemo(() => {
     if (!notice?.cardDefId) return null;
     const def = BASE_CARD_DATABASE.find((c) => c.id === notice.cardDefId);
@@ -2823,7 +2939,18 @@ export const CardActionNoticeModal: React.FC<{
           </div>
         )}
 
-        <p className="text-center text-[11px] text-t-text-faint">Click anywhere to continue</p>
+        <div className="flex justify-center pt-0.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDismiss();
+            }}
+            className="text-center text-[11px] text-t-text-faint hover:text-t-text underline-offset-2 hover:underline px-3 py-1 rounded cursor-pointer"
+          >
+            Click anywhere to continue
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -2839,6 +2966,7 @@ export const AchievementsWonModal: React.FC<{
   target: AchievementsWonTarget | null;
   onClose: () => void;
 }> = ({ target, onClose }) => {
+  useEscapeKey(Boolean(target), onClose, 50);
   if (!target) return null;
 
   return (
@@ -2933,6 +3061,7 @@ export const JunkPileModal: React.FC<{
   view: PlayerView;
   onClose: () => void;
 }> = ({ open, view, onClose }) => {
+  useEscapeKey(open, onClose, 50);
   if (!open) return null;
 
   const ageCounts = groupCountByAge(view.junkBacks);
@@ -3039,6 +3168,7 @@ export const SpecialAchievementsModal: React.FC<{
   view: PlayerView;
   onClose: () => void;
 }> = ({ open, view, onClose }) => {
+  useEscapeKey(open, onClose, 50);
   if (!open) return null;
 
   const sortedSpecials = getSortedSpecialAchievements(
@@ -3134,6 +3264,7 @@ export const AchievementPopupModal: React.FC<{
   notice: AchievementPopupNotice | null;
   onDismiss: () => void;
 }> = ({ notice, onDismiss }) => {
+  useEscapeKey(Boolean(notice), onDismiss, 60);
   if (!notice) return null;
 
   const displayTitle = notice.isRecap ? `Recap: ${notice.title}` : notice.title;
@@ -3183,7 +3314,18 @@ export const AchievementPopupModal: React.FC<{
             )}
           </>
         )}
-        <p className="pt-1 text-[11px] text-t-text-faint">Click anywhere to continue</p>
+        <div className="flex justify-center pt-1">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDismiss();
+            }}
+            className="text-center text-[11px] text-t-text-faint hover:text-t-text underline-offset-2 hover:underline px-3 py-1 rounded cursor-pointer"
+          >
+            Click anywhere to continue
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -3207,6 +3349,7 @@ export const AllAISetupModal: React.FC<{
   onCancel,
 }) => {
   useBackHandler(open, onCancel, 50);
+  useEscapeKey(open, onCancel, 50);
   if (!open) return null;
 
   return (
@@ -3314,33 +3457,6 @@ export const AllAISetupModal: React.FC<{
               />
             </span>
           </button>
-
-          {/* Opponent Move Popups (clone of Settings screen) */}
-          <div className="rounded-lg border border-t-border/18 bg-t-table px-3.5 py-2.5 space-y-2">
-            <div className="text-sm font-semibold text-t-text">Opponent Move Popups</div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(
-                [
-                  { value: 'off', label: 'Off' },
-                  { value: 'dogma', label: 'Dogma' },
-                  { value: 'full', label: 'Full' },
-                ] as Array<{ value: ShowOpponentMovesMode; label: string }>
-              ).map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => onUpdateSettings({ showOpponentMoves: opt.value })}
-                  className={`min-h-[36px] rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
-                    settings.showOpponentMoves === opt.value
-                      ? 'bg-t-accent text-t-on-accent border-t-accent'
-                      : 'bg-t-panel text-t-text-muted border-t-border/20 hover:text-t-text'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
 
         <div className="px-5 py-4 border-t border-t-border/15 bg-t-table/70 flex items-center gap-2">

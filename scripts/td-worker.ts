@@ -98,6 +98,7 @@ export type WorkerJobResponse =
       tdWins: number;
       heuristicWins: number;
       draws: number;
+      drawWeightSum: number;
       totalTurns: number;
     }
   | {
@@ -106,6 +107,7 @@ export type WorkerJobResponse =
       challengerWins: number;
       opponentWins: number;
       draws: number;
+      drawWeightSum: number;
       totalTurns: number;
     };
 
@@ -254,30 +256,23 @@ if (parentPort) {
     if (req.mode === 'eval') {
       const model = toRuntimeModel(req.model);
       const ws = getWs(req.variant, model.outputSize, model.inputSize);
+      const seatCount = req.variant === '1v1v1' ? 3 : req.variant === '2v2' ? 4 : 2;
       let tdWins = 0;
       let heuristicWins = 0;
       let draws = 0;
+      let drawWeightSum = 0;
       let totalTurns = 0;
 
       for (const g of req.gameIndices) {
-        const pairSeed = req.seedBase + Math.floor(g / 2) * 101;
-        const swap = g % 2 === 1;
-        const tdIds = new Set<string>();
-        if (req.variant === '1v1' || req.variant === '1v1v1') {
-          tdIds.add(swap ? 'p2' : 'p1');
-        } else {
-          if (swap) {
-            tdIds.add('p2');
-            tdIds.add('p4');
-          } else {
-            tdIds.add('p1');
-            tdIds.add('p3');
-          }
-        }
+        const { seed, challengerIds: tdIds } = getSymmetricChallengerSeats(
+          req.variant,
+          g,
+          req.seedBase
+        );
 
         const ep = playFastTrainingEpisode(
           req.variant,
-          pairSeed,
+          seed,
           (state, actorId) => {
             const pv = projectPlayerView(state, actorId);
             if (tdIds.has(actorId)) {
@@ -299,9 +294,14 @@ if (parentPort) {
         );
 
         totalTurns += ep.turns;
-        if (ep.winnerIds.length === 0) draws += 1;
-        else if (ep.winnerIds.some((id) => tdIds.has(id))) tdWins += 1;
-        else heuristicWins += 1;
+        if (ep.winnerIds.length === 0) {
+          draws += 1;
+          drawWeightSum += tdIds.size / seatCount;
+        } else if (ep.winnerIds.some((id) => tdIds.has(id))) {
+          tdWins += 1;
+        } else {
+          heuristicWins += 1;
+        }
       }
 
       const resp: WorkerJobResponse = {
@@ -310,6 +310,7 @@ if (parentPort) {
         tdWins,
         heuristicWins,
         draws,
+        drawWeightSum,
         totalTurns,
       };
       parentPort!.postMessage(resp);
@@ -321,9 +322,11 @@ if (parentPort) {
       const opponent = toRuntimeModel(req.opponentModel);
       const maxH1 = Math.max(TD_MAX_HIDDEN_1, challenger.hidden1Size, opponent.hidden1Size);
       const ws = getWs(req.variant, challenger.outputSize, challenger.inputSize, maxH1);
+      const seatCount = req.variant === '1v1v1' ? 3 : req.variant === '2v2' ? 4 : 2;
       let challengerWins = 0;
       let opponentWins = 0;
       let draws = 0;
+      let drawWeightSum = 0;
       let totalTurns = 0;
 
       for (const g of req.gameIndices) {
@@ -350,9 +353,14 @@ if (parentPort) {
         );
 
         totalTurns += ep.turns;
-        if (ep.winnerIds.length === 0) draws += 1;
-        else if (ep.winnerIds.some((id) => challengerIds.has(id))) challengerWins += 1;
-        else opponentWins += 1;
+        if (ep.winnerIds.length === 0) {
+          draws += 1;
+          drawWeightSum += challengerIds.size / seatCount;
+        } else if (ep.winnerIds.some((id) => challengerIds.has(id))) {
+          challengerWins += 1;
+        } else {
+          opponentWins += 1;
+        }
       }
 
       const resp: WorkerJobResponse = {
@@ -361,6 +369,7 @@ if (parentPort) {
         challengerWins,
         opponentWins,
         draws,
+        drawWeightSum,
         totalTurns,
       };
       parentPort!.postMessage(resp);

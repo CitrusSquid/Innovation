@@ -40,6 +40,8 @@ export type ControlMode = 'vs_ai' | 'pass_and_play';
 
 export type UndoMode = 'off' | 'fair' | 'full';
 
+export type AIAssistanceMode = 'off' | 'on' | 'full';
+
 export type AIBackend =
   | 'heuristic'
   | 'td'
@@ -235,6 +237,18 @@ export interface DogmaStep {
   selfExecuteEventId?: string;
 }
 
+export type PostReturnAction =
+  | 'satellites_splay_purple'
+  | 'escapism_draw_3'
+  | 'vaccination_draw_6'
+  | 'electricity_draw_8'
+  | 'skyscrapers_after_return'
+  | 'mass_media_next_player'
+  | 'reclamation_after_return'
+  | 'solar_sailing_after_return'
+  | 'alchemy_notice'
+  | 'physics_notice';
+
 export interface DogmaSubState {
   phase: string;
   meldedCount?: number;
@@ -248,7 +262,18 @@ export interface DogmaSubState {
   remainingCount?: number;
   tempCards?: CardInstance[];
   targetAge?: Age;
-  postReturnAction?: 'satellites_splay_purple';
+  postReturnAction?: PostReturnAction;
+  publicHideNames?: boolean;
+  notifyAutoReturn?: boolean;
+  postReturnCard?: CardInstance;
+  postReturnCards?: CardInstance[];
+  postReturnColor?: CardColor;
+  postReturnNumber?: number;
+  postReturnCount?: number;
+  postReturnText?: string;
+  postReturnTargetId?: string;
+  postReturnLogs?: string[];
+  postReturnFlag?: boolean;
 }
 
 export interface DogmaExecutionContext {
@@ -297,6 +322,7 @@ export interface ActionLogEntry {
   viewerMessages?: Record<string, string>;
   parentLogId?: string;
   selfExecuteEventId?: string;
+  tdEval?: { winProb: number; delta: number };
 }
 
 export interface VictoryResult {
@@ -336,6 +362,37 @@ export interface MatchChronologyEvent {
   age?: Age;
   scoresByPlayer: Record<string, number>;
   achievementsByPlayer: Record<string, number>;
+}
+
+export interface MatchTurnSnapshot {
+  turn: number;
+  activePlayerId: string;
+  scoresByPlayer: Record<string, number>;
+  achievementsByPlayer: Record<string, number>;
+}
+
+export type MatchReplayStep =
+  | { kind: 'action'; action: TurnAction }
+  | { kind: 'set_manual_end_turn'; manual: boolean; manualForAI?: boolean }
+  | { kind: 'debug_take_card'; playerId: string; defId: string }
+  | { kind: 'debug_end_game'; playerId: string; outcome: 'win' | 'lose' }
+  | { kind: 'debug_take_over'; playerId: string }
+  | { kind: 'debug_swap_player'; humanPlayerId: string; aiPlayerId: string }
+  | {
+      kind: 'debug_update_seats';
+      seats: Array<{ id: string; name: string; isAI: boolean; aiBackend?: AIBackend }>;
+    };
+
+export interface MatchHistory {
+  seed: number;
+  variant: GameVariant;
+  controlMode: ControlMode;
+  playerNames: string[];
+  playerIsAI: boolean[];
+  playerAIBackends: AIBackend[];
+  manualEndTurn: boolean;
+  manualEndTurnForAI: boolean;
+  steps: MatchReplayStep[];
 }
 
 export interface RepeatDrawStepEvent {
@@ -406,6 +463,8 @@ export interface AIDecisionTrace {
   situationSummary: string;
   chosenLabel: string;
   candidates: AIDecisionCandidateTrace[];
+  tdWinProb?: number;
+  tdWinDelta?: number;
 }
 
 export interface GameConfig {
@@ -416,6 +475,7 @@ export interface GameConfig {
   playerAIBackends?: AIBackend[];
   seed?: number;
   undoMode?: UndoMode;
+  aiAssistanceMode?: AIAssistanceMode;
   manualEndTurn?: boolean;
   manualEndTurnForAI?: boolean;
   fastSimulation?: boolean;
@@ -428,6 +488,7 @@ export interface GameState {
   variant: GameVariant;
   controlMode: ControlMode;
   undoMode?: UndoMode;
+  aiAssistanceMode?: AIAssistanceMode;
   fastSimulation?: boolean;
   phase: GamePhase;
   turnNumber: number;
@@ -455,14 +516,12 @@ export interface GameState {
   setupSelections: Record<string, string>;
   pendingPrompts: PendingPrompt[];
   activeDogma: DogmaExecutionContext | null;
-  /** Used for "this action" / "this effect" special checks */
-  actionStats: {
-    tuckedOrScoredCount: number;
-  };
   lastTurnActionsByPlayer?: Record<string, OpponentMoveHighlight[]>;
   junkedStandardAges?: Age[];
   highestAgeReachedByPlayer?: Record<string, number>;
   chronologyEvents?: MatchChronologyEvent[];
+  turnSnapshots?: MatchTurnSnapshot[];
+  matchHistory?: MatchHistory;
   repeatDrawEvents?: RepeatDrawStepEvent[];
   selfExecuteEvents?: SelfExecuteEvent[];
   dogmaFailureEvents?: DogmaFailureRecord[];
@@ -512,6 +571,7 @@ export interface PlayerView {
   variant: GameVariant;
   controlMode: ControlMode;
   undoMode: UndoMode;
+  aiAssistanceMode: AIAssistanceMode;
   phase: GamePhase;
   turnNumber: number;
   currentPlayerId: string;

@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { BASE_CARD_DATABASE, instantiateCard } from '../data/cards/catalog';
 import { chooseAIAction } from './ai';
 import { ALL_AGES } from './constants';
+import { startDogmaStep } from './dogmaEffects';
+import { wasDemandTransferred } from './dogmaHelpers';
 import { applyAction, createGame, setManualEndTurn } from './engine';
 import {
   claimSpecialAchievement,
@@ -336,14 +338,23 @@ test('Age 5 B046-B055: Coal, Pirate Code, Statistics, Steam Engine, Banking, Mea
 });
 
 test('Age 6-8 B056-B085: Vaccination, Democracy, Explosives, Mass Media, Empiricism Victory, Skyscrapers', () => {
-  // B059 Vaccination: demand returns all of 1 score value & triggers [7] draw & meld
+  // B059 Vaccination: demand returns all of 1 score value (prompting return order for 2x [1]) & triggers [6]+[7] draw & meld
   const sVac = makePlayingState();
   meldCardInstance(sVac, 'p1', byId('B059', 'p1_vac')); // 2 leaves
-  scoreCardInstance(sVac, 'p2', byId('B001', 'p2_s1a'));
-  scoreCardInstance(sVac, 'p2', byId('B002', 'p2_s1b'));
+  const vacS1a = byId('B001', 'p2_s1a');
+  const vacS1b = byId('B002', 'p2_s1b');
+  scoreCardInstance(sVac, 'p2', vacS1a);
+  scoreCardInstance(sVac, 'p2', vacS1b);
   fillDeck(sVac, 6, ['B056']);
   fillDeck(sVac, 7, ['B066']);
-  const rVac = applyAction(sVac, { type: 'dogma', playerId: 'p1', color: 'yellow' });
+  let rVac = applyAction(sVac, { type: 'dogma', playerId: 'p1', color: 'yellow' });
+  assert.equal(rVac.pendingPrompts[0]?.kind, 'choose_order');
+  rVac = applyAction(rVac, {
+    type: 'answer_prompt',
+    playerId: 'p2',
+    promptId: rVac.pendingPrompts[0].id,
+    orderedCardIds: [vacS1b.instanceId, vacS1a.instanceId],
+  });
   assert.equal(rVac.players[1].scorePile.length, 0);
   assert.equal(getTopCard(rVac.players[0].board.red)?.defId, 'B066');
 
@@ -1041,5 +1052,222 @@ test('Dogma sub-logs explicitly record draws/melds for Optics, Chemistry, and At
   });
   assert.ok(rAtom.log.some((e) => e.message.includes('Splayed blue right')));
   assert.ok(rAtom.log.some((e) => e.message.includes('Drew & melded COMBUSTION [7]')));
+});
+
+test('Phase 1 audit regressions: B101 RAW 0>=0, B054 lone Astronomy, B111 tie, B107 [2]->[0] stop, B114 multi-return order, mid-Dogma victory, demand isolation, prompt validation', () => {
+  // 1. B101 Self Service RAW: 0 >= 2 * 0 wins immediately when all opponents have 0 achievements
+  const sSelf0 = makePlayingState(5101);
+  meldCardInstance(sSelf0, 'p1', byId('B101', 'p1_ss0'));
+  sSelf0.players[0].achievements = [];
+  sSelf0.players[1].achievements = [];
+  const rSelf0 = applyAction(sSelf0, { type: 'dogma', playerId: 'p1', color: 'green' });
+  assert.equal(rSelf0.phase, 'gameover');
+  assert.equal(rSelf0.victory?.reason, 'card_effect');
+  assert.deepEqual(rSelf0.victory?.winnerPlayerIds, ['p1']);
+
+  // 2. B054 Astronomy FAQ/RAW: lone Astronomy (0 non-purple top cards) claims Universe
+  const sAstLone = makePlayingState(5102);
+  meldCardInstance(sAstLone, 'p1', byId('B054', 'p1_ast_lone'));
+  fillDeck(sAstLone, 6, ['B058']); // non-green/blue stops Ab1 loop
+  const rAstLone = applyAction(sAstLone, { type: 'dogma', playerId: 'p1', color: 'purple' });
+  assert.ok(rAstLone.players[0].achievements.some((a) => a.specialId === 'universe'));
+
+  // 3. B111 Space Traffic: tied highest score stops repeating (1 iteration only)
+  const sStTie = makePlayingState(5103);
+  meldCardInstance(sStTie, 'p1', byId('B111', 'p1_st_tie'));
+  scoreCardInstance(sStTie, 'p1', byId('B001', 'p1_sc1'));
+  scoreCardInstance(sStTie, 'p2', byId('B002', 'p2_sc1')); // tied 1 === 1
+  fillDeck(sStTie, 11, ['B106', 'B107']); // Astrogeology (red [11]), Fusion (red [11])
+  const rStTie = applyAction(sStTie, { type: 'dogma', playerId: 'p1', color: 'green' });
+  assert.equal(rStTie.players[0].board.red.cards.length, 1); // only 1 tuck, did not loop!
+
+  // 4. B107 Fusion: [2] -> choose '0' stops cleanly without scoring [1]; choosing missing [9] stops without failure notice
+  const sFus2 = makePlayingState(5104);
+  meldCardInstance(sFus2, 'p1', byId('B107', 'p1_f11')); // Red [11]
+  meldCardInstance(sFus2, 'p1', byId('B099', 'p1_f10')); // Yellow [10]
+  let rFus2 = applyAction(sFus2, { type: 'dogma', playerId: 'p1', color: 'red' });
+  rFus2 = applyAction(rFus2, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: rFus2.pendingPrompts[0].id,
+    selectedValue: 9, // no [9] on board -> ends Fusion cleanly without failure event
+  });
+  assert.equal(rFus2.pendingPrompts.length, 0);
+  assert.equal(
+    (rFus2.dogmaFailureEvents ?? []).filter((e) => e.kind === 'failure').length,
+    0
+  );
+
+  // Test [2] -> [0] option explicitly by chaining [11]->[9]->[7]->[5]->[3]->[2]:
+  const sFus2Real = makePlayingState(5108);
+  meldCardInstance(sFus2Real, 'p1', byId('B017', 'p1_r2'));  // Red [2]
+  meldCardInstance(sFus2Real, 'p1', byId('B107', 'p1_r11')); // Red [11] over Red [2]
+  meldCardInstance(sFus2Real, 'p1', byId('B092', 'p1_b9'));  // Blue [9]
+  meldCardInstance(sFus2Real, 'p1', byId('B068', 'p1_y7'));  // Yellow [7]
+  meldCardInstance(sFus2Real, 'p1', byId('B008', 'p1_g1'));  // Green [1]
+  meldCardInstance(sFus2Real, 'p1', byId('B050', 'p1_g5'));  // Green [5] over Green [1]
+  meldCardInstance(sFus2Real, 'p1', byId('B034', 'p1_p3'));  // Purple [3]
+  let rf = applyAction(sFus2Real, { type: 'dogma', playerId: 'p1', color: 'red' });
+  for (const v of [9, 7, 5, 3, 2] as Age[]) {
+    rf = applyAction(rf, {
+      type: 'answer_prompt',
+      playerId: 'p1',
+      promptId: rf.pendingPrompts[0].id,
+      selectedValue: v,
+    });
+  }
+  assert.equal(rf.pendingPrompts[0]?.kind, 'choose_option');
+  if (rf.pendingPrompts[0]?.kind === 'choose_option') {
+    assert.deepEqual(
+      rf.pendingPrompts[0].options.map((o) => o.id),
+      ['1', '0']
+    );
+    rf = applyAction(rf, {
+      type: 'answer_prompt',
+      playerId: 'p1',
+      promptId: rf.pendingPrompts[0].id,
+      selectedOptionId: '0',
+    });
+  }
+  assert.equal(rf.pendingPrompts.length, 0);
+  assert.equal(getTopCard(rf.players[0].board.green)?.defId, 'B008'); // Green [1] spared!
+
+  // 5. B114 Escapism: returning 2 same-age hand cards prompts choose_order before drawing 3
+  const sEscOrder = makePlayingState(5109);
+  meldCardInstance(sEscOrder, 'p1', byId('B114', 'p1_esc_ord'));
+  const escPick = byId('B012', 'p1_esc_pick'); // Age 1 Writing
+  const escA = byId('B001', 'p1_esc_a');
+  const escB = byId('B002', 'p1_esc_b');
+  sEscOrder.players[0].hand = [escPick, escA, escB];
+  sEscOrder.decks[1] = [byId('B004', 'd1_only')]; // 1 card in Age 1 deck -> 2nd & 3rd draws pull from returned order!
+  let rEscOrd = applyAction(sEscOrder, { type: 'dogma', playerId: 'p1', color: 'purple' });
+  rEscOrd = applyAction(rEscOrd, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: rEscOrd.pendingPrompts[0].id,
+    selectedCardIds: [escPick.instanceId],
+  });
+  assert.equal(rEscOrd.pendingPrompts[0]?.kind, 'choose_order');
+  rEscOrd = applyAction(rEscOrd, {
+    type: 'answer_prompt',
+    playerId: 'p1',
+    promptId: rEscOrd.pendingPrompts[0].id,
+    orderedCardIds: [escB.instanceId, escA.instanceId],
+  });
+  assert.equal(rEscOrd.pendingPrompts.length, 0);
+  // 3 [1] cards drawn from Escapism (1 from deck + 2 returned in order) plus 1 [2] from self-executing Writing
+  assert.equal(rEscOrd.players[0].hand.length, 4);
+  assert.deepEqual(
+    rEscOrd.players[0].hand.slice(0, 3).map((c) => c.defId),
+    ['B004', 'B002', 'B001']
+  );
+  assert.equal(rEscOrd.players[0].hand[3].age, 2);
+
+  // 6. Mid-Dogma immediate achievement victory (B006 Masonry claiming 6th achievement stops before Sharing Free Draw)
+  const sMidWin = makePlayingState(5110);
+  meldCardInstance(sMidWin, 'p1', byId('B006', 'p1_mas_win')); // 2 towers (yellow)
+  meldCardInstance(sMidWin, 'p1', byId('B001', 'p1_r1'));
+  meldCardInstance(sMidWin, 'p1', byId('B002', 'p1_r2'));
+  meldCardInstance(sMidWin, 'p1', byId('B027', 'p1_r3')); // 3 red cards on board (Optics on top = 0 extra towers)
+  sMidWin.players[0].hand = [];
+  sMidWin.players[0].achievements = [
+    { id: 'a1', kind: 'standard', age: 1 },
+    { id: 'a2', kind: 'standard', age: 2 },
+    { id: 'a3', kind: 'standard', age: 3 },
+    { id: 'a4', kind: 'standard', age: 4 },
+    { id: 'a5', kind: 'standard', age: 5 },
+  ];
+  meldCardInstance(sMidWin, 'p2', byId('B002', 'p2_mw')); // 3 towers
+  meldCardInstance(sMidWin, 'p2', byId('B006', 'p2_mas')); // guarantee >= p1's towers so p2 shares Ab1
+  const p2ShareCard = byId('B001', 'p2_share_arch');
+  sMidWin.players[1].hand = [p2ShareCard];
+  let rMidWin = applyAction(sMidWin, { type: 'dogma', playerId: 'p1', color: 'yellow' });
+  rMidWin = applyAction(rMidWin, {
+    type: 'answer_prompt',
+    playerId: 'p2',
+    promptId: rMidWin.pendingPrompts[0].id,
+    selectedCardIds: [p2ShareCard.instanceId],
+  });
+  assert.equal(rMidWin.phase, 'gameover');
+  assert.equal(rMidWin.victory?.reason, 'achievements');
+  assert.deepEqual(rMidWin.victory?.winnerPlayerIds, ['p1']);
+  assert.equal(rMidWin.players[0].hand.length, 0); // Stopped before Sharing Free Draw!
+
+  // 7. Self-execute demand flag isolation: outer demand transfer must NOT suppress self-executed Oars [1] draw
+  const sSelfOars = makePlayingState(5111);
+  meldCardInstance(sSelfOars, 'p1', byId('B003', 'p1_oars'));
+  sSelfOars.players[0].hand = [];
+  sSelfOars.activeDogma = {
+    activatingPlayerId: 'p1',
+    sourceCardDefId: 'B101',
+    sourceCardName: 'SELF SERVICE',
+    featuredIcon: 'crown',
+    lockedAbilities: [],
+    eligibleToShareIds: [],
+    vulnerableToDemandIds: ['p2'],
+    steps: [
+      {
+        abilityIndex: 2,
+        executingPlayerId: 'p1',
+        isDemand: false,
+        sourceCardDefId: 'B003',
+        sourceCardName: 'OARS',
+        sourceAbility: byId('B003').abilities[1],
+        selfExecuteDepth: 1,
+      },
+    ],
+    currentStepIndex: 0,
+    anyOpponentSharedCardChange: false,
+    demandTransferredByAbility: { 1: true },
+    subState: null,
+    selfExecuteDepth: 1,
+  };
+  assert.equal(wasDemandTransferred(sSelfOars.activeDogma, 1), false);
+  startDogmaStep(
+    sSelfOars,
+    sSelfOars.activeDogma,
+    byId('B003').abilities[1],
+    sSelfOars.players[0],
+    false,
+    'B003',
+    'OARS'
+  );
+  assert.equal(sSelfOars.players[0].hand.length, 1);
+
+  // Duplicate orderedCardIds in choose_order throws
+  const sDupOrd = makePlayingState(5112);
+  meldCardInstance(sDupOrd, 'p1', byId('B032', 'p1_alch_dup'));
+  const dupA = byId('B004', 'dup_a');
+  const dupB = byId('B008', 'dup_b');
+  sDupOrd.players[0].hand = [dupA, dupB];
+  fillDeck(sDupOrd, 4, ['B036']);
+  const rDupOrd = applyAction(sDupOrd, { type: 'dogma', playerId: 'p1', color: 'blue' });
+  assert.equal(rDupOrd.pendingPrompts[0]?.kind, 'choose_order');
+  assert.throws(
+    () =>
+      applyAction(rDupOrd, {
+        type: 'answer_prompt',
+        playerId: 'p1',
+        promptId: rDupOrd.pendingPrompts[0].id,
+        orderedCardIds: [dupA.instanceId, dupA.instanceId],
+      }),
+    /Invalid card order/
+  );
+
+  // Invalid choose_option ID throws (centralized prompt validation)
+  const sBadOpt = makePlayingState(5113);
+  meldCardInstance(sBadOpt, 'p1', byId('B112', 'p1_clim_bad'));
+  meldCardInstance(sBadOpt, 'p2', byId('B001', 'p2_clim_bad'));
+  const rBadOpt = applyAction(sBadOpt, { type: 'dogma', playerId: 'p1', color: 'blue' });
+  assert.throws(
+    () =>
+      applyAction(rBadOpt, {
+        type: 'answer_prompt',
+        playerId: 'p1',
+        promptId: rBadOpt.pendingPrompts[0].id,
+        selectedOptionId: 'leaf',
+      }),
+    /Invalid option selection/
+  );
 });
 

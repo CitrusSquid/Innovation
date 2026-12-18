@@ -80,6 +80,9 @@
           },
           "notes": {
             "type": "string"
+          },
+          "rulesNote": {
+            "type": "string"
           }
         }
       }

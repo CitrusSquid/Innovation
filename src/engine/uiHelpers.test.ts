@@ -16,11 +16,19 @@ import {
   SPECIAL_ACHIEVEMENTS,
   tokenizeIconText,
 } from './constants';
-import { debugTriggerEndGame } from './debug';
+import {
+  debugSwapHumanAndAI,
+  debugTakeOverPlayer,
+  debugTriggerEndGame,
+  debugUpdateMatchSeats,
+} from './debug';
 import {
   applyAction,
   createGame,
+  setGameAiAssistanceMode,
+  setGameUndoMode,
 } from './engine';
+import { buildGraphAnnotations } from '../utils/matchGraphRenderer';
 import {
   claimSpecialAchievement,
   cloneGameState,
@@ -39,7 +47,9 @@ import {
 import {
   clearUndoHistory,
   deserializeGameState,
+  loadLastMatchSetup,
   loadUndoHistory,
+  saveLastMatchSetup,
   saveUndoHistory,
   serializeGameState,
 } from './storage';
@@ -995,9 +1005,9 @@ test('getSwipeModeOtherPlayers orders clockwise: Opponent 1, Ally (2v2), Opponen
   );
 });
 
-test('v1.10 debugShowFullChronicle and v1.13 version bump setting persistence', () => {
-  assert.equal(LATEST_VERSION, '1.13');
-  assert.equal(CHANGELOG_ENTRIES[0].version, '1.13');
+test('v1.10 debugShowFullChronicle and v1.14 version bump setting persistence', () => {
+  assert.equal(LATEST_VERSION, '1.14');
+  assert.equal(CHANGELOG_ENTRIES[0].version, '1.14');
   assert.equal(DEFAULT_SETTINGS.debugShowFullChronicle, false);
 
   const prevWindow = (globalThis as { window?: unknown }).window;
@@ -3094,4 +3104,244 @@ test('Unified Dogma notices keep exact viewer card names across score, return, t
   assert.equal(stNotices.length, 1);
   assert.equal(stNotices[0].cardDefId, 'B111');
   assert.ok(stNotices[0].details[0].line.includes('NEAR-FIELD COMM [11]'));
+});
+
+test('mid-game debug overrides (Undo, AI Assistance, Take Over Play, Swap Player, Match Setup), turnSnapshots, annotations, log formatting, and tdEval gating', () => {
+  // 1. Mid-game Undo & AI Assistance mode mutators + PlayerView projection
+  let s = createGame({
+    variant: '1v1',
+    playerNames: ['Bot A', 'Bot B'],
+    playerIsAI: [true, true],
+    playerAIBackends: ['td_hard', 'td_hard'],
+    undoMode: 'off',
+    aiAssistanceMode: 'full',
+    seed: 7171,
+  });
+  assert.equal(s.aiAssistanceMode, 'full');
+  s = setGameUndoMode(s, 'full');
+  s = setGameAiAssistanceMode(s, 'on');
+  assert.equal(s.undoMode, 'full');
+  assert.equal(s.aiAssistanceMode, 'on');
+  assert.equal(projectPlayerView(s, 'p1').aiAssistanceMode, 'on');
+
+  // 2. Take Over Play (AI vs AI -> human controls chosen seat, including opposing seat)
+  const takenOver = debugTakeOverPlayer(s, 'p2');
+  assert.equal(takenOver.players[1].isAI, false);
+  assert.equal(takenOver.players[1].aiBackend, undefined);
+  assert.equal(takenOver.players[0].isAI, true);
+  assert.equal(takenOver.controlMode, 'vs_ai');
+
+  // 3. Swap Player (AI vs Human -> swaps AI/Human role & names)
+  const swapped = debugSwapHumanAndAI(takenOver, 'p2', 'p1');
+  assert.equal(swapped.players[0].isAI, false);
+  assert.equal(swapped.players[0].name, 'Bot B');
+  assert.equal(swapped.players[1].isAI, true);
+  assert.equal(swapped.players[1].name, 'Bot A');
+
+  // 3b. Match Setup override updates seats, names, AI backends, controlMode, and replay step
+  const updatedSeats = debugUpdateMatchSeats(swapped, [
+    { id: 'p1', name: 'Alice', isAI: false },
+    { id: 'p2', name: 'ExpertBot', isAI: true, aiBackend: 'td_expert' },
+  ]);
+  assert.equal(updatedSeats.players[0].name, 'Alice');
+  assert.equal(updatedSeats.players[0].isAI, false);
+  assert.equal(updatedSeats.players[1].name, 'ExpertBot');
+  assert.equal(updatedSeats.players[1].isAI, true);
+  assert.equal(updatedSeats.players[1].aiBackend, 'td_expert');
+  assert.equal(updatedSeats.controlMode, 'vs_ai');
+  assert.ok(
+    updatedSeats.matchHistory?.steps.some((st) => st.kind === 'debug_update_seats')
+  );
+
+  // 4. turnSnapshots records Turn 0 and turn-end scores aligned with turns
+  let g = createGame({
+    variant: '1v1',
+    playerNames: ['P1', 'P2'],
+    playerIsAI: [false, false],
+    seed: 8181,
+  });
+  g = applyAction(g, { type: 'setup_meld', playerId: 'p1', cardInstanceId: g.players[0].hand[0].instanceId });
+  g = applyAction(g, { type: 'setup_meld', playerId: 'p2', cardInstanceId: g.players[1].hand[0].instanceId });
+  assert.ok(g.turnSnapshots && g.turnSnapshots.some((snap) => snap.turn === 0));
+  const actor1 = g.players[g.currentPlayerIndex].id;
+  g = applyAction(g, { type: 'draw', playerId: actor1 });
+  assert.ok(g.turnSnapshots!.some((snap) => snap.turn === 1));
+
+  // 4b. Log formatting: Meld and visible Draw include [age], Dogma excludes [age]
+  const setupMeldLog = g.log.find((e) => e.actionTag === 'Setup' && e.message.startsWith('Melded'));
+  assert.ok(
+    setupMeldLog && /\[\d+\]\./.test(setupMeldLog.message),
+    `Expected [age] on setup meld log: ${setupMeldLog?.message}`
+  );
+  const drawLog = g.log.find(
+    (e) => e.turn === 1 && e.actorId === actor1 && e.message.startsWith('Drew 1 card')
+  );
+  assert.ok(drawLog?.viewerMessages?.[actor1] && /\[\d+\]/.test(drawLog.viewerMessages[actor1]));
+  const dogmaCheck = makePlayingState(9090, false);
+  const handMeldCard = instantiateCard(getCardDefById('B001'), 'dc_arch');
+  dogmaCheck.players[0].hand = [handMeldCard];
+  const afterMeld = applyAction(dogmaCheck, {
+    type: 'meld',
+    playerId: 'p1',
+    cardInstanceId: handMeldCard.instanceId,
+  });
+  const meldLog = afterMeld.log.find(
+    (e) => e.turn >= 1 && e.actorId === 'p1' && e.message.startsWith('Melded ')
+  );
+  assert.equal(meldLog?.message, 'Melded ARCHERY [1].');
+  const afterDogma = applyAction(afterMeld, { type: 'dogma', playerId: 'p1', color: 'red' });
+  const dogmaLog = afterDogma.log.find(
+    (e) => e.turn >= 1 && e.actorId === 'p1' && e.message.startsWith('Activated Dogma')
+  );
+  assert.equal(dogmaLog?.message, 'Activated Dogma on ARCHERY.');
+
+  // 4c. tdEval visibility gated by showAiDecisions
+  const withTdEval = {
+    ...g,
+    log: [
+      ...g.log,
+      {
+        id: 'td_test_entry',
+        turn: 1,
+        actorId: 'p2',
+        actorName: 'P2',
+        actionTag: 'Draw' as const,
+        message: 'Drew card.',
+        tdEval: { winProb: 0.62, delta: 0.04 },
+      },
+    ],
+  };
+  assert.equal(
+    projectPlayerView(withTdEval, 'p1', { showAiDecisions: false }).log.find((e) => e.id === 'td_test_entry')?.tdEval,
+    undefined
+  );
+  assert.deepEqual(
+    projectPlayerView(withTdEval, 'p1', { showAiDecisions: true }).log.find((e) => e.id === 'td_test_entry')?.tdEval,
+    { winProb: 0.62, delta: 0.04 }
+  );
+
+  // 5. Graph annotations: single 'I' badge, Ach N shorthand, and same-turn merging ('Ach 2,3', 'Ach 2, Universe')
+  const annotations = buildGraphAnnotations(
+    [
+      {
+        id: 'c1',
+        turn: 2,
+        kind: 'age_milestone',
+        playerId: 'p1',
+        playerName: 'P1',
+        label: 'Reached Top Card Age 2',
+        age: 2,
+        scoresByPlayer: { p1: 3, p2: 0 },
+        achievementsByPlayer: { p1: 0, p2: 0 },
+      },
+      {
+        id: 'c2',
+        turn: 4,
+        kind: 'age_milestone',
+        playerId: 'p1',
+        playerName: 'P1',
+        label: 'Reached Top Card Age 2',
+        age: 2,
+        scoresByPlayer: { p1: 5, p2: 2 },
+        achievementsByPlayer: { p1: 0, p2: 0 },
+      },
+      {
+        id: 'c3',
+        turn: 5,
+        kind: 'achievement',
+        playerId: 'p1',
+        playerName: 'P1',
+        label: 'Standard Achievement [1]',
+        age: 1,
+        scoresByPlayer: { p1: 5, p2: 2 },
+        achievementsByPlayer: { p1: 1, p2: 0 },
+      },
+      {
+        id: 'c4',
+        turn: 7,
+        kind: 'achievement',
+        playerId: 'p1',
+        playerName: 'P1',
+        label: 'Standard Achievement [2]',
+        age: 2,
+        scoresByPlayer: { p1: 10, p2: 4 },
+        achievementsByPlayer: { p1: 2, p2: 0 },
+      },
+      {
+        id: 'c5',
+        turn: 7,
+        kind: 'achievement',
+        playerId: 'p1',
+        playerName: 'P1',
+        label: 'Standard Achievement [3]',
+        age: 3,
+        scoresByPlayer: { p1: 10, p2: 4 },
+        achievementsByPlayer: { p1: 3, p2: 0 },
+      },
+      {
+        id: 'c6',
+        turn: 9,
+        kind: 'achievement',
+        playerId: 'p2',
+        playerName: 'P2',
+        label: 'Standard Achievement [2]',
+        age: 2,
+        scoresByPlayer: { p1: 10, p2: 8 },
+        achievementsByPlayer: { p1: 3, p2: 1 },
+      },
+      {
+        id: 'c7',
+        turn: 9,
+        kind: 'achievement',
+        playerId: 'p2',
+        playerName: 'P2',
+        label: 'Universe',
+        scoresByPlayer: { p1: 10, p2: 8 },
+        achievementsByPlayer: { p1: 3, p2: 2 },
+      },
+    ],
+    [
+      { id: 'p1', name: 'P1', score: 10, achievements: 3, isWinner: true },
+      { id: 'p2', name: 'P2', score: 8, achievements: 2, isWinner: false },
+    ],
+    9
+  );
+  assert.equal(annotations.filter((a) => a.kind === 'age' && a.label === 'I').length, 1);
+  assert.equal(annotations.filter((a) => a.kind === 'age' && a.label === 'II').length, 1);
+  assert.equal(annotations.find((a) => a.kind === 'achievement' && a.turn === 5)?.label, 'Ach 1');
+  assert.equal(annotations.find((a) => a.kind === 'achievement' && a.turn === 7)?.label, 'Ach 2,3');
+  assert.equal(
+    annotations.find((a) => a.kind === 'achievement' && a.turn === 9)?.label,
+    'Ach 2, Universe'
+  );
+
+  // 7. Match setup persistence includes aiAssistanceEnabled
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const store = new Map<string, string>();
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    },
+  };
+  try {
+    saveLastMatchSetup({
+      undoMode: 'fair',
+      aiAssistanceEnabled: true,
+      playerAIBackends: ['td_hard', 'td_hard', 'td_hard', 'td_hard'],
+    });
+    const loadedSetup = loadLastMatchSetup();
+    assert.equal(loadedSetup?.aiAssistanceEnabled, true);
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
 });

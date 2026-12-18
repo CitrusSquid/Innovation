@@ -1,4 +1,4 @@
-import { BASE_CARD_DATABASE } from '../data/cards/catalog';
+import { CARD_DEF_BY_ID } from '../data/cards/catalog';
 import { ALL_AGES, ALL_COLORS } from './constants';
 import { getAllSpecialAchievementStatuses } from './keywords';
 import type { CanonicalAIBackend } from './tdWeights';
@@ -12,9 +12,7 @@ import type {
   PendingPrompt,
 } from './types';
 
-const CARD_DEF_BY_ID = new Map<string, CardDefinition>(
-  BASE_CARD_DATABASE.map((def) => [def.id, def])
-);
+let slotIdCounter = 0;
 
 const AUTO_SAVE_KEY = 'innovation_4e_autosave_v1';
 const SLOTS_KEY = 'innovation_4e_saveslots_v1';
@@ -37,6 +35,7 @@ export interface SaveSlotRecord {
   controlMode: GameState['controlMode'];
   turnNumber: number;
   stateJson: string;
+  persistFailed?: boolean;
 }
 
 export function isLocalStorageAvailable(): boolean {
@@ -51,8 +50,127 @@ export function isLocalStorageAvailable(): boolean {
   }
 }
 
-export function serializeGameState(state: GameState): string {
-  return JSON.stringify(state);
+function compactCardForStorage(card: CardInstance): CardInstance {
+  if (!card || card.isPlaceholder || !CARD_DEF_BY_ID.has(card.defId)) {
+    return card;
+  }
+  return { instanceId: card.instanceId, defId: card.defId } as unknown as CardInstance;
+}
+
+function compactCardsListForStorage(cards: CardInstance[]): CardInstance[] {
+  return cards.map(compactCardForStorage);
+}
+
+function compactPromptForStorage(prompt: PendingPrompt): PendingPrompt {
+  const next = { ...prompt } as unknown as Record<string, unknown>;
+  if (Array.isArray(next.candidates)) {
+    next.candidates = compactCardsListForStorage(next.candidates as CardInstance[]);
+  }
+  if (Array.isArray(next.secondaryCandidates)) {
+    next.secondaryCandidates = compactCardsListForStorage(next.secondaryCandidates as CardInstance[]);
+  }
+  if (Array.isArray(next.cards)) {
+    next.cards = compactCardsListForStorage(next.cards as CardInstance[]);
+  }
+  if (Array.isArray(next.options)) {
+    next.options = (next.options as unknown[]).map((opt) =>
+      opt && typeof opt === 'object' && 'defId' in opt && 'instanceId' in opt
+        ? compactCardForStorage(opt as CardInstance)
+        : opt
+    );
+  }
+  return next as unknown as PendingPrompt;
+}
+
+export function toCompactGameStateForStorage(state: GameState): GameState {
+  const decks = { ...state.decks };
+  for (const age of ALL_AGES) {
+    decks[age] = compactCardsListForStorage(state.decks[age]);
+  }
+  const players = state.players.map((p) => {
+    const board = { ...p.board };
+    for (const color of ALL_COLORS) {
+      board[color] = {
+        ...p.board[color],
+        cards: compactCardsListForStorage(p.board[color].cards),
+      };
+    }
+    return {
+      ...p,
+      hand: compactCardsListForStorage(p.hand),
+      scorePile: compactCardsListForStorage(p.scorePile),
+      board,
+      achievements: p.achievements.map((ach) =>
+        ach.card ? { ...ach, card: compactCardForStorage(ach.card) } : ach
+      ),
+    };
+  });
+
+  let activeDogma = state.activeDogma;
+  if (activeDogma?.subState) {
+    const sub = activeDogma.subState;
+    activeDogma = {
+      ...activeDogma,
+      subState: {
+        ...sub,
+        ...(sub.tempCards ? { tempCards: compactCardsListForStorage(sub.tempCards) } : {}),
+        ...(sub.postReturnCard
+          ? { postReturnCard: compactCardForStorage(sub.postReturnCard) }
+          : {}),
+        ...(sub.postReturnCards
+          ? { postReturnCards: compactCardsListForStorage(sub.postReturnCards) }
+          : {}),
+      },
+    };
+  }
+
+  return {
+    ...state,
+    decks,
+    standardAchievements: compactCardsListForStorage(state.standardAchievements),
+    junk: compactCardsListForStorage(state.junk),
+    players,
+    pendingPrompts: state.pendingPrompts.map(compactPromptForStorage),
+    ...(activeDogma !== undefined ? { activeDogma } : {}),
+    ...(state.selfExecuteEvents
+      ? {
+          selfExecuteEvents: state.selfExecuteEvents.map((ev) => ({
+            ...ev,
+            card: compactCardForStorage(ev.card),
+          })),
+        }
+      : {}),
+    ...(state.repeatDrawEvents
+      ? {
+          repeatDrawEvents: state.repeatDrawEvents.map((ev) => ({
+            ...ev,
+            card: compactCardForStorage(ev.card),
+          })),
+        }
+      : {}),
+    ...(state.dogmaFailureEvents
+      ? {
+          dogmaFailureEvents: state.dogmaFailureEvents.map((ev) => ({
+            ...ev,
+            ...(ev.cards
+              ? {
+                  cards: ev.cards.map((entry) => ({
+                    ...entry,
+                    card: compactCardForStorage(entry.card),
+                  })),
+                }
+              : {}),
+          })),
+        }
+      : {}),
+  };
+}
+
+export function serializeGameState(
+  state: GameState,
+  options?: { compact?: boolean }
+): string {
+  return JSON.stringify(options?.compact ? toCompactGameStateForStorage(state) : state);
 }
 
 function normalizeLegacyIconSlot<T extends string>(icon: T): T {
@@ -78,6 +196,16 @@ function hydrateCardAbilityFromDef(
 
 function normalizeLegacyCardInstance(card: CardInstance | undefined): void {
   if (!card || typeof card !== 'object') return;
+  const def = !card.isPlaceholder && card.defId ? CARD_DEF_BY_ID.get(card.defId) : undefined;
+  if (def) {
+    if (!card.name) card.name = def.name;
+    if (card.age === undefined) card.age = def.age;
+    if (!card.set) card.set = def.set;
+    if (!card.color) card.color = def.color;
+    if (!card.featuredIcon) card.featuredIcon = def.featuredIcon;
+    if (!card.icons) card.icons = { ...def.icons };
+    if (card.isPlaceholder === undefined) card.isPlaceholder = false;
+  }
   if (card.featuredIcon) {
     card.featuredIcon = normalizeLegacyIconSlot(card.featuredIcon) as FunctionalIcon;
   }
@@ -88,7 +216,6 @@ function normalizeLegacyCardInstance(card: CardInstance | undefined): void {
       }
     }
   }
-  const def = !card.isPlaceholder && card.defId ? CARD_DEF_BY_ID.get(card.defId) : undefined;
   if (Array.isArray(card.abilities)) {
     card.abilities = card.abilities.map((ab) => hydrateCardAbilityFromDef(ab, def));
   } else if (def) {
@@ -124,9 +251,11 @@ function migrateLegacyCoinIcons(state: GameState): void {
     }
   }
   if (Array.isArray(state.standardAchievements)) {
-    for (const ach of state.standardAchievements) {
-      if (ach && typeof ach === 'object' && 'card' in ach) {
-        normalizeLegacyCardInstance((ach as { card?: CardInstance }).card);
+    for (const c of state.standardAchievements) {
+      if (c && typeof c === 'object' && 'card' in (c as object)) {
+        normalizeLegacyCardInstance((c as unknown as { card?: CardInstance }).card);
+      } else {
+        normalizeLegacyCardInstance(c);
       }
     }
   }
@@ -185,6 +314,21 @@ function migrateLegacyCoinIcons(state: GameState): void {
         step.sourceAbility = hydrateCardAbilityFromDef(step.sourceAbility, stepDef);
       }
     }
+    if (state.activeDogma.subState) {
+      const sub = state.activeDogma.subState;
+      if (sub.chosenIcon) {
+        sub.chosenIcon = normalizeLegacyIconSlot(sub.chosenIcon) as FunctionalIcon;
+      }
+      if (Array.isArray(sub.tempCards)) {
+        for (const c of sub.tempCards) normalizeLegacyCardInstance(c);
+      }
+      if (sub.postReturnCard) {
+        normalizeLegacyCardInstance(sub.postReturnCard);
+      }
+      if (Array.isArray(sub.postReturnCards)) {
+        for (const c of sub.postReturnCards) normalizeLegacyCardInstance(c);
+      }
+    }
   }
   for (const p of state.pendingPrompts ?? []) {
     normalizeLegacyPrompt(p);
@@ -202,25 +346,51 @@ function migrateLegacyCoinIcons(state: GameState): void {
   }
 }
 
-export function deserializeGameState(raw: string): GameState {
-  const parsed = JSON.parse(raw) as Partial<GameState>;
+export function hydrateGameState(parsed: unknown): GameState {
+  const candidate = parsed as Partial<GameState>;
   if (
-    !parsed ||
-    typeof parsed !== 'object' ||
-    typeof parsed.version !== 'number' ||
-    !Array.isArray(parsed.players) ||
-    !parsed.decks ||
-    !parsed.phase
+    !candidate ||
+    typeof candidate !== 'object' ||
+    typeof candidate.version !== 'number' ||
+    !Array.isArray(candidate.players) ||
+    candidate.players.length === 0 ||
+    !candidate.decks ||
+    typeof candidate.decks !== 'object' ||
+    !candidate.phase
   ) {
     throw new Error('Invalid Innovation save state JSON.');
   }
-  const state = parsed as GameState;
+  for (const age of ALL_AGES) {
+    if (!Array.isArray(candidate.decks[age])) {
+      throw new Error(`Invalid Innovation save state: missing Age ${age} deck.`);
+    }
+  }
+  const state = candidate as GameState;
+  if (
+    typeof state.currentPlayerIndex !== 'number' ||
+    state.currentPlayerIndex < 0 ||
+    state.currentPlayerIndex >= state.players.length
+  ) {
+    state.currentPlayerIndex = 0;
+  }
+  if (!Array.isArray(state.standardAchievements)) state.standardAchievements = [];
+  if (!Array.isArray(state.junk)) state.junk = [];
+  if (!Array.isArray(state.pendingPrompts)) state.pendingPrompts = [];
+  if (!Array.isArray(state.log)) state.log = [];
+  if (!Array.isArray(state.revealedCardIds)) state.revealedCardIds = [];
+  if (!Array.isArray(state.junkedStandardAges)) state.junkedStandardAges = [];
   migrateLegacyCoinIcons(state);
   if (!state.specialAchievementStatus) {
     state.specialAchievementStatus = getAllSpecialAchievementStatuses(state);
   }
-  if (!state.undoMode) {
+  if (state.undoMode !== 'fair' && state.undoMode !== 'full') {
     state.undoMode = 'off';
+  }
+  if (
+    state.aiAssistanceMode !== 'on' &&
+    state.aiAssistanceMode !== 'full'
+  ) {
+    state.aiAssistanceMode = 'off';
   }
   if (typeof state.drawSeq !== 'number') {
     state.drawSeq = 0;
@@ -234,12 +404,17 @@ export function deserializeGameState(raw: string): GameState {
   return state;
 }
 
-export function saveAutoMatch(state: GameState): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
+export function deserializeGameState(raw: string): GameState {
+  return hydrateGameState(JSON.parse(raw));
+}
+
+export function saveAutoMatch(state: GameState): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
   try {
-    window.localStorage.setItem(AUTO_SAVE_KEY, serializeGameState(state));
+    window.localStorage.setItem(AUTO_SAVE_KEY, serializeGameState(state, { compact: true }));
+    return true;
   } catch {
-    // Ignore quota errors cleanly
+    return false;
   }
 }
 
@@ -277,8 +452,9 @@ export function listSaveSlots(): SaveSlotRecord[] {
 
 export function saveNamedSlot(state: GameState, label?: string): SaveSlotRecord {
   const slots = listSaveSlots();
+  slotIdCounter += 1;
   const record: SaveSlotRecord = {
-    id: `slot_${Date.now()}`,
+    id: `slot_${Date.now()}_${slotIdCounter}_${Math.random().toString(36).slice(2, 6)}`,
     label:
       label?.trim() ||
       `${state.variant} · Turn ${state.turnNumber} (${state.players.map((p) => p.name).join(' vs ')})`,
@@ -286,14 +462,14 @@ export function saveNamedSlot(state: GameState, label?: string): SaveSlotRecord 
     variant: state.variant,
     controlMode: state.controlMode,
     turnNumber: state.turnNumber,
-    stateJson: serializeGameState(state),
+    stateJson: serializeGameState(state, { compact: true }),
   };
   const next = [record, ...slots].slice(0, 8);
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
       window.localStorage.setItem(SLOTS_KEY, JSON.stringify(next));
     } catch {
-      // Ignore quota errors
+      record.persistFailed = true;
     }
   }
   return record;
@@ -316,8 +492,8 @@ export function saveUndoHistory(history: PersistedUndoHistory): void {
   const normalized: PersistedUndoHistory = {
     seed: history.seed,
     undoMode: history.undoMode,
-    undoStack: history.undoStack.slice(-MAX_PERSISTED_UNDO_STATES),
-    redoStack: history.redoStack.slice(-MAX_PERSISTED_UNDO_STATES),
+    undoStack: history.undoStack.slice(-MAX_PERSISTED_UNDO_STATES).map(toCompactGameStateForStorage),
+    redoStack: history.redoStack.slice(-MAX_PERSISTED_UNDO_STATES).map(toCompactGameStateForStorage),
   };
   try {
     window.localStorage.setItem(UNDO_HISTORY_KEY, JSON.stringify(normalized));
@@ -326,7 +502,7 @@ export function saveUndoHistory(history: PersistedUndoHistory): void {
       const compact: PersistedUndoHistory = {
         seed: history.seed,
         undoMode: history.undoMode,
-        undoStack: history.undoStack.slice(-3),
+        undoStack: normalized.undoStack.slice(-3),
         redoStack: [],
       };
       window.localStorage.setItem(UNDO_HISTORY_KEY, JSON.stringify(compact));
@@ -360,8 +536,8 @@ export function loadUndoHistory(
     ) {
       return null;
     }
-    const undoStack = parsed.undoStack.map((s) => deserializeGameState(JSON.stringify(s)));
-    const redoStack = parsed.redoStack.map((s) => deserializeGameState(JSON.stringify(s)));
+    const undoStack = parsed.undoStack.map((s) => hydrateGameState(s));
+    const redoStack = parsed.redoStack.map((s) => hydrateGameState(s));
     return {
       seed: expectedSeed,
       undoMode: expectedUndoMode,
@@ -384,6 +560,7 @@ export function clearUndoHistory(): void {
 
 export interface PersistedMatchSetup {
   undoMode: NonNullable<GameState['undoMode']>;
+  aiAssistanceEnabled?: boolean;
   playerAIBackends: [
     CanonicalAIBackend,
     CanonicalAIBackend,
@@ -427,6 +604,7 @@ export function loadLastMatchSetup(): PersistedMatchSetup | null {
     };
     return {
       undoMode,
+      aiAssistanceEnabled: Boolean(parsed.aiAssistanceEnabled),
       playerAIBackends: [
         normalizeBackend(rawBackends[0]),
         normalizeBackend(rawBackends[1]),

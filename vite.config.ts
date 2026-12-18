@@ -5,7 +5,6 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 import path from 'path';
-import { trainerStudioPlugin } from './viteTrainerPlugin';
 
 function resolveChangelogVersion(): string {
   try {
@@ -42,20 +41,38 @@ function serviceWorkerVersionPlugin(): Plugin {
         : 'build';
       const cacheName = `innovation-4e-v${version}-${hash}`;
       const swSource = fs.readFileSync(swPath, 'utf8');
+      const cacheNamePattern = /const CACHE_NAME = ['"][^'"]+['"];/;
+      if (!cacheNamePattern.test(swSource)) {
+        throw new Error(`Failed to find CACHE_NAME placeholder in ${swPath}`);
+      }
       const updated = swSource.replace(
-        /const CACHE_NAME = ['"][^'"]+['"];/,
+        cacheNamePattern,
         `const CACHE_NAME = '${cacheName}';`
       );
-      if (updated !== swSource) {
-        fs.writeFileSync(swPath, updated, 'utf8');
-      }
+      fs.writeFileSync(swPath, updated, 'utf8');
     },
   };
 }
 
 function offlineHtmlExportPlugin(): Plugin {
   let cachedHtml: string | null = null;
-  let pendingBuild: Promise<string> | null = null;
+  let cachedVersion = -1;
+  let currentVersion = 0;
+  let pendingBuild: { version: number; promise: Promise<string> } | null = null;
+
+  const invalidateCache = (filePath?: string) => {
+    if (filePath) {
+      const norm = filePath.replace(/\\/g, '/');
+      const isWatched =
+        norm.includes('/src/') ||
+        norm.endsWith('/index.html') ||
+        norm.includes('/public/');
+      if (!isWatched) return;
+    }
+    currentVersion += 1;
+    cachedHtml = null;
+    cachedVersion = -1;
+  };
 
   const buildSingleFileHtml = async (): Promise<string> => {
     const result = await build({
@@ -97,16 +114,44 @@ function offlineHtmlExportPlugin(): Plugin {
   return {
     name: 'offline-html-export',
     configureServer(server) {
+      server.watcher.on('change', invalidateCache);
+      server.watcher.on('add', invalidateCache);
+      server.watcher.on('unlink', invalidateCache);
+
       server.middlewares.use('/__offline_export.html', async (req, res) => {
+        if ((req.method ?? 'GET').toUpperCase() !== 'GET') {
+          res.statusCode = 405;
+          res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+          res.end('Method Not Allowed');
+          return;
+        }
         try {
-          const forceFresh = req.url?.includes('fresh=1');
-          if (!cachedHtml || forceFresh) {
-            if (!pendingBuild) {
-              pendingBuild = buildSingleFileHtml().finally(() => {
-                pendingBuild = null;
+          const forceFresh = Boolean(req.url?.includes('fresh=1'));
+          if (forceFresh) {
+            currentVersion += 1;
+            cachedHtml = null;
+            cachedVersion = -1;
+          }
+          while (!cachedHtml || cachedVersion !== currentVersion) {
+            const targetVersion = currentVersion;
+            if (!pendingBuild || pendingBuild.version !== targetVersion) {
+              if (pendingBuild) {
+                await pendingBuild.promise.catch(() => {});
+                continue;
+              }
+              const versionAtStart = targetVersion;
+              const promise = buildSingleFileHtml().finally(() => {
+                if (pendingBuild?.promise === promise) {
+                  pendingBuild = null;
+                }
               });
+              pendingBuild = { version: versionAtStart, promise };
             }
-            cachedHtml = await pendingBuild;
+            const html = await pendingBuild.promise;
+            if (currentVersion === pendingBuild.version) {
+              cachedHtml = html;
+              cachedVersion = pendingBuild.version;
+            }
           }
           res.statusCode = 200;
           res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -126,7 +171,12 @@ function offlineHtmlExportPlugin(): Plugin {
   };
 }
 
-export default defineConfig(({ command }) => {
+export default defineConfig(async ({ command }) => {
+  const trainerPlugins: Plugin[] = [];
+  if (command === 'serve') {
+    const { trainerStudioPlugin } = await import('./viteTrainerPlugin');
+    trainerPlugins.push(trainerStudioPlugin());
+  }
   return {
     base: './',
     publicDir: 'public',
@@ -136,7 +186,7 @@ export default defineConfig(({ command }) => {
       viteSingleFile(),
       offlineHtmlExportPlugin(),
       serviceWorkerVersionPlugin(),
-      ...(command === 'serve' ? [trainerStudioPlugin()] : []),
+      ...trainerPlugins,
     ],
     resolve: {
       alias: {

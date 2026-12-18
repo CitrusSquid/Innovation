@@ -92,6 +92,9 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
         runnerRef.current = null;
       }
       setIsRunning(false);
+      setShowResultsScreen(false);
+      setShowDifficultyHelp(false);
+      setWasCancelled(false);
       setCurrentMatchProgress(null);
       setCopiedLog(false);
       setLogNotice(null);
@@ -219,6 +222,12 @@ export const BenchmarkModal: React.FC<BenchmarkModalProps> = ({
           );
           if (!matchRes || cancelledRef.current || runnerRef.current !== runner) break;
           setResults((prev) => [...prev, matchRes]);
+        }
+      } catch (err) {
+        if (!cancelledRef.current && runnerRef.current === runner) {
+          setLogNotice(
+            err instanceof Error ? `Benchmark failed: ${err.message}` : 'Benchmark run failed.'
+          );
         }
       } finally {
         if (runnerRef.current === runner) {

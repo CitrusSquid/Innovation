@@ -354,9 +354,16 @@ export function forwardTDFunnel(
     ws.probs[k] = e;
     expSum += e;
   }
-  const inv = expSum > 0 ? 1 / expSum : 1 / outputSize;
-  for (let k = 0; k < outputSize; k++) {
-    ws.probs[k] *= inv;
+  if (!Number.isFinite(expSum) || expSum <= 0) {
+    const uniform = 1 / outputSize;
+    for (let k = 0; k < outputSize; k++) {
+      ws.probs[k] = uniform;
+    }
+  } else {
+    const inv = 1 / expSum;
+    for (let k = 0; k < outputSize; k++) {
+      ws.probs[k] *= inv;
+    }
   }
 
   return ws.probs;
@@ -459,6 +466,7 @@ export function updateTDFunnelTowardTarget(
   for (let i = 0; i < ws.gb3.length; i++) sqNorm += ws.gb3[i] * ws.gb3[i];
 
   const norm = Math.sqrt(sqNorm);
+  if (!Number.isFinite(norm)) return NaN;
   const clipScale = norm > maxGradNorm ? maxGradNorm / norm : 1;
 
   ws.step += 1;
@@ -581,9 +589,11 @@ export function updateTDFunnelMiniBatch(
       ws.probs[k] = e;
       expSum += e;
     }
-    const inv = expSum > 0 ? 1 / expSum : 1 / outputSize;
+    const uniform = 1 / outputSize;
+    const validSum = Number.isFinite(expSum) && expSum > 0;
+    const inv = validSum ? 1 / expSum : 0;
     for (let k = 0; k < outputSize; k++) {
-      ws.probs[k] *= inv;
+      ws.probs[k] = validSum ? ws.probs[k] * inv : uniform;
       const pk = Math.max(1e-7, ws.probs[k]);
       totalLoss -= target[k] * Math.log(pk);
       ws.dLogits[k] = ws.probs[k] - target[k];
@@ -650,6 +660,7 @@ export function updateTDFunnelMiniBatch(
   scaleAndSumSq(ws.gb3);
 
   const norm = Math.sqrt(sqNorm);
+  if (!Number.isFinite(norm)) return NaN;
   const clipScale = norm > maxGradNorm ? maxGradNorm / norm : 1;
 
   ws.step += 1;

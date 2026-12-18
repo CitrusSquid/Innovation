@@ -1,6 +1,5 @@
 import {
   ALL_AGES,
-  ALL_COLORS,
   ALL_FUNCTIONAL_ICONS,
 } from './constants';
 import {
@@ -241,17 +240,64 @@ function finishEcologyScoreAndDraw(
   return 'awaiting_prompt';
 }
 
+function promptNextFusionStep(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  execPlayer: PlayerState,
+  isDemand: boolean,
+  scoredAge: Age,
+  ability: CardAbility
+): DogmaStepOutcome {
+  if (scoredAge <= 1) {
+    logStep(state, ctx, execPlayer.id, isDemand, 'No lower value exists; Fusion ends.');
+    return 'completed';
+  }
+  if (scoredAge === 2) {
+    ctx.subState = { phase: 'fusion_pick_val_or_stop', targetAge: scoredAge };
+    state.pendingPrompts.push({
+      id: makePromptId(state, ctx, `fus_v_${scoredAge}`, execPlayer.id),
+      kind: 'choose_option',
+      playerId: execPlayer.id,
+      title: `${getTagPrefix(ctx, execPlayer.id, isDemand)} (FUSION): Next value`,
+      subtitle: ability.text,
+      options: [
+        { id: '1', label: 'Score a top [1]' },
+        { id: '0', label: 'Choose [0] (Stop Fusion)' },
+      ],
+    });
+    return 'awaiting_prompt';
+  }
+  const nextOpts = ([scoredAge - 1, scoredAge - 2] as number[]).filter(
+    (v): v is Age => v >= 1 && v <= 11
+  );
+  ctx.subState = { phase: 'fusion_pick_val', targetAge: scoredAge };
+  state.pendingPrompts.push({
+    id: makePromptId(state, ctx, `fus_v_${scoredAge}`, execPlayer.id),
+    kind: 'choose_value',
+    playerId: execPlayer.id,
+    title: `${getTagPrefix(ctx, execPlayer.id, isDemand)} (FUSION): Next value`,
+    subtitle: ability.text,
+    options: nextOpts,
+  });
+  return 'awaiting_prompt';
+}
+
 function advanceFusionLoop(
   state: GameState,
   ctx: DogmaExecutionContext,
   execPlayer: PlayerState,
   isDemand: boolean,
   targetAge: Age,
-  ability: CardAbility
+  ability: CardAbility,
+  isInitialStep = true
 ): DogmaStepOutcome {
   const eligible = getTopCards(execPlayer.board).filter((c) => c.age === targetAge);
   if (eligible.length === 0) {
-    recordActionFailure(state, ctx, execPlayer.id, isDemand, `No top card of value [${targetAge}] on board.`);
+    if (isInitialStep) {
+      recordActionFailure(state, ctx, execPlayer.id, isDemand, `No top card of value [${targetAge}] on board.`);
+    } else {
+      logStep(state, ctx, execPlayer.id, isDemand, `No top card of value [${targetAge}] on board; Fusion ends.`);
+    }
     return 'completed';
   }
   if (eligible.length === 1) {
@@ -259,23 +305,7 @@ function advanceFusionLoop(
     scoreCardInstance(state, execPlayer.id, card);
     recordChange(ctx, execPlayer.id, isDemand, true);
     logStepWithNotice(state, ctx, execPlayer.id, isDemand, `Scored top ${card.name} [${card.age}].`);
-    const nextOpts = ([targetAge - 1, targetAge - 2] as number[]).filter(
-      (v): v is Age => v >= 1 && v <= 11
-    );
-    if (nextOpts.length === 0) return 'completed';
-    if (nextOpts.length === 1) {
-      return advanceFusionLoop(state, ctx, execPlayer, isDemand, nextOpts[0], ability);
-    }
-    ctx.subState = { phase: 'fusion_pick_val', targetAge };
-    state.pendingPrompts.push({
-      id: makePromptId(state, ctx, `fus_v_${targetAge}`, execPlayer.id),
-      kind: 'choose_value',
-      playerId: execPlayer.id,
-      title: `${getTagPrefix(ctx, execPlayer.id, isDemand)} (FUSION): Next value`,
-      subtitle: ability.text,
-      options: nextOpts,
-    });
-    return 'awaiting_prompt';
+    return promptNextFusionStep(state, ctx, execPlayer, isDemand, targetAge, ability);
   }
   ctx.subState = { phase: 'fusion_pick_card', targetAge };
   state.pendingPrompts.push({
@@ -300,35 +330,27 @@ function finishHypersonicsReturn(
   val: Age,
   pairCards: CardInstance[]
 ): DogmaStepOutcome {
+  const pairRemoved: CardInstance[] = [];
   for (const c of pairCards) {
-    const rem = removeTopCardFromBoard(victim, c.color);
-    returnCardInstance(state, rem);
+    pairRemoved.push(removeTopCardFromBoard(victim, c.color));
   }
   const retHand = victim.hand.filter((c) => c.age <= val);
   for (const c of retHand) {
     removeCardFromHand(victim, c.instanceId);
-    returnCardInstance(state, c);
   }
   const retScore = victim.scorePile.filter((c) => c.age <= val);
   for (const c of retScore) {
     removeCardFromScore(victim, c.instanceId);
-    returnCardInstance(state, c);
   }
-  const fullMsg = `Returned two top [${val}] cards (${formatCardListFull(pairCards)}), plus ${
-    retHand.length > 0 ? `hand (${formatCardListFull(retHand)})` : '0 hand'
-  } and ${retScore.length > 0 ? `score (${formatCardListFull(retScore)})` : '0 score'} <= [${val}].`;
-  logStepWithNotice(
-    state,
-    ctx,
-    victim.id,
-    true,
-    `Returned two top [${val}] cards, plus ${retHand.length} hand and ${retScore.length} score card(s) <= [${val}].`,
-    {
-      fullMessage: fullMsg,
-      viewerMessages: buildViewerMessagesForParticipants([victim.id], fullMsg),
-    }
-  );
-  return 'completed';
+  const allReturned = [...pairRemoved, ...retHand, ...retScore];
+  const fullPrefix = `Returned two top [${val}] cards (${formatCardListFull(pairCards)}), plus ${retHand.length} hand and ${retScore.length} score <= [${val}].`;
+  const pubPrefix = `Returned two top [${val}] cards, plus ${retHand.length} hand and ${retScore.length} score card(s) <= [${val}].`;
+  return applyMultiReturnWithOrderCheck(state, ctx, victim, true, allReturned, 'HYPERSONICS', {
+    summaryPrefix: pubPrefix,
+    fullSummaryPrefix: fullPrefix,
+    publicHideNames: true,
+    notifyAutoReturn: true,
+  });
 }
 
 function executeHypersonicsValue(
@@ -363,25 +385,20 @@ function executeHypersonicsValue(
   return 'awaiting_prompt';
 }
 
-function executeEscapismOnCard(
+export function finishEscapismAfterReturn(
   state: GameState,
   ctx: DogmaExecutionContext,
   execPlayer: PlayerState,
   isDemand: boolean,
-  picked: CardInstance
+  picked: CardInstance,
+  equalHandCount: number
 ): DogmaStepOutcome {
-  markCardRevealed(state, picked.instanceId);
-  removeCardFromHand(execPlayer, picked.instanceId);
-  junkCardInstance(state, picked);
-  recordChange(ctx, execPlayer.id, isDemand, true);
-  const equalHand = removeHandCardsByAge(execPlayer, picked.age);
-  for (const c of equalHand) returnCardInstance(state, c);
   const res = drawMultiple(state, execPlayer.id, 3, picked.age, 'hand');
   if (res.gameEnded) return 'gameover';
-  const summary = `Revealed & junked ${picked.name} [${picked.age}], returned ${equalHand.length} [${picked.age}], and drew ${res.drawn.length} [${picked.age}].`;
-  const fullSummary = `Revealed & junked ${picked.name} [${picked.age}], returned ${
-    equalHand.length > 0 ? formatCardListFull(equalHand) : `0 [${picked.age}]`
-  }, and drew ${res.drawn.length > 0 ? formatCardListFull(res.drawn) : `0 [${picked.age}]`}.`;
+  const summary = `Revealed & junked ${picked.name} [${picked.age}], returned ${equalHandCount} [${picked.age}], and drew ${res.drawn.length} [${picked.age}].`;
+  const fullSummary = `Revealed & junked ${picked.name} [${picked.age}], returned ${equalHandCount} [${picked.age}], and drew ${
+    res.drawn.length > 0 ? formatCardListFull(res.drawn) : `0 [${picked.age}]`
+  }.`;
   logStepWithNotice(
     state,
     ctx,
@@ -390,7 +407,7 @@ function executeEscapismOnCard(
     summary,
     {
       fullMessage: fullSummary,
-      viewerMessages: equalHand.length > 0 || res.drawn.length > 0
+      viewerMessages: equalHandCount > 0 || res.drawn.length > 0
         ? buildViewerMessagesForParticipants([execPlayer.id], fullSummary)
         : undefined,
       cards: [
@@ -403,6 +420,157 @@ function executeEscapismOnCard(
     return 'gameover';
   }
   return 'completed';
+}
+
+function executeEscapismOnCard(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  execPlayer: PlayerState,
+  isDemand: boolean,
+  picked: CardInstance
+): DogmaStepOutcome {
+  markCardRevealed(state, picked.instanceId);
+  removeCardFromHand(execPlayer, picked.instanceId);
+  junkCardInstance(state, picked);
+  recordChange(ctx, execPlayer.id, isDemand, true);
+  const equalHand = removeHandCardsByAge(execPlayer, picked.age);
+  const retOutcome = applyMultiReturnWithOrderCheck(state, ctx, execPlayer, isDemand, equalHand, 'ESCAPISM', {
+    postReturnAction: 'escapism_draw_3',
+    postReturnCard: picked,
+    postReturnNumber: equalHand.length,
+    publicHideNames: true,
+  });
+  if (retOutcome !== 'completed') return retOutcome;
+  return finishEscapismAfterReturn(state, ctx, execPlayer, isDemand, picked, equalHand.length);
+}
+
+export function finishSolarSailingAfterReturn(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  execPlayer: PlayerState,
+  isDemand: boolean,
+  drawnCard: CardInstance,
+  col: CardColor,
+  returnedCount: number,
+  needsSplay: boolean
+): DogmaStepOutcome {
+  if (needsSplay) {
+    const isSharing = execPlayer.id !== ctx.activatingPlayerId && !isDemand;
+    splayPlayerColor(
+      state,
+      execPlayer.id,
+      col,
+      'aslant',
+      isSharing ? 'Share' : 'Dogma',
+      ctx.parentLogId
+    );
+  }
+  const publicMsg = `Drew & melded ${drawnCard.name} (${col})${
+    returnedCount > 0 ? `, returned ${returnedCount} bottom card(s)` : ''
+  }; ${execPlayer.board[col].cards.length} ${col} card(s) on board.`;
+  const fullMsg = publicMsg;
+  logStepWithNotice(state, ctx, execPlayer.id, isDemand, publicMsg, {
+    fullMessage: fullMsg,
+    viewerMessages: returnedCount > 0 ? buildViewerMessagesForParticipants([execPlayer.id], fullMsg) : undefined,
+    cards: [publicNoticeCard(drawnCard)],
+  });
+  if (execPlayer.board[col].cards.length >= 6) {
+    resolveCardEffectVictory(
+      state,
+      [execPlayer.id],
+      `${execPlayer.name} wins via Solar Sailing (${execPlayer.board[col].cards.length} ${col} cards on board)!`
+    );
+    return 'gameover';
+  }
+  return 'completed';
+}
+
+export function finishReclamationAfterReturn(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  execPlayer: PlayerState,
+  isDemand: boolean,
+  targetColor: CardColor,
+  sumVal: number,
+  returnedCount: number,
+  retNamesText: string,
+  logs: string[],
+  anyChanged: boolean
+): DogmaStepOutcome {
+  const drawAge = Math.max(1, Math.ceil(sumVal / 2));
+  const drawRes = drawCardFromAge(state, execPlayer.id, drawAge, 'meld');
+  if (drawRes.gameEnded) return 'gameover';
+  const stepChanged = returnedCount > 0 || Boolean(drawRes.card);
+  recordChange(ctx, execPlayer.id, isDemand, stepChanged);
+  const nextAnyChanged = anyChanged || stepChanged;
+  const retDesc = returnedCount > 0
+    ? `${returnedCount} bottom ${targetColor} (${retNamesText}; sum ${sumVal})`
+    : `0 bottom ${targetColor} (sum 0)`;
+  const nextLogs = [
+    ...logs,
+    `returned ${retDesc} -> melded ${drawRes.card ? `${drawRes.card.name} [${drawRes.card.age}]` : `[${drawRes.drawnFromAge}] (none)`}`,
+  ];
+  const willRepeat = returnedCount >= 3 && Boolean(drawRes.card);
+  if (willRepeat && drawRes.card && state.phase !== 'gameover') {
+    return advanceReclamationStep(
+      state,
+      ctx,
+      execPlayer,
+      isDemand,
+      drawRes.card.color,
+      nextLogs,
+      nextAnyChanged
+    );
+  }
+  if (!nextAnyChanged) {
+    recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No cards left to draw and meld.');
+  } else {
+    logStepWithNotice(state, ctx, execPlayer.id, isDemand, `Reclamation: ${nextLogs.join('; ')}.`);
+  }
+  return 'completed';
+}
+
+function advanceReclamationStep(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  execPlayer: PlayerState,
+  isDemand: boolean,
+  targetColor: CardColor,
+  logs: string[],
+  anyChanged: boolean
+): DogmaStepOutcome {
+  if (state.phase === 'gameover') return 'gameover';
+  const returnedThisStep: CardInstance[] = [];
+  let sumVal = 0;
+  for (let i = 0; i < 3; i++) {
+    if (execPlayer.board[targetColor].cards.length === 0) break;
+    const b = removeBottomCardFromBoard(execPlayer, targetColor);
+    returnedThisStep.push(b);
+    sumVal += b.age;
+  }
+  const retNamesText = returnedThisStep.length > 0 ? formatCardListFull(returnedThisStep) : '';
+  const retOutcome = applyMultiReturnWithOrderCheck(state, ctx, execPlayer, isDemand, returnedThisStep, 'RECLAMATION', {
+    postReturnAction: 'reclamation_after_return',
+    postReturnColor: targetColor,
+    postReturnNumber: sumVal,
+    postReturnCount: returnedThisStep.length,
+    postReturnText: retNamesText,
+    postReturnLogs: logs,
+    postReturnFlag: anyChanged,
+  });
+  if (retOutcome !== 'completed') return retOutcome;
+  return finishReclamationAfterReturn(
+    state,
+    ctx,
+    execPlayer,
+    isDemand,
+    targetColor,
+    sumVal,
+    returnedThisStep.length,
+    retNamesText,
+    logs,
+    anyChanged
+  );
 }
 
 function drawAndScoreAgeWithNotice(
@@ -576,27 +744,21 @@ function finishClimatologyAb2Return(
   color: CardColor
 ): DogmaStepOutcome {
   const rem = removeTopCardFromBoard(player, color);
-  returnCardInstance(state, rem);
   const toRet = player.scorePile.filter((c) => c.age >= rem.age);
   for (const s of toRet) {
     removeCardFromScore(player, s.instanceId);
-    returnCardInstance(state, s);
   }
   recordChange(ctx, player.id, isDemand, true);
+  const allReturned = [rem, ...toRet];
+  const pubPrefix = `Returned top ${rem.name} [${rem.age}] and ${toRet.length} score card(s) >= [${rem.age}].`;
   const scoreSuffix = toRet.length > 0 ? ` (${formatCardListFull(toRet)})` : '';
-  const fullMsg = `Returned top ${rem.name} [${rem.age}] and ${toRet.length} score card(s)${scoreSuffix} >= [${rem.age}].`;
-  logStepWithNotice(
-    state,
-    ctx,
-    player.id,
-    isDemand,
-    `Returned top ${rem.name} [${rem.age}] and ${toRet.length} score card(s) >= [${rem.age}].`,
-    {
-      fullMessage: fullMsg,
-      viewerMessages: toRet.length > 0 ? buildViewerMessagesForParticipants([player.id], fullMsg) : undefined,
-    }
-  );
-  return 'completed';
+  const fullPrefix = `Returned top ${rem.name} [${rem.age}] and ${toRet.length} score card(s)${scoreSuffix} >= [${rem.age}].`;
+  return applyMultiReturnWithOrderCheck(state, ctx, player, isDemand, allReturned, 'CLIMATOLOGY', {
+    summaryPrefix: pubPrefix,
+    fullSummaryPrefix: fullPrefix,
+    publicHideNames: true,
+    notifyAutoReturn: true,
+  });
 }
 
 export function startDogmaStepAges9to11(
@@ -834,12 +996,13 @@ export function startDogmaStepAges9to11(
         const toReturn = [...execPlayer.hand].map((c) =>
           removeCardFromHand(execPlayer, c.instanceId)
         );
-        return applyMultiReturnWithOrderCheck(state, ctx, execPlayer, isDemand, toReturn, 'SATELLITES', {
+        const retOutcome = applyMultiReturnWithOrderCheck(state, ctx, execPlayer, isDemand, toReturn, 'SATELLITES', {
           postReturnAction: 'satellites_splay_purple',
-          ability,
           publicHideNames: true,
           notifyAutoReturn: true,
         });
+        if (retOutcome !== 'completed') return retOutcome;
+        return promptSplayColor(state, ctx, execPlayer, isDemand, ability, 'up', cardName, ['purple']);
       }
       if (ability.index === 2) {
         const res = drawMultiple(state, execPlayer.id, 3, 8, 'hand');
@@ -1151,11 +1314,13 @@ export function startDogmaStepAges9to11(
         return 'completed';
       }
       if (execPlayer.scorePile.length <= count) {
-        const returned = [...execPlayer.scorePile];
-        for (const c of returned) {
-          returnCardInstance(state, removeCardFromScore(execPlayer, c.instanceId));
-        }
-        return finishDatabasesReturn(state, ctx, execPlayer, returned);
+        const returned = [...execPlayer.scorePile].map((c) =>
+          removeCardFromScore(execPlayer, c.instanceId)
+        );
+        return applyMultiReturnWithOrderCheck(state, ctx, execPlayer, true, returned, 'DATABASES', {
+          publicHideNames: true,
+          notifyAutoReturn: true,
+        });
       }
       ctx.subState = { phase: 'databases_pick' };
       state.pendingPrompts.push({
@@ -1179,6 +1344,7 @@ export function startDogmaStepAges9to11(
       if (ability.index === 1) {
         const opps = getOpponents(state, execPlayer.id);
         const myAch = execPlayer.achievements.length;
+        // RAW intended: 0 achievements >= 2 * 0 wins when all opponents also have 0 achievements.
         if (opps.length > 0 && opps.every((o) => myAch >= 2 * o.achievements.length)) {
           resolveCardEffectVictory(
             state,
@@ -1486,41 +1652,7 @@ export function startDogmaStepAges9to11(
 
     // (11) RECLAMATION [Yellow] B109
     case 'B109': {
-      let targetColor: CardColor = 'red';
-      const logs: string[] = [];
-      let anyChanged = false;
-      while (state.phase !== 'gameover') {
-        const returnedThisStep: CardInstance[] = [];
-        let sumVal = 0;
-        for (let i = 0; i < 3; i++) {
-          if (execPlayer.board[targetColor].cards.length === 0) break;
-          const b = removeBottomCardFromBoard(execPlayer, targetColor);
-          returnCardInstance(state, b);
-          returnedThisStep.push(b);
-          sumVal += b.age;
-        }
-        const drawAge = Math.max(1, Math.ceil(sumVal / 2));
-        const drawRes = drawCardFromAge(state, execPlayer.id, drawAge, 'meld');
-        if (drawRes.gameEnded) return 'gameover';
-        const stepChanged = returnedThisStep.length > 0 || Boolean(drawRes.card);
-        recordChange(ctx, execPlayer.id, isDemand, stepChanged);
-        anyChanged = anyChanged || stepChanged;
-        const retDesc = returnedThisStep.length > 0
-          ? `${returnedThisStep.length} bottom ${targetColor} (${formatCardListFull(returnedThisStep)}; sum ${sumVal})`
-          : `0 bottom ${targetColor} (sum 0)`;
-        logs.push(
-          `returned ${retDesc} -> melded ${drawRes.card ? `${drawRes.card.name} [${drawRes.card.age}]` : `[${drawRes.drawnFromAge}] (none)`}`
-        );
-        const willRepeat = returnedThisStep.length >= 3 && Boolean(drawRes.card);
-        if (!willRepeat || !drawRes.card) break;
-        targetColor = drawRes.card.color;
-      }
-      if (!anyChanged) {
-        recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No cards left to draw and meld.');
-      } else {
-        logStepWithNotice(state, ctx, execPlayer.id, isDemand, `Reclamation: ${logs.join('; ')}.`);
-      }
-      return 'completed';
+      return advanceReclamationStep(state, ctx, execPlayer, isDemand, 'red', [], false);
     }
 
     // (11) HYPERSONICS [Green] B110
@@ -1589,7 +1721,7 @@ export function startDogmaStepAges9to11(
           scoredCards.push(b);
         }
         const isSharing = execPlayer.id !== ctx.activatingPlayerId && !isDemand;
-        splayPlayerColor(
+        const splayed = splayPlayerColor(
           state,
           execPlayer.id,
           col,
@@ -1597,17 +1729,18 @@ export function startDogmaStepAges9to11(
           isSharing ? 'Share' : 'Dogma',
           ctx.parentLogId
         );
-        publicSteps.push(`tucked ${card.name} [11] (${col}), scored ${scoredCards.length}, splayed ${col} aslant`);
+        const splaySuffix = splayed ? `, splayed ${col} aslant` : '';
+        publicSteps.push(`tucked ${card.name} [11] (${col}), scored ${scoredCards.length}${splaySuffix}`);
         fullSteps.push(
           `tucked ${card.name} [11] (${col}), scored ${
             scoredCards.length > 0 ? formatCardListFull(scoredCards) : '0'
-          }, splayed ${col} aslant`
+          }${splaySuffix}`
         );
         const myScore = computeScoreTotal(execPlayer);
         const oppMaxScore = state.players
           .filter((p) => !p.eliminated && p.id !== execPlayer.id)
           .reduce((m, p) => Math.max(m, computeScoreTotal(p)), -1);
-        const willRepeat = myScore <= oppMaxScore;
+        const willRepeat = myScore < oppMaxScore;
         if (!willRepeat) break;
       }
       if (stepNumber === 0) {
@@ -1679,42 +1812,30 @@ export function startDogmaStepAges9to11(
       recordChange(ctx, execPlayer.id, isDemand, true);
       const col = drawRes.card.color;
       const retCards: CardInstance[] = [];
-      if (execPlayer.board[col].splay !== 'aslant') {
+      const needsSplay = execPlayer.board[col].splay !== 'aslant';
+      if (needsSplay) {
         while (execPlayer.board[col].cards.length > 4) {
-          const b = removeBottomCardFromBoard(execPlayer, col);
-          returnCardInstance(state, b);
-          retCards.push(b);
+          retCards.push(removeBottomCardFromBoard(execPlayer, col));
         }
-        const isSharing = execPlayer.id !== ctx.activatingPlayerId && !isDemand;
-        splayPlayerColor(
-          state,
-          execPlayer.id,
-          col,
-          'aslant',
-          isSharing ? 'Share' : 'Dogma',
-          ctx.parentLogId
-        );
       }
-      const publicMsg = `Drew & melded ${drawRes.card.name} (${col})${
-        retCards.length > 0 ? `, returned ${retCards.length} bottom card(s)` : ''
-      }; ${execPlayer.board[col].cards.length} ${col} card(s) on board.`;
-      const fullMsg = `Drew & melded ${drawRes.card.name} (${col})${
-        retCards.length > 0 ? `, returned ${retCards.length} bottom card(s) (${formatCardListFull(retCards)})` : ''
-      }; ${execPlayer.board[col].cards.length} ${col} card(s) on board.`;
-      logStepWithNotice(state, ctx, execPlayer.id, isDemand, publicMsg, {
-        fullMessage: fullMsg,
-        viewerMessages: retCards.length > 0 ? buildViewerMessagesForParticipants([execPlayer.id], fullMsg) : undefined,
-        cards: [publicNoticeCard(drawRes.card)],
+      const retOutcome = applyMultiReturnWithOrderCheck(state, ctx, execPlayer, isDemand, retCards, 'SOLAR SAILING', {
+        postReturnAction: 'solar_sailing_after_return',
+        postReturnCard: drawRes.card,
+        postReturnColor: col,
+        postReturnCount: retCards.length,
+        postReturnFlag: needsSplay,
       });
-      if (execPlayer.board[col].cards.length >= 6) {
-        resolveCardEffectVictory(
-          state,
-          [execPlayer.id],
-          `${execPlayer.name} wins via Solar Sailing (${execPlayer.board[col].cards.length} ${col} cards on board)!`
-        );
-        return 'gameover';
-      }
-      return 'completed';
+      if (retOutcome !== 'completed') return retOutcome;
+      return finishSolarSailingAfterReturn(
+        state,
+        ctx,
+        execPlayer,
+        isDemand,
+        drawRes.card,
+        col,
+        retCards.length,
+        needsSplay
+      );
     }
 
     // (11) ESCAPISM [Purple] B114
@@ -2134,30 +2255,25 @@ export function resolvePromptAges9to11(
       scoreCardInstance(state, stepExecPlayer.id, card);
       recordChange(ctx, stepExecPlayer.id, isDemand, true);
       logStepWithNotice(state, ctx, stepExecPlayer.id, isDemand, `Scored top ${card.name} [${card.age}].`);
-      const nextOpts = ([card.age - 1, card.age - 2] as number[]).filter(
-        (v): v is Age => v >= 1 && v <= 11
-      );
-      if (nextOpts.length === 0) return 'completed';
-      if (nextOpts.length === 1) {
-        return advanceFusionLoop(state, ctx, stepExecPlayer, isDemand, nextOpts[0], ability);
-      }
-      ctx.subState = { phase: 'fusion_pick_val', targetAge: card.age };
-      state.pendingPrompts.push({
-        id: makePromptId(state, ctx, `fus_v_${card.age}`, stepExecPlayer.id),
-        kind: 'choose_value',
-        playerId: stepExecPlayer.id,
-        title: `${getTagPrefix(ctx, stepExecPlayer.id, isDemand)} (FUSION): Next value`,
-        subtitle: ability.text,
-        options: nextOpts,
-      });
-      return 'awaiting_prompt';
+      return promptNextFusionStep(state, ctx, stepExecPlayer, isDemand, card.age, ability);
     }
 
     case 'fusion_pick_val': {
       if (prompt.kind !== 'choose_value' || !action.selectedValue || !prompt.options.includes(action.selectedValue)) {
         throw new Error('Must choose a valid next Fusion value.');
       }
-      return advanceFusionLoop(state, ctx, stepExecPlayer, isDemand, action.selectedValue, ability);
+      return advanceFusionLoop(state, ctx, stepExecPlayer, isDemand, action.selectedValue, ability, false);
+    }
+
+    case 'fusion_pick_val_or_stop': {
+      if (prompt.kind !== 'choose_option' || !action.selectedOptionId) {
+        throw new Error('Must choose a valid next Fusion value.');
+      }
+      if (action.selectedOptionId === '0') {
+        logStep(state, ctx, stepExecPlayer.id, isDemand, 'Chose value 0; Fusion ends.');
+        return 'completed';
+      }
+      return advanceFusionLoop(state, ctx, stepExecPlayer, isDemand, 1, ability, false);
     }
 
     case 'nfc_choose_val': {
@@ -2235,18 +2351,15 @@ export function resolvePromptAges9to11(
         return 'completed';
       }
       if (matching.length <= 2) {
+        const removed: CardInstance[] = [];
         for (const c of matching) {
-          const rem = removeTopCardFromBoard(stepExecPlayer, c.color);
-          returnCardInstance(state, rem);
+          removed.push(removeTopCardFromBoard(stepExecPlayer, c.color));
         }
-        logStepWithNotice(
-          state,
-          ctx,
-          stepExecPlayer.id,
-          true,
-          `Returned ${matching.map((c) => c.name).join(', ')} (with {{${icon}}}).`
-        );
-        return 'completed';
+        return applyMultiReturnWithOrderCheck(state, ctx, stepExecPlayer, true, removed, 'CLIMATOLOGY', {
+          summaryPrefix: `Returned ${matching.map((c) => c.name).join(', ')} (with {{${icon}}}).`,
+          fullSummaryPrefix: `Returned ${matching.map((c) => `${c.name} [${c.age}]`).join(', ')} (with {{${icon}}}).`,
+          notifyAutoReturn: true,
+        });
       }
       ctx.subState = { phase: 'climatology_return_cards', chosenIcon: icon };
       state.pendingPrompts.push({

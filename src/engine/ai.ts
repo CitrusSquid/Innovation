@@ -5,11 +5,11 @@ import {
   cloneGameState,
   cloneSpecialAchievementStatusMap,
   computeScoreTotal,
+  drawCardFromAge,
   exchangeCards,
   junkDeck,
   junkStandardAchievementByAge,
   meldCardInstance,
-  removeBottomCardFromBoard,
   removeCardFromScore,
   removeTopCardFromBoard,
   returnCardInstance,
@@ -25,10 +25,8 @@ import {
   cardHasIcon,
   countDemandTopCards,
   countWonderEligibleColors,
-  createEmptyBoard,
   getExposedSlots,
   getHighestTopCardAge,
-  getStackVisibleIcons,
   getTopCard,
   getTopCards,
   getVisibleIconCounts,
@@ -168,9 +166,6 @@ export function collectVisiblySeenDefIds(view: PlayerView): Set<string> {
   }
   for (const c of view.viewer.hand) seen.add(c.defId);
   for (const c of view.viewer.scorePile) seen.add(c.defId);
-  for (const a of view.viewer.achievements) {
-    if (a.card) seen.add(a.card.defId);
-  }
   return seen;
 }
 
@@ -184,7 +179,6 @@ function isGunpowderVisiblyKnown(view: PlayerView): boolean {
   }
   if (view.viewer.hand.some((c) => c.name.toUpperCase() === 'GUNPOWDER')) return true;
   if (view.viewer.scorePile.some((c) => c.name.toUpperCase() === 'GUNPOWDER')) return true;
-  if (view.viewer.achievements.some((a) => a.card?.name.toUpperCase() === 'GUNPOWDER')) return true;
   return false;
 }
 
@@ -250,11 +244,20 @@ export function assessSituation(view: PlayerView): SituationAssessment {
   }
 
   const is2v2 = view.variant === '2v2';
-  const myTeamAch = view.viewer.achievements.length + (ally?.achievementCount ?? 0);
+  const myTeamAch = is2v2
+    ? view.players
+        .filter((p) => p.teamId === view.viewer.teamId)
+        .reduce((s, p) => s + p.achievementCount, 0)
+    : view.viewer.achievements.length;
+  const sumOppAchAll = is2v2
+    ? view.players
+        .filter((p) => p.teamId !== view.viewer.teamId)
+        .reduce((s, p) => s + p.achievementCount, 0)
+    : sumOppAch;
   const effectiveMyScore = is2v2 ? myScore + allyScore : myScore;
   const effectiveOppScore = is2v2 ? sumOppScore : maxOppScore;
   const effectiveMyAch = is2v2 ? myTeamAch : view.viewer.achievements.length;
-  const effectiveOppAch = is2v2 ? sumOppAch : maxOppAch;
+  const effectiveOppAch = is2v2 ? sumOppAchAll : maxOppAch;
 
   const scoreDiff = effectiveMyScore - effectiveOppScore;
   const achDiff = effectiveMyAch - effectiveOppAch;
@@ -723,8 +726,22 @@ export function buildFairPlaySimState(view: PlayerView, sampleIndex = 0): GameSt
     turnNumber: view.turnNumber,
     currentPlayerIndex: currentIdx,
     actionsRemaining: view.actionsRemaining,
-    actionsTotalThisTurn: view.actionsRemaining === 1 && view.turnNumber <= 2 ? 1 : 2,
-    openingSingleActionTurnsRemaining: 0,
+    actionsTotalThisTurn:
+      view.variant === '2v2'
+        ? view.turnNumber <= 2
+          ? 1
+          : 2
+        : view.turnNumber <= 1
+        ? 1
+        : 2,
+    openingSingleActionTurnsRemaining:
+      view.phase === 'setup'
+        ? view.variant === '2v2'
+          ? 2
+          : 1
+        : view.variant === '2v2' && view.turnNumber === 1
+        ? 1
+        : 0,
     achievementTarget: view.achievementTarget,
     players,
     decks,
@@ -736,7 +753,6 @@ export function buildFairPlaySimState(view: PlayerView, sampleIndex = 0): GameSt
     setupSelections: {},
     pendingPrompts: [],
     activeDogma,
-    actionStats: { tuckedOrScoredCount: 0 },
     log: [],
     victory: view.victory,
   };
@@ -833,9 +849,20 @@ export function evaluateGameStateForPlayer(
   const myScore = computeScoreTotal(me);
   const myAch = me.achievements.length;
   const allyScore = ally ? computeScoreTotal(ally) : 0;
-  const allyAch = ally ? ally.achievements.length : 0;
+  const allyAch = is2v2
+    ? state.players
+        .filter((p) => p.id !== playerId && p.teamId === me.teamId)
+        .reduce((s, p) => s + p.achievements.length, 0)
+    : ally
+    ? ally.achievements.length
+    : 0;
   const allyTopAge = ally ? getHighestTopCardAge(ally.board) : 0;
   const teamAch = myAch + allyAch;
+  const oppTeamAchTotal = is2v2
+    ? state.players
+        .filter((p) => p.teamId !== me.teamId)
+        .reduce((s, p) => s + p.achievements.length, 0)
+    : 0;
 
   let total = 0;
   const addF = (name: string, val: number) => {
@@ -851,7 +878,7 @@ export function evaluateGameStateForPlayer(
     myAch * (48 * weights.pointsFocus) +
       ((is2v2 ? teamAch : myAch) >= state.achievementTarget - 1 ? 16 : 0)
   );
-  if (ally) {
+  if (ally || (is2v2 && allyAch > 0)) {
     addF('Ally Achievements', allyAch * (48 * weights.pointsFocus));
   }
 
@@ -877,7 +904,8 @@ export function evaluateGameStateForPlayer(
   if (is2v2) {
     addF(
       'Opponent Achievements',
-      -sumOppAch * 44 * oppFactor - (sumOppAch >= state.achievementTarget - 1 ? 24 * oppFactor : 0)
+      -oppTeamAchTotal * 44 * oppFactor -
+        (oppTeamAchTotal >= state.achievementTarget - 1 ? 24 * oppFactor : 0)
     );
   } else {
     addF(
@@ -1791,6 +1819,10 @@ export function simulateDirectPromptState(
       me.board[c.color].cards.push(c);
     }
     sim.phase = 'playing';
+    sim.turnNumber = 1;
+    sim.actionsRemaining = 1;
+    sim.actionsTotalThisTurn = 1;
+    sim.openingSingleActionTurnsRemaining = sim.variant === '2v2' ? 1 : 0;
     sim.pendingPrompts = [];
     return { sim, bonus: 0, simulated: true };
   }
@@ -1835,7 +1867,11 @@ export function simulateDirectPromptState(
       if (top) {
         removeTopCardFromBoard(me, color);
         scoreCardInstance(sim, aiId, top);
-        me.scorePile.push({ ...top, instanceId: `${top.instanceId}_sim2` });
+        const second = getTopCard(me.board[color]);
+        if (second) {
+          removeTopCardFromBoard(me, color);
+          scoreCardInstance(sim, aiId, second);
+        }
       }
       return { sim, bonus: 0, simulated: true };
     }
@@ -1880,8 +1916,7 @@ export function simulateDirectPromptState(
         return { sim, bonus: 0, simulated: true };
       }
       if (titleUpper.includes('CANNING')) {
-        const d = sim.decks[6]?.[0];
-        if (d) tuckCardInstance(sim, aiId, d);
+        drawCardFromAge(sim, aiId, 6, 'tuck');
         for (const col of ALL_COLORS) {
           const top = getTopCard(me.board[col]);
           if (top && !cardHasIcon(top, 'factory')) {
@@ -2010,15 +2045,13 @@ export function simulateDirectPromptState(
       if (oppCanClaim) bonus += 6;
     } else if (titleUpper.includes('EVOLUTION')) {
       if (optId === 'score_8_return') {
-        const d = sim.decks[8]?.[0];
-        if (d) scoreCardInstance(sim, aiId, d);
+        drawCardFromAge(sim, aiId, 8, 'score');
         const low = [...me.scorePile].sort((a, b) => a.age - b.age)[0];
         if (low) returnCardInstance(sim, removeCardFromScore(me, low.instanceId));
       } else if (optId === 'draw_plus_1') {
         const maxS = me.scorePile.length > 0 ? Math.max(...me.scorePile.map((c) => c.age)) : 0;
-        const nextAge = Math.min(11, maxS + 1) as Age;
-        const d = sim.decks[nextAge]?.[0];
-        if (d) me.hand.push(d);
+        const nextAge = Math.max(1, Math.min(11, maxS + 1)) as Age;
+        drawCardFromAge(sim, aiId, nextAge, 'hand');
       }
     } else if (titleUpper.includes('PUBLICATIONS')) {
       if (optId.startsWith('junk_')) {
@@ -2124,7 +2157,9 @@ export function simulateDirectPromptState(
         if (subset.some((s) => s.instanceId === cand.instanceId)) {
           meldCardInstance(sim, aiId, { ...cand });
         } else {
-          const opp = sim.players.find((p) => p.id !== aiId && !p.eliminated);
+          const opp = sim.players.find(
+            (p) => p.id !== aiId && !p.eliminated && (sim.variant !== '2v2' || p.teamId !== me.teamId)
+          );
           if (opp) meldCardInstance(sim, opp.id, { ...cand });
         }
       }
@@ -2217,46 +2252,36 @@ export function simulateDirectPromptState(
       if (subset.length > 0) {
         if (titleUpper.includes('AGRICULTURE')) {
           const targetAge = Math.min(11, subset[0].age + 1) as Age;
-          const d = sim.decks[targetAge]?.[0];
-          if (d) me.scorePile.push(d);
+          drawCardFromAge(sim, aiId, targetAge, 'score');
         } else if (titleUpper.includes('POTTERY')) {
           const targetAge = Math.min(11, subset.length) as Age;
-          const d = sim.decks[targetAge]?.[0];
-          if (d) me.scorePile.push(d);
+          drawCardFromAge(sim, aiId, targetAge, 'score');
         } else if (titleUpper.includes('CURRENCY')) {
           const distinct = new Set(subset.map((c) => c.age)).size;
           for (let k = 0; k < distinct; k++) {
-            const d = sim.decks[2]?.[k];
-            if (d) me.scorePile.push(d);
+            drawCardFromAge(sim, aiId, 2, 'score');
           }
         } else if (titleUpper.includes('MATHEMATICS')) {
           const targetAge = Math.min(11, subset[0].age + 1) as Age;
-          const d = sim.decks[targetAge]?.[0];
-          if (d) meldCardInstance(sim, aiId, d);
+          drawCardFromAge(sim, aiId, targetAge, 'meld');
         } else if (titleUpper.includes('TOOLS')) {
           if (subset.length === 3) {
-            const d = sim.decks[3]?.[0];
-            if (d) meldCardInstance(sim, aiId, d);
+            drawCardFromAge(sim, aiId, 3, 'meld');
           } else if (subset.length === 1 && subset[0].age === 3) {
             for (let k = 0; k < 3; k++) {
-              const d = sim.decks[1]?.[k];
-              if (d) me.hand.push(d);
+              drawCardFromAge(sim, aiId, 1, 'hand');
             }
           }
         } else if (titleUpper.includes('ANTIBIOTICS')) {
           const distinct = new Set(subset.map((c) => c.age)).size;
           for (let k = 0; k < distinct * 2; k++) {
-            const d = sim.decks[8]?.[k];
-            if (d) me.hand.push(d);
+            drawCardFromAge(sim, aiId, 8, 'hand');
           }
         } else if (titleUpper.includes('QUANTUM THEORY')) {
-          const d = sim.decks[11]?.[0];
-          if (d) me.scorePile.push(d);
+          drawCardFromAge(sim, aiId, 11, 'score');
         } else if (titleUpper.includes('ECOLOGY')) {
-          const d = sim.decks[10]?.[0];
-          if (d) me.scorePile.push(d);
-          const d2 = sim.decks[10]?.[1];
-          if (d2) me.hand.push(d2);
+          drawCardFromAge(sim, aiId, 10, 'score');
+          drawCardFromAge(sim, aiId, 10, 'hand');
         }
       }
       return { sim, bonus: 0, simulated: true };
@@ -2269,12 +2294,10 @@ export function simulateDirectPromptState(
       }
       if (titleUpper.includes('PRINTING PRESS') && subset.length > 0) {
         const topAge = getHighestTopCardAge(me.board);
-        const d = sim.decks[Math.min(11, topAge + 2) as Age]?.[0];
-        if (d) me.hand.push(d);
+        drawCardFromAge(sim, aiId, Math.min(11, topAge + 2) as Age, 'hand');
       } else if (titleUpper.includes('CHEMISTRY') && subset.length > 0) {
         const topAge = getHighestTopCardAge(me.board);
-        const d = sim.decks[Math.min(11, topAge + 1) as Age]?.[0];
-        if (d) me.scorePile.push(d);
+        drawCardFromAge(sim, aiId, Math.min(11, topAge + 1) as Age, 'score');
       }
       return { sim, bonus: 0, simulated: true };
     }
@@ -2318,6 +2341,8 @@ export function simulateDirectPromptState(
                 else if (titleUpper.includes('BOARD')) meldCardInstance(sim, requester.id, removed);
                 else requester.hand.push(removed);
               }
+            } else if (removed && titleUpper.includes('SCORE')) {
+              scoreCardInstance(sim, aiId, removed);
             }
           }
         }
@@ -2508,7 +2533,7 @@ export function handleDirectPromptDecision(view: PlayerView, situ: SituationAsse
       if (sumH > sumS || (maxS > maxH + 1 && situ.weights.isExtremelyLosing)) {
         return { type: 'answer_prompt', playerId: aiId, promptId: prompt.id, selectedOptionId: 'exchange' };
       }
-      if (view.deckCounts[3] > 0) {
+      if (view.deckCounts[3] > 0 && prompt.options.some((o) => o.id === 'junk3')) {
         return { type: 'answer_prompt', playerId: aiId, promptId: prompt.id, selectedOptionId: 'junk3' };
       }
       return {
@@ -2676,7 +2701,11 @@ export function sanitizePromptAction(view: PlayerView, action: TurnAction): Turn
   if (prompt.kind === 'choose_order') {
     const expected = new Set(prompt.cards.map((c) => c.instanceId));
     const provided = action.orderedCardIds ?? [];
-    if (provided.length === expected.size && provided.every((id) => expected.has(id))) {
+    if (
+      provided.length === expected.size &&
+      new Set(provided).size === expected.size &&
+      provided.every((id) => expected.has(id))
+    ) {
       return action;
     }
     return { ...action, orderedCardIds: prompt.cards.map((c) => c.instanceId) };
@@ -2798,7 +2827,13 @@ export function chooseAIAction(
     candidates.push({ type: 'draw', playerId: aiId });
   }
 
-  let bestAction: TurnAction = { type: 'draw', playerId: aiId };
+  if (candidates.length === 0 && view.actionsRemaining <= 0 && view.phase === 'playing') {
+    return { type: 'end_turn', playerId: aiId };
+  }
+
+  let bestAction: TurnAction =
+    candidates[0] ??
+    (view.actionsRemaining <= 0 ? { type: 'end_turn', playerId: aiId } : { type: 'draw', playerId: aiId });
   let bestDelta = -Infinity;
   const candidateScores: Array<{
     cand: TurnAction;
@@ -2898,7 +2933,10 @@ export function chooseAIAction(
     populateTrace(bestAction);
     return bestAction;
   } catch {
-    let fallback: TurnAction = { type: 'draw', playerId: aiId };
+    let fallback: TurnAction =
+      view.actionsRemaining <= 0 && candidates.length === 0
+        ? { type: 'end_turn', playerId: aiId }
+        : { type: 'draw', playerId: aiId };
     if (legal.achievableAges.length > 0) {
       fallback = { type: 'achieve', playerId: aiId, age: legal.achievableAges[0] };
     } else if (legal.meldableCardIds.length > 0) {

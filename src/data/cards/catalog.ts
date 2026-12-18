@@ -31,6 +31,7 @@ interface RawAgeCardFile {
     icons: CardIcons;
     abilities: CardAbility[];
     notes?: string;
+    rulesNote?: string;
   }>;
 }
 
@@ -86,8 +87,22 @@ const RAW_AGE_FILES: RawAgeCardFile[] = [
 ];
 
 export const BASE_CARD_DATABASE: CardDefinition[] = RAW_AGE_FILES.flatMap(hydrateAgeFile).sort(
-  (a, b) => a.id.localeCompare(b.id)
+  (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 );
+
+export const CARD_DEF_BY_ID: ReadonlyMap<string, CardDefinition> = new Map(
+  BASE_CARD_DATABASE.map((c) => [c.id, c])
+);
+
+export const BASE_CARDS_BY_AGE: ReadonlyMap<Age, readonly CardDefinition[]> = (() => {
+  const map = new Map<Age, CardDefinition[]>();
+  for (const card of BASE_CARD_DATABASE) {
+    const list = map.get(card.age);
+    if (list) list.push(card);
+    else map.set(card.age, [card]);
+  }
+  return map;
+})();
 
 export const AVAILABLE_DATABASE_AGES: Age[] = Array.from(
   new Set(BASE_CARD_DATABASE.map((c) => c.age))

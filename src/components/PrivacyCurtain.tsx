@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Award, Eye, Search, TrendingUp } from 'lucide-react';
-import type { MatchChronologyEvent } from '../engine/types';
+import type { GameVariant, MatchChronologyEvent, MatchTurnSnapshot } from '../engine/types';
 import { useBackHandler } from '../contexts/BackNavigationContext';
 import { FormattedIconText } from '../contexts/IconNamingContext';
+import { EvalGraphView, ScoreGraphView, type MatchEvalCacheState } from './MatchGraphs';
 
 export const PrivacyCurtain: React.FC<{
   playerName: string;
@@ -51,10 +52,13 @@ export const PrivacyCurtain: React.FC<{
   );
 };
 
+export type VictorySubView = 'summary' | 'recap' | 'score' | 'eval';
+
 export const VictoryModal: React.FC<{
   summary: string;
   reason: string;
   totalTurns: number;
+  variant: GameVariant;
   players: Array<{
     id: string;
     name: string;
@@ -66,6 +70,12 @@ export const VictoryModal: React.FC<{
   }>;
   is2v2?: boolean;
   chronology: MatchChronologyEvent[];
+  turnSnapshots?: MatchTurnSnapshot[];
+  hasMatchHistory: boolean;
+  hasTDWeights: boolean;
+  evalCache: MatchEvalCacheState;
+  onStartTrueEval: () => void;
+  onRequestPerspectiveEval: () => void;
   onInspectBoard?: () => void;
   onExportChronicle?: () => void;
   onPlayAgain: () => void;
@@ -74,36 +84,69 @@ export const VictoryModal: React.FC<{
   summary,
   reason,
   totalTurns,
+  variant,
   players,
   is2v2 = false,
   chronology,
+  turnSnapshots,
+  hasMatchHistory,
+  hasTDWeights,
+  evalCache,
+  onStartTrueEval,
+  onRequestPerspectiveEval,
   onInspectBoard,
   onExportChronicle,
   onPlayAgain,
   onReturnTitle,
 }) => {
-  const [showChronicle, setShowChronicle] = useState(false);
+  const [activeView, setActiveView] = useState<VictorySubView>('summary');
+  const isGraphView = activeView === 'score' || activeView === 'eval';
+
+  useEffect(() => {
+    if (activeView === 'eval' && evalCache.trueStatus === 'idle' && hasMatchHistory && hasTDWeights) {
+      onStartTrueEval();
+    }
+  }, [activeView, evalCache.trueStatus, hasMatchHistory, hasTDWeights, onStartTrueEval]);
 
   useBackHandler(Boolean(onInspectBoard), () => onInspectBoard?.(), 20);
-  useBackHandler(showChronicle, () => setShowChronicle(false), 25);
+  useBackHandler(activeView === 'recap', () => setActiveView('summary'), 25);
+  useBackHandler(isGraphView, () => setActiveView('recap'), 26);
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/75 ${
+        isGraphView ? 'p-2 sm:p-4' : 'p-4'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-label="Match Results"
     >
-      <div className="max-w-lg w-full max-h-[90vh] flex flex-col rounded-2xl bg-t-panel border border-t-accent/50 p-6 text-t-text shadow-2xl space-y-4 overflow-hidden">
+      <div
+        className={`${
+          isGraphView ? 'max-w-4xl' : 'max-w-lg'
+        } w-full max-h-[92vh] flex flex-col rounded-2xl bg-t-panel border border-t-accent/50 ${
+          isGraphView ? 'p-3.5 sm:p-5 space-y-2.5' : 'p-4 sm:p-6 space-y-4'
+        } text-t-text shadow-2xl overflow-hidden`}
+      >
         <div className="shrink-0 flex items-start justify-between gap-3">
           <div className="flex-1 min-w-0">
             <div className="space-y-0.5 text-xs font-semibold uppercase tracking-wider">
-              <div className="text-t-highlight">Victory · {reason.replace('_', ' ')}</div>
-              <div className="font-mono-num text-t-text-sub">{totalTurns} Turns</div>
+              <div className="text-t-highlight">
+                {activeView === 'score'
+                  ? `Score Graph · ${totalTurns} Turns`
+                  : activeView === 'eval'
+                  ? `Win Evaluation · ${totalTurns} Turns`
+                  : `Victory · ${reason.replace('_', ' ')}`}
+              </div>
+              {!isGraphView && (
+                <div className="font-mono-num text-t-text-sub">{totalTurns} Turns</div>
+              )}
             </div>
-            <h2 className="font-display text-2xl font-bold mt-1 text-balance">
-              <FormattedIconText text={summary} />
-            </h2>
+            {!isGraphView && (
+              <h2 className="font-display text-2xl font-bold mt-1 text-balance">
+                <FormattedIconText text={summary} />
+              </h2>
+            )}
           </div>
           {onInspectBoard && (
             <button
@@ -118,7 +161,7 @@ export const VictoryModal: React.FC<{
           )}
         </div>
 
-        {!showChronicle ? (
+        {activeView === 'summary' ? (
           <div className="space-y-2.5 overflow-y-auto pr-0.5">
             {players.map((p) => (
               <div
@@ -144,7 +187,7 @@ export const VictoryModal: React.FC<{
               </div>
             ))}
           </div>
-        ) : (
+        ) : activeView === 'recap' ? (
           <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-1">
             {chronology.length === 0 ? (
               <p className="text-xs text-t-text-faint py-6 text-center">
@@ -190,40 +233,95 @@ export const VictoryModal: React.FC<{
               ))
             )}
           </div>
+        ) : activeView === 'score' ? (
+          <ScoreGraphView
+            variant={variant}
+            players={players}
+            is2v2={is2v2}
+            turnSnapshots={turnSnapshots}
+            chronology={chronology}
+            totalTurns={totalTurns}
+          />
+        ) : (
+          <EvalGraphView
+            variant={variant}
+            players={players}
+            is2v2={is2v2}
+            chronology={chronology}
+            totalTurns={totalTurns}
+            hasMatchHistory={hasMatchHistory}
+            hasTDWeights={hasTDWeights}
+            evalCache={evalCache}
+            onRequestPerspectiveEval={onRequestPerspectiveEval}
+          />
         )}
 
-        <div className="grid grid-cols-2 gap-2 pt-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowChronicle((v) => !v)}
-            className="min-h-[42px] rounded-lg border border-t-border/25 bg-t-table text-xs sm:text-sm font-semibold text-t-text hover:border-t-highlight cursor-pointer"
-          >
-            {showChronicle ? 'Summary' : 'Recap'}
-          </button>
-          <button
-            type="button"
-            onClick={onReturnTitle}
-            className="min-h-[42px] rounded-lg border border-t-border/25 bg-t-table text-xs sm:text-sm font-semibold text-t-text hover:border-t-highlight cursor-pointer"
-          >
-            Title Screen
-          </button>
-          <button
-            type="button"
-            onClick={onExportChronicle}
-            disabled={!onExportChronicle}
-            className="min-h-[42px] rounded-lg border border-t-border/25 bg-t-table text-xs sm:text-sm font-semibold text-t-text hover:border-t-highlight cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-          >
-            Export Chronicle
-          </button>
-          <button
-            type="button"
-            data-start="true"
-            onClick={onPlayAgain}
-            className="min-h-[42px] rounded-lg border border-t-border/25 bg-t-table text-xs sm:text-sm font-semibold text-t-text hover:border-t-highlight cursor-pointer"
-          >
-            Play Again
-          </button>
-        </div>
+        {activeView === 'summary' ? (
+          <div className="grid grid-cols-2 gap-2 pt-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveView('recap')}
+              className="min-h-[42px] rounded-lg border border-t-border/25 bg-t-table text-xs sm:text-sm font-semibold text-t-text hover:border-t-highlight cursor-pointer"
+            >
+              Stats
+            </button>
+            <button
+              type="button"
+              onClick={onReturnTitle}
+              className="min-h-[42px] rounded-lg border border-t-border/25 bg-t-table text-xs sm:text-sm font-semibold text-t-text hover:border-t-highlight cursor-pointer"
+            >
+              Title Screen
+            </button>
+            <button
+              type="button"
+              onClick={onExportChronicle}
+              disabled={!onExportChronicle}
+              className="min-h-[42px] rounded-lg border border-t-border/25 bg-t-table text-xs sm:text-sm font-semibold text-t-text hover:border-t-highlight cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              Export Chronicle
+            </button>
+            <button
+              type="button"
+              data-start="true"
+              onClick={onPlayAgain}
+              className="min-h-[42px] rounded-lg border border-t-border/25 bg-t-table text-xs sm:text-sm font-semibold text-t-text hover:border-t-highlight cursor-pointer"
+            >
+              Play Again
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-2 pt-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveView('summary')}
+              className="min-h-[40px] rounded-lg border border-t-border/25 bg-t-table text-xs sm:text-sm font-semibold text-t-text hover:border-t-highlight cursor-pointer"
+            >
+              Summary
+            </button>
+            <button
+              type="button"
+              onClick={onExportChronicle}
+              disabled={!onExportChronicle}
+              className="min-h-[40px] rounded-lg border border-t-border/25 bg-t-table text-xs sm:text-sm font-semibold text-t-text hover:border-t-highlight cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              Export Chronicle
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView(activeView === 'score' ? 'recap' : 'score')}
+              className="min-h-[40px] rounded-lg border border-t-border/25 bg-t-table text-xs sm:text-sm font-semibold text-t-text hover:border-t-highlight cursor-pointer"
+            >
+              {activeView === 'score' ? 'Stats' : 'Score'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView(activeView === 'eval' ? 'recap' : 'eval')}
+              className="min-h-[40px] rounded-lg border border-t-border/25 bg-t-table text-xs sm:text-sm font-semibold text-t-text hover:border-t-highlight cursor-pointer"
+            >
+              {activeView === 'eval' ? 'Stats' : 'Eval'}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

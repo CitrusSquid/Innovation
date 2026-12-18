@@ -2,14 +2,14 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
 import type { CanonicalAIBackend } from '../src/engine/tdWeights';
 import type { GameVariant } from '../src/engine/types';
 import type {
-  DuelMatchResult,
   DuelWorkerResponse,
   DuelWorkerTask,
 } from './duel-worker';
+import { parseFiniteFloat, parsePositiveInt } from './lib/cliUtils';
+import { ScriptWorkerPool } from './lib/workerPool';
 
 function parseBackend(raw: string): CanonicalAIBackend {
   const norm = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
@@ -106,15 +106,20 @@ Options:
 
   const defaultWorkers = Math.max(1, Math.min(8, Math.floor(os.cpus().length / 2)));
 
+  const games = parsePositiveInt(getVal('--games'), 40, '--games');
+  const maxTurns = Math.max(10, parsePositiveInt(getVal('--max-turns'), 450, '--max-turns'));
+  const workers = parsePositiveInt(getVal('--workers'), defaultWorkers, '--workers');
+  const seed = Math.floor(parseFiniteFloat(getVal('--seed'), 202611, '--seed'));
+
   return {
     oldRef: getVal('--old-ref') ?? 'HEAD',
     variant: variantRaw as GameVariant,
-    games: Math.max(1, Number(getVal('--games') ?? 40)),
+    games,
     newBackend: parseBackend(getVal('--new-backend') ?? 'td_expert'),
     oldBackend: parseOldBackend(getVal('--old-backend') ?? 'td_full'),
-    seed: Number(getVal('--seed') ?? 202611),
-    maxTurns: Math.max(10, Number(getVal('--max-turns') ?? 450)),
-    workers: Math.max(1, Number(getVal('--workers') ?? defaultWorkers)),
+    seed,
+    maxTurns,
+    workers,
   };
 }
 
@@ -140,72 +145,20 @@ rl.on('line', (line: string) => {
 });
 `;
 
-class DuelWorkerPool {
-  private workers: Worker[] = [];
-  private nextId = 1;
-  private inflight = new Map<
-    number,
-    { resolve: (r: DuelWorkerResponse) => void; reject: (err: unknown) => void }
-  >();
-
-  constructor(size: number) {
-    const workerUrl = new URL('./duel-worker.ts', import.meta.url);
-    const execArgv = process.execArgv.filter((a) => !a.startsWith('--eval'));
-    for (let i = 0; i < size; i++) {
-      const w = new Worker(workerUrl, { execArgv });
-      w.on('message', (msg: DuelWorkerResponse) => {
-        const cb = this.inflight.get(msg.id);
-        if (cb) {
-          this.inflight.delete(msg.id);
-          cb.resolve(msg);
-        }
-      });
-      w.on('error', (err) => {
-        for (const cb of this.inflight.values()) cb.reject(err);
-        this.inflight.clear();
-      });
-      this.workers.push(w);
-    }
-  }
-
-  run(workerIdx: number, task: DuelWorkerTask): Promise<DuelWorkerResponse> {
-    return new Promise((resolve, reject) => {
-      this.inflight.set(task.id, { resolve, reject });
-      this.workers[workerIdx].postMessage(task);
-    });
-  }
-
-  nextTaskId(): number {
-    return this.nextId++;
-  }
-
-  async close(): Promise<void> {
-    await Promise.all(
-      this.workers.map(async (w, idx) => {
-        try {
-          await Promise.race([
-            this.run(idx, { type: 'shutdown', id: this.nextTaskId() }),
-            new Promise((resolve) => setTimeout(resolve, 2500)),
-          ]);
-        } catch {
-          // ignore
-        }
-        try {
-          await w.terminate();
-        } catch {
-          // ignore
-        }
-      })
-    );
-    this.workers = [];
-  }
-}
+type DuelWorkerInput = DuelWorkerTask extends infer R
+  ? R extends DuelWorkerTask
+    ? Omit<R, 'id'>
+    : never
+  : never;
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const repoRoot = process.cwd();
-  const worktreeDir = path.resolve(repoRoot, '.duel-old-worktree');
-  let pool: DuelWorkerPool | null = null;
+  const worktreeDir = path.join(
+    os.tmpdir(),
+    `innovation-duel-${process.pid}-${Date.now()}`
+  );
+  let pool: ScriptWorkerPool<DuelWorkerTask, DuelWorkerResponse> | null = null;
 
   const cleanupSync = () => {
     try {
@@ -255,11 +208,23 @@ async function main() {
     fs.rmSync(tarPath, { force: true });
     fs.writeFileSync(path.join(worktreeDir, '.duel_responder.ts'), RESPONDER_SOURCE, 'utf-8');
 
-    pool = new DuelWorkerPool(numWorkers);
+    pool = new ScriptWorkerPool<DuelWorkerTask, DuelWorkerResponse>(
+      new URL('./duel-worker.ts', import.meta.url),
+      numWorkers,
+      {
+        onBeforeClose: async (p, idx) => {
+          await Promise.race([
+            p.run(idx, { type: 'shutdown' } as DuelWorkerInput),
+            new Promise((resolve) => setTimeout(resolve, 2500)),
+          ]);
+        },
+      }
+    );
 
     let newWins = 0;
     let oldWins = 0;
     let draws = 0;
+    let drawWeightSum = 0;
     let totalTurns = 0;
     let done = 0;
     const reasons: Record<string, number> = {};
@@ -274,7 +239,6 @@ async function main() {
           const g = nextGame++;
           const resp = await pool!.run(workerIdx, {
             type: 'run',
-            id: pool!.nextTaskId(),
             worktreeDir,
             variant: args.variant,
             newBackend: args.newBackend,
@@ -282,18 +246,21 @@ async function main() {
             seed: args.seed,
             maxTurns: args.maxTurns,
             gameIndices: [g],
-          });
+          } as DuelWorkerInput);
           for (const res of resp.results ?? []) {
             done += 1;
             totalTurns += res.turns;
             reasons[res.reasonLabel] = (reasons[res.reasonLabel] ?? 0) + 1;
             if (res.winner === 'new') newWins += 1;
             else if (res.winner === 'old') oldWins += 1;
-            else draws += 1;
+            else {
+              draws += 1;
+              drawWeightSum += res.drawCredit;
+            }
           }
           if (done >= nextReport || done === args.games) {
             while (nextReport <= done) nextReport += reportEvery;
-            const rate = ((newWins + 0.5 * draws) / done) * 100;
+            const rate = ((newWins + drawWeightSum) / done) * 100;
             const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
             console.log(
               `  [${done}/${args.games}] New ${newWins}W - ${oldWins}L - ${draws}D (${rate.toFixed(1)}%) | avgTurns=${(totalTurns / done).toFixed(1)} | ${elapsed}s`
@@ -303,9 +270,9 @@ async function main() {
       })
     );
 
-    const p = (newWins + 0.5 * draws) / args.games;
+    const p = (newWins + drawWeightSum) / args.games;
     const ci95 = 1.96 * Math.sqrt((p * (1 - p)) / args.games);
-    const parity = args.variant === '1v1v1' ? '33.3%' : '50.0%';
+    const parity = '50.0%';
 
     console.log('');
     console.log(

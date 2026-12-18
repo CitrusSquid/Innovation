@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Lightbulb,
   Pause,
   Play,
   Redo2,
@@ -12,6 +13,7 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react';
+import { BASE_CARD_DATABASE, instantiateCard } from '../data/cards/catalog';
 import { getSpecialAchievementProgressLabel } from '../engine/ai';
 import {
   AGE_NAMES,
@@ -26,6 +28,7 @@ import {
   type MobileViewMode,
 } from '../engine/settings';
 import { sortHandCards } from '../engine/tdBenchmark';
+import type { LiveAssistResult } from '../engine/tdEval';
 import { normalizeAIBackend } from '../engine/tdWeights';
 import {
   computeDogmaParticipantStatuses,
@@ -40,6 +43,7 @@ import type {
   ActionLogEntry,
   Age,
   CardColor,
+  CardDefinition,
   CardInstance,
   ColorStack,
   FunctionalIcon,
@@ -72,6 +76,9 @@ interface TabletopViewProps {
   canUndo?: boolean;
   canRedo?: boolean;
   historyRevision?: number;
+  canToggleChronicleMode?: boolean;
+  chronicleMode?: 'full' | 'partial';
+  onToggleChronicleMode?: () => void;
   onUndo?: () => void;
   onRedo?: () => void;
   onToggleAiPause?: () => void;
@@ -80,6 +87,13 @@ interface TabletopViewProps {
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onOpenSettings: () => void;
   onToggleDebugUnlock: () => void;
+  assistResult?: LiveAssistResult | null;
+  assistLoading?: boolean;
+  activeHintEntry?: ActionLogEntry | null;
+  canRequestHint?: boolean;
+  hintStage?: 'idle' | 'suggested' | 'confirm' | 'executing';
+  recommendedAction?: TurnAction | null;
+  onRequestHint?: () => void;
 }
 
 type MobileSectionTab = 'supply' | 'play' | 'chronicle' | `player:${string}`;
@@ -97,14 +111,94 @@ const MOBILE_VIEW_MODES: Array<{ value: MobileViewMode; label: string; title: st
   { value: 'large_vertical', label: 'Vertical', title: 'Mobile View: Large Vertical' },
 ];
 
-const GroupedChronicle: React.FC<{ log: ActionLogEntry[]; direction: ChronicleDirection }> = ({
-  log,
-  direction,
-}) => {
+const CARD_BY_UPPER_NAME = new Map<string, CardDefinition>(
+  BASE_CARD_DATABASE.map((def) => [def.name, def])
+);
+
+const CARD_NAME_PATTERN = Array.from(CARD_BY_UPPER_NAME.keys())
+  .sort((a, b) => b.length - a.length)
+  .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  .join('|');
+
+const CARD_NAME_REGEX = new RegExp(
+  `((?<![A-Za-z0-9])(?:${CARD_NAME_PATTERN})(?![A-Za-z0-9]))`,
+  'g'
+);
+
+const ICON_TOKEN_SPLIT_REGEX = /(\{\{[^}]+\}\})/g;
+const REC_HIGHLIGHT_CLASS =
+  'ring-2 ring-[#38BDF8] border-[#38BDF8] shadow-[0_0_12px_rgba(56,189,248,0.45)]';
+
+const ChronicleTextWithCards: React.FC<{
+  text: string;
+  onSelectCard: (def: CardDefinition) => void;
+}> = ({ text, onSelectCard }) => {
+  const tokenParts = text.split(ICON_TOKEN_SPLIT_REGEX);
+  return (
+    <>
+      {tokenParts.map((chunk, chunkIdx) => {
+        if (!chunk) return null;
+        if (chunk.startsWith('{{') && chunk.endsWith('}}')) {
+          return <FormattedIconText key={chunkIdx} text={chunk} />;
+        }
+        const cardParts = chunk.split(CARD_NAME_REGEX);
+        return (
+          <React.Fragment key={chunkIdx}>
+            {cardParts.map((part, partIdx) => {
+              if (!part) return null;
+              const def = CARD_BY_UPPER_NAME.get(part);
+              if (def) {
+                return (
+                  <button
+                    key={partIdx}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectCard(def);
+                    }}
+                    className="font-semibold text-t-highlight hover:text-t-accent cursor-pointer"
+                    title={`Inspect ${def.name}`}
+                  >
+                    {part}
+                  </button>
+                );
+              }
+              return <FormattedIconText key={partIdx} text={part} />;
+            })}
+          </React.Fragment>
+        );
+      })}
+    </>
+  );
+};
+
+const GroupedChronicle: React.FC<{
+  log: ActionLogEntry[];
+  direction: ChronicleDirection;
+  hintEntry?: ActionLogEntry | null;
+  onSelectCard: (def: CardDefinition) => void;
+}> = ({ log, direction, hintEntry, onSelectCard }) => {
   const groupedTurns = useMemo(() => groupLogEntries(log, direction), [log, direction]);
+
+  const renderHintCard = () =>
+    hintEntry ? (
+      <div
+        key={hintEntry.id}
+        className="rounded-md border border-t-accent/55 bg-t-accent-surface/85 p-2 space-y-1"
+      >
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-t-highlight">
+          <Lightbulb className="w-3.5 h-3.5 text-t-accent shrink-0" />
+          <span>AI Suggestion</span>
+        </div>
+        <div className="text-[11.5px] leading-snug text-t-text-soft whitespace-pre-line">
+          <ChronicleTextWithCards text={hintEntry.message} onSelectCard={onSelectCard} />
+        </div>
+      </div>
+    ) : null;
 
   return (
     <div className="space-y-2">
+      {direction !== 'chronological' && renderHintCard()}
       {groupedTurns.map((turnGroup) => (
         <div
           key={turnGroup.turn}
@@ -130,9 +224,19 @@ const GroupedChronicle: React.FC<{ log: ActionLogEntry[]; direction: ChronicleDi
                           </span>
                         )}
                         <span className="whitespace-pre-line">
-                          <FormattedIconText text={entry.message} />
+                          <ChronicleTextWithCards
+                            text={entry.message}
+                            onSelectCard={onSelectCard}
+                          />
                         </span>
                       </div>
+                      {entry.tdEval && (
+                        <div className="font-mono-num text-[10px] text-t-text-faint">
+                          Win {entry.tdEval.winProb.toFixed(2)} (
+                          {entry.tdEval.delta >= 0 ? '+' : ''}
+                          {entry.tdEval.delta.toFixed(2)})
+                        </div>
+                      )}
                       {subEntries.length > 0 && (
                         <div className="pl-2.5 space-y-0.5 border-l border-t-border/15">
                           {subEntries.map((sub) => (
@@ -143,7 +247,10 @@ const GroupedChronicle: React.FC<{ log: ActionLogEntry[]; direction: ChronicleDi
                                 </span>
                               )}
                               <span className="whitespace-pre-line">
-                                <FormattedIconText text={sub.message} />
+                                <ChronicleTextWithCards
+                                  text={sub.message}
+                                  onSelectCard={onSelectCard}
+                                />
                               </span>
                             </div>
                           ))}
@@ -157,6 +264,7 @@ const GroupedChronicle: React.FC<{ log: ActionLogEntry[]; direction: ChronicleDi
           </div>
         </div>
       ))}
+      {direction === 'chronological' && renderHintCard()}
     </div>
   );
 };
@@ -271,24 +379,37 @@ const AIDecisionTraceList: React.FC<{
   );
 };
 
-function getIconLeaderColorClass(
-  view: PlayerView,
-  playerId: string,
-  icon: FunctionalIcon
-): string {
-  const activePlayers = view.players.filter((p) => !p.eliminated);
-  let maxVal = 0;
-  for (const p of activePlayers) {
-    const val = p.visibleIcons[icon];
-    if (val > maxVal) maxVal = val;
+function computeIconLeaderClassesByPlayer(
+  players: ReadonlyArray<PublicPlayerView>
+): Map<string, Partial<Record<FunctionalIcon, string>>> {
+  const activePlayers = players.filter((p) => !p.eliminated);
+  const result = new Map<string, Partial<Record<FunctionalIcon, string>>>();
+  for (const p of players) {
+    result.set(p.id, {});
   }
-  if (maxVal === 0) return 'text-t-text';
-  const countAtMax = activePlayers.filter((p) => p.visibleIcons[icon] === maxVal).length;
-  const mine = activePlayers.find((p) => p.id === playerId)?.visibleIcons[icon] ?? 0;
-  if (mine === maxVal) {
-    return countAtMax === 1 ? 'text-[#f6c945] font-bold' : 'text-[#c88a1e] font-semibold';
+
+  for (const icon of ALL_FUNCTIONAL_ICONS) {
+    let maxVal = 0;
+    let countAtMax = 0;
+    for (const p of activePlayers) {
+      const val = p.visibleIcons[icon];
+      if (val > maxVal) {
+        maxVal = val;
+        countAtMax = 1;
+      } else if (val > 0 && val === maxVal) {
+        countAtMax++;
+      }
+    }
+    if (maxVal === 0) continue;
+    const leaderClass =
+      countAtMax === 1 ? 'text-[#f6c945] font-bold' : 'text-[#c88a1e] font-semibold';
+    for (const p of activePlayers) {
+      if (p.visibleIcons[icon] === maxVal) {
+        result.get(p.id)![icon] = leaderClass;
+      }
+    }
   }
-  return 'text-t-text';
+  return result;
 }
 
 export const TabletopView: React.FC<TabletopViewProps> = ({
@@ -301,6 +422,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   canUndo = false,
   canRedo = false,
   historyRevision = 0,
+  canToggleChronicleMode = false,
+  chronicleMode = 'full',
+  onToggleChronicleMode,
   onUndo,
   onRedo,
   onToggleAiPause,
@@ -309,6 +433,13 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   onUpdateSettings,
   onOpenSettings,
   onToggleDebugUnlock,
+  assistResult = null,
+  assistLoading = false,
+  activeHintEntry = null,
+  canRequestHint = false,
+  hintStage = 'idle',
+  recommendedAction = null,
+  onRequestHint,
 }) => {
   const settingsLongPressHandlers = useLongPress({
     durationMs: 5000,
@@ -494,6 +625,11 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
         (pendingMobileConfirm?.kind === 'dogma' ? pendingMobileConfirm.color : null)
       : null;
 
+  const iconLeaderClassesByPlayer = useMemo(
+    () => computeIconLeaderClassesByPlayer(view.players),
+    [view.players]
+  );
+
   const previewDogmaCard = useMemo(() => {
     if (!previewDogmaColor) return null;
     const cards = view.viewer.board[previewDogmaColor].cards;
@@ -501,7 +637,17 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     return top && top.abilities.length > 0 ? top : null;
   }, [previewDogmaColor, view.viewer.board]);
 
-  const showAiTab = settings.debugUnlocked && settings.debugShowAiDecisions;
+  const hasHeuristicAI = view.players.some(
+    (p) => p.isAI && normalizeAIBackend(p.aiBackend) === 'heuristic'
+  );
+  const showAiTab = settings.debugUnlocked && settings.debugShowAiDecisions && hasHeuristicAI;
+  const activeRec =
+    (hintStage === 'suggested' || hintStage === 'confirm') &&
+    recommendedAction &&
+    'playerId' in recommendedAction &&
+    recommendedAction.playerId === view.viewerId
+      ? recommendedAction
+      : null;
 
   useEffect(() => {
     if (!showAiTab && sidebarTab === 'ai') {
@@ -611,15 +757,18 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     }
   };
 
+  const mobileTabRef = useRef(mobileTab);
+  mobileTabRef.current = mobileTab;
+
   useLayoutEffect(() => {
     if (!isMobileCarousel) return;
     const el = mobileCarouselRef.current;
     if (!el) return;
-    const idx = getCarouselPaneIndex(mobileTab);
-    el.scrollLeft = idx * el.clientWidth;
-    // Only snap instantly when entering mobile carousel, changing mobile view mode, or resizing width
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isMobileCarousel, settings.mobileViewMode, viewportSize.width, mobileCarouselPanes.length]);
+    const idx = mobileCarouselPanes.findIndex((p) => p.id === mobileTabRef.current);
+    const playIdx = mobileCarouselPanes.findIndex((p) => p.id === 'play');
+    const safeIdx = idx >= 0 ? idx : Math.max(0, playIdx);
+    el.scrollLeft = safeIdx * el.clientWidth;
+  }, [isMobileCarousel, settings.mobileViewMode, viewportSize.width, mobileCarouselPanes]);
 
   useEffect(() => {
     return () => {
@@ -694,6 +843,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   }, [
     settings.chronicleDirection,
     view.log.length,
+    activeHintEntry?.id,
     sidebarTab,
     showAiTab,
     isLandscapeLayout,
@@ -871,12 +1021,15 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
           {ALL_AGES.map((age) => {
             const count = view.deckCounts[age];
             const isNextDraw = drawAgeTarget === age;
+            const isRecDraw = activeRec?.type === 'draw' && isNextDraw;
             return (
               <div
                 key={age}
                 title={`Age ${age}: ${AGE_NAMES[age]} (${count} left)`}
                 className={`rounded border px-1 py-0.5 text-center ${
-                  isNextDraw
+                  isRecDraw
+                    ? `${REC_HIGHLIGHT_CLASS} bg-t-accent-surface`
+                    : isNextDraw
                     ? 'border-t-accent bg-t-accent-surface'
                     : count === 0
                     ? 'border-t-border/10 bg-t-table/50 opacity-45'
@@ -915,6 +1068,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
         <div className="mt-1.5 grid grid-cols-5 gap-1">
           {standardAchieveAges.map((age) => {
             const available = availableStandardAgeSet.has(age);
+            const isRecAchieve = activeRec?.type === 'achieve' && activeRec.age === age;
             return (
               <div
                 key={age}
@@ -924,7 +1078,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                     : `Standard Achievement Age ${age} claimed or junked`
                 }
                 className={`rounded border py-1 text-center font-mono-num text-[11px] font-bold ${
-                  available
+                  isRecAchieve
+                    ? `${REC_HIGHLIGHT_CLASS} bg-t-table text-t-text`
+                    : available
                     ? 'border-t-border/25 bg-t-table text-t-text'
                     : 'border-t-border/10 bg-t-table/35 text-t-text-disabled line-through opacity-45'
                 }`}
@@ -1031,7 +1187,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
             title={`${iconLabels[ic]}: ${counts[ic]}`}
             className={`relative inline-flex items-center ${
               isLandscapeLayout ? 'gap-1' : 'gap-[1px] sm:gap-0.5'
-            } ${getIconLeaderColorClass(view, playerId, ic)}`}
+            } ${iconLeaderClassesByPlayer.get(playerId)?.[ic] ?? 'text-t-text'}`}
           >
             {dogmaBoxClass && (
               <span
@@ -1126,31 +1282,108 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
               Decks
             </button>
           )}
+          {canToggleChronicleMode && (sidebarTab !== 'ai' || !showAiTab) && onToggleChronicleMode && (
+            <button
+              type="button"
+              onClick={onToggleChronicleMode}
+              title="Toggle between Full Chronicle (hidden cards/decks shown) and Partial Chronicle (public information only)"
+              className="min-h-[26px] px-2 rounded border border-t-border/20 bg-t-table font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center shrink-0"
+            >
+              {chronicleMode === 'full' ? 'Full Log' : 'Partial Log'}
+            </button>
+          )}
           {showAiTab && (
             <button
               type="button"
               onClick={() =>
                 setSidebarTab((prev) => (prev === 'chronicle' ? 'ai' : 'chronicle'))
               }
-              className="min-h-[26px] min-w-[32px] rounded border border-t-border/20 bg-t-table px-2 py-0.5 font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center shrink-0"
+              className="min-h-[26px] w-[76px] rounded border border-t-border/20 bg-t-table px-2 py-0.5 font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center shrink-0"
             >
-              {sidebarTab === 'ai' ? 'Chronicle' : 'AI'}
+              {sidebarTab === 'ai' ? 'AI Heur' : 'Chronicle'}
             </button>
           )}
         </div>
       </div>
       {sidebarTab === 'ai' && showAiTab ? (
-        <AIDecisionTraceList
-          traces={aiTraces}
-          hasHeuristicAI={view.players.some(
-            (p) => p.isAI && normalizeAIBackend(p.aiBackend) === 'heuristic'
-          )}
-        />
+        <AIDecisionTraceList traces={aiTraces} hasHeuristicAI={hasHeuristicAI} />
       ) : (
-        <GroupedChronicle log={view.log} direction={settings.chronicleDirection} />
+        <GroupedChronicle
+          log={view.log}
+          direction={settings.chronicleDirection}
+          hintEntry={activeHintEntry}
+          onSelectCard={(def) => setInspectCard({ card: instantiateCard(def, 'log'), isOwnHand: false })}
+        />
       )}
     </section>
   );
+
+  const renderAiAssistanceBar = () => {
+    if (view.aiAssistanceMode === 'off' || view.phase === 'gameover') return null;
+    const playerProb = assistResult?.playerWinProb;
+    const trueProb = assistResult?.trueWinProb;
+    const isFullMode = view.aiAssistanceMode === 'full';
+    const assistDisabled = !canRequestHint || hintStage === 'executing';
+    const buttonStyleClass = assistDisabled
+      ? 'border-t-border/15 bg-t-table/50 text-t-text-disabled opacity-50 cursor-not-allowed'
+      : hintStage === 'confirm'
+      ? 'border-t-highlight-bright bg-t-highlight text-t-on-accent ring-1 ring-t-highlight-bright cursor-pointer'
+      : hintStage === 'suggested'
+      ? 'border-t-accent bg-t-accent-surface text-t-highlight hover:border-t-highlight cursor-pointer'
+      : 'border-t-border/20 bg-t-table text-t-text-soft hover:border-t-highlight cursor-pointer';
+
+    return (
+      <section
+        aria-label="AI Engine Assistance"
+        className="shrink-0 rounded-lg bg-t-surface/95 border border-t-border/18 px-2.5 py-1.5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex items-center gap-2 font-mono-num text-xs">
+            <span className="font-semibold text-t-text-sub uppercase text-[10px] tracking-wider">
+              AI Eval
+            </span>
+            <span className="font-bold text-t-highlight">
+              {playerProb !== undefined ? playerProb.toFixed(2) : '--'}
+            </span>
+            {isFullMode && (
+              <span className="text-[11px] text-t-text-muted">
+                True{' '}
+                <strong className="text-t-text">
+                  {trueProb !== undefined ? trueProb.toFixed(2) : '--'}
+                </strong>
+              </span>
+            )}
+            {assistLoading && (
+              <span className="text-[10px] text-t-text-faint animate-pulse">…</span>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={assistDisabled}
+            onClick={() => onRequestHint?.()}
+            className={`min-h-[26px] w-[78px] px-2 rounded border text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors shrink-0 ${buttonStyleClass}`}
+            title={
+              !canRequestHint
+                ? 'Available on the active player turn'
+                : hintStage === 'suggested'
+                ? 'Prepare recommended move'
+                : hintStage === 'confirm'
+                ? 'Execute recommended move'
+                : 'Show top 3 moves in Chronicle'
+            }
+          >
+            {hintStage === 'idle' ? (
+              <span>AI</span>
+            ) : hintStage === 'suggested' ? (
+              <span>Move</span>
+            ) : (
+              <span>Confirm</span>
+            )}
+          </button>
+        </div>
+      </section>
+    );
+  };
 
   const renderPortraitActionDock = (isFixed: boolean) => (
     <div
@@ -1183,7 +1416,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
           }}
           aria-pressed={setupMeldMode}
           className={`max-w-3xl mx-auto w-full min-h-[40px] rounded-lg border text-xs sm:text-sm font-bold flex items-center justify-center px-3 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-            setupMeldMode
+            activeRec?.type === 'setup_meld'
+              ? `${REC_HIGHLIGHT_CLASS} bg-t-panel text-t-text`
+              : setupMeldMode
               ? 'bg-t-highlight border-t-highlight-bright text-t-on-accent ring-1 ring-t-highlight-bright hover:bg-t-highlight-bright'
               : 'bg-t-panel border-t-border/35 text-t-text'
           }`}
@@ -1227,6 +1462,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 className={`min-h-[40px] rounded-lg border text-[11px] sm:text-xs font-bold transition-colors px-1 whitespace-nowrap truncate ${
                   pendingMobileConfirm?.kind === 'draw'
                     ? 'bg-t-highlight border-t-text text-t-on-accent ring-2 ring-t-text/70 cursor-pointer'
+                    : activeRec?.type === 'draw' && canActOnTurn
+                    ? `${REC_HIGHLIGHT_CLASS} bg-t-accent text-t-on-accent hover:bg-t-accent-hover cursor-pointer`
                     : canActOnTurn
                     ? 'bg-t-accent border-t-accent text-t-on-accent hover:bg-t-accent-hover cursor-pointer'
                     : 'bg-t-panel border-t-border/15 text-t-text-disabled opacity-50 cursor-not-allowed'
@@ -1249,6 +1486,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 className={`min-h-[40px] rounded-lg border text-[11px] sm:text-xs font-bold transition-colors px-1 whitespace-nowrap truncate ${
                   actionMode === 'meld' && canActOnTurn
                     ? 'bg-t-highlight border-t-highlight-bright text-t-on-accent ring-1 ring-t-highlight-bright hover:bg-t-highlight-bright cursor-pointer'
+                    : activeRec?.type === 'meld' && canActOnTurn && view.viewer.hand.length > 0
+                    ? `${REC_HIGHLIGHT_CLASS} bg-t-accent text-t-on-accent hover:bg-t-accent-hover cursor-pointer`
                     : canActOnTurn && view.viewer.hand.length > 0
                     ? 'bg-t-accent border-t-accent text-t-on-accent hover:bg-t-accent-hover cursor-pointer'
                     : 'bg-t-panel border-t-border/15 text-t-text-disabled opacity-50 cursor-not-allowed'
@@ -1267,6 +1506,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 className={`min-h-[40px] rounded-lg border text-[11px] sm:text-xs font-bold transition-colors px-1 whitespace-nowrap truncate ${
                   actionMode === 'dogma' && canActOnTurn
                     ? 'bg-t-highlight border-t-highlight-bright text-t-on-accent ring-1 ring-t-highlight-bright hover:bg-t-highlight-bright cursor-pointer'
+                    : activeRec?.type === 'dogma' && canActOnTurn && dogmaReadyColors.length > 0
+                    ? `${REC_HIGHLIGHT_CLASS} bg-t-accent text-t-on-accent hover:bg-t-accent-hover cursor-pointer`
                     : canActOnTurn && dogmaReadyColors.length > 0
                     ? 'bg-t-accent border-t-accent text-t-on-accent hover:bg-t-accent-hover cursor-pointer'
                     : 'bg-t-panel border-t-border/15 text-t-text-disabled opacity-50 cursor-not-allowed'
@@ -1292,6 +1533,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 className={`min-h-[40px] rounded-lg border text-[11px] sm:text-xs font-bold transition-colors px-1 whitespace-nowrap truncate ${
                   pendingMobileConfirm?.kind === 'achieve'
                     ? 'bg-t-highlight border-t-text text-t-on-accent ring-2 ring-t-text/70 cursor-pointer'
+                    : activeRec?.type === 'achieve' && canActOnTurn && eligibleAchieveAges.length > 0
+                    ? `${REC_HIGHLIGHT_CLASS} bg-t-accent-soft text-t-on-accent hover:bg-t-accent-soft-hover cursor-pointer`
                     : canActOnTurn && eligibleAchieveAges.length > 0
                     ? 'bg-t-accent-soft border-t-accent-soft-border text-t-on-accent hover:bg-t-accent-soft-hover cursor-pointer'
                     : 'bg-t-panel border-t-border/20 text-t-text-faint opacity-60 cursor-not-allowed'
@@ -1301,7 +1544,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
               </button>
             </div>
 
-            {isAllAI && aiAutoMode ? (
+            {isAllAI && !canManualEndTurn ? (
               <button
                 type="button"
                 aria-label={isAiPaused ? 'Resume AI' : 'Pause AI'}
@@ -1791,7 +2034,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                         ? compactSixthBtnSizingClass
                         : 'h-[25px] min-h-[25px] py-0 leading-none w-full min-w-0 px-1 text-[10.5px] truncate'
                       : 'min-h-[26px] min-w-[56px] py-0.5 px-2 text-[11px]'
-                  } inline-flex items-center justify-center rounded border border-t-border/20 bg-t-table font-mono-num text-t-text-soft hover:border-t-highlight cursor-pointer`}
+                  } inline-flex items-center justify-center rounded border bg-t-table font-mono-num text-t-text-soft hover:border-t-highlight cursor-pointer ${
+                    activeRec?.type === 'achieve' ? REC_HIGHLIGHT_CLASS : 'border-t-border/20'
+                  }`}
                   title="Inspect claimed achievements"
                 >
                   <span>
@@ -2016,6 +2261,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                       colorBlindMode={settings.colorBlindMode}
                                       cardSize={settings.textSize}
                                       textSize={settings.textSize}
+                                      recommendedHighlight={
+                                        activeRec?.type === 'dogma' && activeRec.color === color
+                                      }
                                       onInspectStack={(st) => {
                                         if (actionMode === 'meld') {
                                           setActionMode('none');
@@ -2188,6 +2436,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                             ) : (
                               <div
                                 ref={handScrollRef}
+                                data-no-drag-scroll="true"
                                 onPointerDown={onHandPointerDown}
                                 onPointerMove={onHandPointerMove}
                                 onPointerUp={onHandPointerUp}
@@ -2227,6 +2476,11 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                                       colorBlindMode={settings.colorBlindMode}
                                       cardSize={settings.cardSize}
                                       textSize={settings.textSize}
+                                      recommendedHighlight={
+                                        (activeRec?.type === 'meld' ||
+                                          activeRec?.type === 'setup_meld') &&
+                                        activeRec.cardInstanceId === card.instanceId
+                                      }
                                       selectable={
                                         (actionMode === 'meld' && canActOnTurn) ||
                                         (isSetupMeldReady && setupMeldMode)
@@ -2303,6 +2557,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                           </div>
                         </section>
                       )}
+
+                      {!isLandscapeLayout && renderAiAssistanceBar()}
                     </div>
                   )}
                 </>
@@ -2342,7 +2598,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                   }}
                   aria-pressed={setupMeldMode}
                   className={`w-full min-h-[40px] rounded-lg border text-sm font-bold flex items-center justify-center px-4 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                    setupMeldMode
+                    activeRec?.type === 'setup_meld'
+                      ? `${REC_HIGHLIGHT_CLASS} bg-t-panel text-t-text`
+                      : setupMeldMode
                       ? 'bg-t-highlight border-t-highlight-bright text-t-on-accent ring-1 ring-t-highlight-bright hover:bg-t-highlight-bright'
                       : 'bg-t-panel border-t-border/35 text-t-text hover:border-t-highlight'
                   }`}
@@ -2378,7 +2636,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                           onAction({ type: 'draw', playerId: view.viewerId });
                         }}
                         className={`min-h-[40px] rounded-lg border text-xs lg:text-sm font-bold transition-colors px-1.5 lg:px-3 whitespace-nowrap truncate ${
-                          canActOnTurn
+                          activeRec?.type === 'draw' && canActOnTurn
+                            ? `${REC_HIGHLIGHT_CLASS} bg-t-accent text-t-on-accent hover:bg-t-accent-hover cursor-pointer`
+                            : canActOnTurn
                             ? 'bg-t-accent border-t-accent text-t-on-accent hover:bg-t-accent-hover cursor-pointer'
                             : 'bg-t-panel border-t-border/15 text-t-text-disabled opacity-50 cursor-not-allowed'
                         }`}
@@ -2393,6 +2653,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                         className={`min-h-[40px] rounded-lg border text-xs lg:text-sm font-bold transition-colors px-1.5 lg:px-3 whitespace-nowrap truncate ${
                           actionMode === 'meld' && canActOnTurn
                             ? 'bg-t-highlight border-t-highlight-bright text-t-on-accent ring-1 ring-t-highlight-bright hover:bg-t-highlight-bright cursor-pointer'
+                            : activeRec?.type === 'meld' && canActOnTurn && view.viewer.hand.length > 0
+                            ? `${REC_HIGHLIGHT_CLASS} bg-t-accent text-t-on-accent hover:bg-t-accent-hover cursor-pointer`
                             : canActOnTurn && view.viewer.hand.length > 0
                             ? 'bg-t-accent border-t-accent text-t-on-accent hover:bg-t-accent-hover cursor-pointer'
                             : 'bg-t-panel border-t-border/15 text-t-text-disabled opacity-50 cursor-not-allowed'
@@ -2413,6 +2675,8 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                         className={`min-h-[40px] rounded-lg border text-xs lg:text-sm font-bold transition-colors px-1.5 lg:px-3 whitespace-nowrap truncate ${
                           actionMode === 'dogma' && canActOnTurn
                             ? 'bg-t-highlight border-t-highlight-bright text-t-on-accent ring-1 ring-t-highlight-bright hover:bg-t-highlight-bright cursor-pointer'
+                            : activeRec?.type === 'dogma' && canActOnTurn && dogmaReadyColors.length > 0
+                            ? `${REC_HIGHLIGHT_CLASS} bg-t-accent text-t-on-accent hover:bg-t-accent-hover cursor-pointer`
                             : canActOnTurn && dogmaReadyColors.length > 0
                             ? 'bg-t-accent border-t-accent text-t-on-accent hover:bg-t-accent-hover cursor-pointer'
                             : 'bg-t-panel border-t-border/15 text-t-text-disabled opacity-50 cursor-not-allowed'
@@ -2426,7 +2690,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                         disabled={!canActOnTurn || eligibleAchieveAges.length === 0}
                         onClick={handleAchieveButtonPress}
                         className={`min-h-[40px] rounded-lg border text-xs lg:text-sm font-bold transition-colors px-1.5 lg:px-3 whitespace-nowrap truncate ${
-                          canActOnTurn && eligibleAchieveAges.length > 0
+                          activeRec?.type === 'achieve' && canActOnTurn && eligibleAchieveAges.length > 0
+                            ? `${REC_HIGHLIGHT_CLASS} bg-t-accent-soft text-t-on-accent hover:bg-t-accent-soft-hover cursor-pointer`
+                            : canActOnTurn && eligibleAchieveAges.length > 0
                             ? 'bg-t-accent-soft border-t-accent-soft-border text-t-on-accent hover:bg-t-accent-soft-hover cursor-pointer'
                             : 'bg-t-panel border-t-border/20 text-t-text-faint opacity-60 cursor-not-allowed'
                         }`}
@@ -2435,7 +2701,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                       </button>
                     </div>
 
-                    {isAllAI && aiAutoMode ? (
+                    {isAllAI && !canManualEndTurn ? (
                       <button
                         type="button"
                         aria-label={isAiPaused ? 'Resume AI' : 'Pause AI'}
@@ -2521,15 +2787,27 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                   {sidebarTab === 'ai' && showAiTab ? 'AI Decisions' : 'Chronicle'}
                 </h2>
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {canToggleChronicleMode &&
+                    (sidebarTab !== 'ai' || !showAiTab) &&
+                    onToggleChronicleMode && (
+                      <button
+                        type="button"
+                        onClick={onToggleChronicleMode}
+                        title="Toggle between Full Chronicle (hidden cards/decks shown) and Partial Chronicle (public information only)"
+                        className="min-h-[26px] px-2 rounded border border-t-border/20 bg-t-table font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center shrink-0"
+                      >
+                        {chronicleMode === 'full' ? 'Full Log' : 'Partial Log'}
+                      </button>
+                    )}
                   {showAiTab && (
                     <button
                       type="button"
                       onClick={() =>
                         setSidebarTab((prev) => (prev === 'chronicle' ? 'ai' : 'chronicle'))
                       }
-                      className="min-h-[26px] min-w-[32px] rounded border border-t-border/20 bg-t-table px-2 py-0.5 font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center shrink-0"
+                      className="min-h-[26px] w-[76px] rounded border border-t-border/20 bg-t-table px-2 py-0.5 font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center shrink-0"
                     >
-                      {sidebarTab === 'ai' ? 'Chronicle' : 'AI'}
+                      {sidebarTab === 'ai' ? 'AI Heur' : 'Chronicle'}
                     </button>
                   )}
                 </div>
@@ -2539,17 +2817,21 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                 className="flex-1 min-h-0 overflow-y-auto pr-0.5"
               >
                 {sidebarTab === 'ai' && showAiTab ? (
-                  <AIDecisionTraceList
-                    traces={aiTraces}
-                    hasHeuristicAI={view.players.some(
-                      (p) => p.isAI && normalizeAIBackend(p.aiBackend) === 'heuristic'
-                    )}
-                  />
+                  <AIDecisionTraceList traces={aiTraces} hasHeuristicAI={hasHeuristicAI} />
                 ) : (
-                  <GroupedChronicle log={view.log} direction={settings.chronicleDirection} />
+                  <GroupedChronicle
+                    log={view.log}
+                    direction={settings.chronicleDirection}
+                    hintEntry={activeHintEntry}
+                    onSelectCard={(def) =>
+                      setInspectCard({ card: instantiateCard(def, 'log'), isOwnHand: false })
+                    }
+                  />
                 )}
               </div>
             </section>
+
+            {renderAiAssistanceBar()}
           </aside>
         )}
       </div>

@@ -21,6 +21,7 @@ import {
   recordDemandTransfer,
   transferCardFromHandToZone,
   tryClaimSpecialAchievementFromDogma,
+  wasDemandTransferred,
   type DogmaStepOutcome,
 } from './dogmaHelpers';
 import {
@@ -59,6 +60,50 @@ import type {
   PlayerState,
   TurnAction,
 } from './types';
+
+export function finishB032AlchemyReturnNotice(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  execPlayer: PlayerState,
+  isDemand: boolean,
+  drawnCards: CardInstance[],
+  returnedCount: number,
+  fullSummaryPrefix: string
+): DogmaStepOutcome {
+  recordActionInfo(
+    state,
+    ctx,
+    execPlayer.id,
+    isDemand,
+    `${fullSummaryPrefix} Returned whole hand (${returnedCount} card(s)).`,
+    {
+      cards: drawnCards.map(publicNoticeCard),
+    }
+  );
+  return 'completed';
+}
+
+export function finishB053PhysicsReturnNotice(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  execPlayer: PlayerState,
+  isDemand: boolean,
+  drawnCards: CardInstance[],
+  returnedCount: number,
+  fullSummaryPrefix: string
+): DogmaStepOutcome {
+  recordActionInfo(
+    state,
+    ctx,
+    execPlayer.id,
+    isDemand,
+    `${fullSummaryPrefix} Returned whole hand (${returnedCount} card(s)).`,
+    {
+      cards: drawnCards.map(publicNoticeCard),
+    }
+  );
+  return 'completed';
+}
 
 function junkAllAvailableSpecialAchievements(state: GameState): string {
   const specIds = [...state.availableSpecialAchievements];
@@ -674,20 +719,24 @@ export function startDogmaStepAges3to5(
           const fullSummaryPrefix = `Drew & revealed ${res.drawn
             .map((c) => `${c.name} [${c.age}] (${c.color})`)
             .join(', ')} — red drawn!`;
-          recordActionInfo(
-            state,
-            ctx,
-            execPlayer.id,
-            isDemand,
-            `${fullSummaryPrefix} Returned whole hand (${toReturn.length} card(s)).`,
-            {
-              cards: res.drawn.map(publicNoticeCard),
-            }
-          );
-          return applyMultiReturnWithOrderCheck(state, ctx, execPlayer, isDemand, toReturn, 'ALCHEMY', {
+          const retOutcome = applyMultiReturnWithOrderCheck(state, ctx, execPlayer, isDemand, toReturn, 'ALCHEMY', {
             summaryPrefix,
             fullSummaryPrefix,
+            postReturnAction: 'alchemy_notice',
+            postReturnCards: res.drawn,
+            postReturnText: fullSummaryPrefix,
+            postReturnCount: toReturn.length,
           });
+          if (retOutcome !== 'completed') return retOutcome;
+          return finishB032AlchemyReturnNotice(
+            state,
+            ctx,
+            execPlayer,
+            isDemand,
+            res.drawn,
+            toReturn.length,
+            fullSummaryPrefix
+          );
         } else {
           logStepWithNotice(
             state,
@@ -770,7 +819,7 @@ export function startDogmaStepAges3to5(
         'Each top card has {{crown}}',
         'Condition not met for World achievement.'
       );
-      return 'completed';
+      return (state.phase as string) === 'gameover' ? 'gameover' : 'completed';
     }
 
     // (3) EDUCATION [Purple] B034
@@ -934,7 +983,7 @@ export function startDogmaStepAges3to5(
         });
         return 'awaiting_prompt';
       }
-      if (!ctx.demandTransferredByAbility?.[1]) {
+      if (!wasDemandTransferred(ctx, 1)) {
         logStep(state, ctx, execPlayer.id, isDemand, 'Skipped [2] draw & score (no card transferred on demand).');
         return 'completed';
       }
@@ -1034,7 +1083,7 @@ export function startDogmaStepAges3to5(
         'Had 5 colors splayed',
         'Did not claim Wonder (need 5 splayed colors).'
       );
-      return 'completed';
+      return (state.phase as string) === 'gameover' ? 'gameover' : 'completed';
     }
 
     // (4) NAVIGATION [Green] B041
@@ -1300,7 +1349,7 @@ export function startDogmaStepAges3to5(
         });
         return 'awaiting_prompt';
       }
-      if (!ctx.demandTransferredByAbility?.[1]) {
+      if (!wasDemandTransferred(ctx, 1)) {
         logStep(state, ctx, execPlayer.id, isDemand, 'Skipped (no card transferred on demand).');
         return 'completed';
       }
@@ -1382,7 +1431,10 @@ export function startDogmaStepAges3to5(
           junkedSix > 0 ? ` and junked ${junkedSix} card(s) from [6] deck` : ''
         }.`,
         {
-          cards: draws.drawn.map(publicNoticeCard),
+          cards: [
+            ...draws.drawn.map(publicNoticeCard),
+            ...(scoredBottom ? [publicNoticeCard(scoredBottom)] : []),
+          ],
         }
       );
       return 'completed';
@@ -1548,20 +1600,24 @@ export function startDogmaStepAges3to5(
         const fullSummaryPrefix = `Drew & revealed ${res.drawn
           .map((c) => `${c.name} [${c.age}] (${c.color})`)
           .join(', ')} — matching colors!`;
-        recordActionInfo(
-          state,
-          ctx,
-          execPlayer.id,
-          isDemand,
-          `${fullSummaryPrefix} Returned whole hand (${toReturn.length} card(s)).`,
-          {
-            cards: res.drawn.map(publicNoticeCard),
-          }
-        );
-        return applyMultiReturnWithOrderCheck(state, ctx, execPlayer, isDemand, toReturn, 'PHYSICS', {
+        const retOutcome = applyMultiReturnWithOrderCheck(state, ctx, execPlayer, isDemand, toReturn, 'PHYSICS', {
           summaryPrefix,
           fullSummaryPrefix,
+          postReturnAction: 'physics_notice',
+          postReturnCards: res.drawn,
+          postReturnText: fullSummaryPrefix,
+          postReturnCount: toReturn.length,
         });
+        if (retOutcome !== 'completed') return retOutcome;
+        return finishB053PhysicsReturnNotice(
+          state,
+          ctx,
+          execPlayer,
+          isDemand,
+          res.drawn,
+          toReturn.length,
+          fullSummaryPrefix
+        );
       } else {
         logStepWithNotice(
           state,
@@ -1614,7 +1670,8 @@ export function startDogmaStepAges3to5(
       const nonPurpleTops = (['red', 'yellow', 'green', 'blue'] as CardColor[])
         .map((col) => getTopCard(execPlayer.board[col]))
         .filter((c): c is CardInstance => c !== null);
-      const allSixPlus = nonPurpleTops.length > 0 && nonPurpleTops.every((c) => c.age >= 6);
+      // FAQ/RAW: Vacuous truth applies — a lone Astronomy (0 non-purple top cards) claims Universe.
+      const allSixPlus = nonPurpleTops.every((c) => c.age >= 6);
       tryClaimSpecialAchievementFromDogma(
         state,
         ctx,
@@ -1626,7 +1683,7 @@ export function startDogmaStepAges3to5(
         'All non-purple top cards are >= 6',
         'Did not claim Universe (requires all non-purple top cards to be value 6 or higher).'
       );
-      return 'completed';
+      return (state.phase as string) === 'gameover' ? 'gameover' : 'completed';
     }
 
     // (5) SOCIETIES [Purple] B055
@@ -2423,7 +2480,7 @@ export function resolvePromptAges3to5(
         ctx,
         stepExecPlayer.id,
         isDemand,
-        `Revealed & returned ${card.name} (${card.color}), splayed ${card.color} right, and drew [${drawRes.drawnFromAge}] (${count} ${card.color} on board).`,
+        `Revealed & returned ${card.name} (${card.color}), ${splayClause}, and drew [${drawRes.drawnFromAge}] (${count} ${card.color} on board).`,
         {
           fullMessage: fullMsg,
           viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], fullMsg),

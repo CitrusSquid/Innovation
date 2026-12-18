@@ -7,3 +7,5 @@ dist/
 benchmark-snapshots/
 src/data/tdTraining.log
 .duel-old-worktree/
+trained-models/
+debug.log

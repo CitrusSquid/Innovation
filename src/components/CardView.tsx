@@ -15,7 +15,6 @@ import {
 import type { CardSizeMode } from '../engine/settings';
 import { getExposedSlots } from '../engine/splay';
 import type {
-  Age,
   CardBack,
   CardInstance,
   ColorStack,
@@ -99,15 +98,15 @@ const ExposedIconsStrip: React.FC<{
   }>(() => ({ mode: 'individual', visibleCount: individualItems.length }));
 
   useLayoutEffect(() => {
-    setDisplayState({ mode: 'individual', visibleCount: individualItems.length });
-  }, [individualItems]);
-
-  useLayoutEffect(() => {
     const container = containerRef.current;
     const indivMeasure = indivMeasureRef.current;
     const summaryMeasure = summaryMeasureRef.current;
     if (!container || !indivMeasure || !summaryMeasure || individualItems.length === 0) {
-      setDisplayState({ mode: 'individual', visibleCount: individualItems.length });
+      setDisplayState((prev) =>
+        prev.mode === 'individual' && prev.visibleCount === individualItems.length
+          ? prev
+          : { mode: 'individual', visibleCount: individualItems.length }
+      );
       return;
     }
 
@@ -345,6 +344,20 @@ function getFallbackLineClampClass(
   return 'line-clamp-5';
 }
 
+const ABILITY_CLAMP_CACHE_MAX = 600;
+const abilityClampCache = new Map<string, Array<number | null>>();
+
+function getCachedAbilityClamps(key: string): Array<number | null> | undefined {
+  return abilityClampCache.get(key);
+}
+
+function setCachedAbilityClamps(key: string, clamps: Array<number | null>): void {
+  if (abilityClampCache.size >= ABILITY_CLAMP_CACHE_MAX) {
+    abilityClampCache.clear();
+  }
+  abilityClampCache.set(key, clamps);
+}
+
 export const AbilityRows: React.FC<{
   abilities: CardInstance['abilities'];
   defId: string;
@@ -391,8 +404,22 @@ export const AbilityRows: React.FC<{
       const list = listRef.current;
       if (!root || !list) return;
 
-      const availHeight = root.getBoundingClientRect().height;
+      const rootRect = root.getBoundingClientRect();
+      const availHeight = rootRect.height;
       if (availHeight < 4) return;
+      const cacheKey = `${defId}|${mode}|${cardSize}|${effectiveTextSize}|${ultraCompact ? 1 : 0}|${isMobileLayout ? 1 : 0}|${iconNamesMode}|${Math.round(rootRect.width)}|${Math.round(availHeight)}`;
+      const cachedClamps = getCachedAbilityClamps(cacheKey);
+      if (cachedClamps) {
+        const prevClamps = dynamicClampsRef.current;
+        const unchanged =
+          prevClamps !== null &&
+          prevClamps.length === cachedClamps.length &&
+          prevClamps.every((v, idx) => v === cachedClamps[idx]);
+        if (!unchanged) {
+          setDynamicClamps(cachedClamps);
+        }
+        return;
+      }
 
       const rows = rowRefs.current.slice(0, count);
       const icons = iconRefs.current.slice(0, count);
@@ -467,6 +494,7 @@ export const AbilityRows: React.FC<{
       }
 
       const nextClamps = allocateAbilityLineClamps(availHeight, gapY, metrics);
+      setCachedAbilityClamps(cacheKey, nextClamps);
       const prevClamps = dynamicClampsRef.current;
       const unchanged =
         prevClamps !== null &&
@@ -667,10 +695,11 @@ export const CardTile: React.FC<{
   colorBlindMode?: boolean;
   cardSize?: CardSizeMode;
   textSize?: CardSizeMode;
+  recommendedHighlight?: boolean;
   onClick?: (e?: React.MouseEvent) => void;
   onAction?: () => void;
   onConfirmAction?: (e: React.MouseEvent) => void;
-}> = ({
+}> = React.memo(({
   card,
   compact = false,
   handCompact = false,
@@ -684,6 +713,7 @@ export const CardTile: React.FC<{
   colorBlindMode = false,
   cardSize = 'small',
   textSize,
+  recommendedHighlight = false,
   onClick,
   onAction,
   onConfirmAction,
@@ -771,6 +801,8 @@ export const CardTile: React.FC<{
             className={`group relative flex flex-col rounded-lg border overflow-hidden text-left transition-all duration-150 select-none touch-manipulation cursor-pointer focus-visible:outline-2 focus-visible:outline-t-highlight ${
               selected || confirmOverlay
                 ? 'ring-2 ring-t-highlight border-t-highlight'
+                : recommendedHighlight
+                ? 'ring-2 ring-[#38BDF8] border-[#38BDF8] shadow-[0_0_12px_rgba(56,189,248,0.45)]'
                 : selectable
                 ? 'border-[#1F1A17]/75 hover:border-t-highlight hover:ring-2 hover:ring-t-highlight/60 hover:shadow-[0_0_12px_color-mix(in_oklab,var(--t-highlight)_28%,transparent)]'
                 : 'border-[#1F1A17]/75 hover:border-t-highlight/80'
@@ -945,7 +977,7 @@ export const CardTile: React.FC<{
       </div>
     </div>
   );
-};
+});
 
 export const ColorStackView: React.FC<{
   stack: ColorStack;
@@ -960,11 +992,12 @@ export const ColorStackView: React.FC<{
   textSize?: CardSizeMode;
   highlightBorder?: boolean;
   highlightDouble?: boolean;
+  recommendedHighlight?: boolean;
   onInspectStack: (stack: ColorStack) => void;
   onDogma?: () => void;
   onDogmaHoverChange?: (hovering: boolean) => void;
   onConfirmAction?: (e: React.MouseEvent) => void;
-}> = ({
+}> = React.memo(({
   stack,
   canDogma = false,
   dogmaSelectMode = false,
@@ -977,6 +1010,7 @@ export const ColorStackView: React.FC<{
   textSize,
   highlightBorder = false,
   highlightDouble = false,
+  recommendedHighlight = false,
   onInspectStack,
   onDogma,
   onDogmaHoverChange,
@@ -1103,6 +1137,8 @@ export const ColorStackView: React.FC<{
         className={`relative ${compactHeightClass} flex flex-col justify-between rounded-lg border p-[1px] transition-all ${
           confirmOverlay
             ? 'border-t-highlight ring-2 ring-t-highlight bg-t-stack-active'
+            : recommendedHighlight
+            ? 'border-[#38BDF8] ring-2 ring-[#38BDF8] shadow-[0_0_12px_rgba(56,189,248,0.45)] bg-t-surface'
             : highlightDouble
             ? 'border-t-highlight-dim/70 outline outline-1 outline-offset-[1.5px] outline-t-highlight-dim/60 bg-t-surface'
             : highlightBorder
@@ -1320,6 +1356,8 @@ export const ColorStackView: React.FC<{
       } transition-all ${
         confirmOverlay
           ? 'border-t-highlight ring-2 ring-t-highlight bg-t-stack-active'
+          : recommendedHighlight
+          ? 'border-[#38BDF8] ring-2 ring-[#38BDF8] shadow-[0_0_12px_rgba(56,189,248,0.45)] bg-t-surface'
           : highlightDouble
           ? 'border-t-highlight-dim/70 outline outline-1 outline-offset-[1.5px] outline-t-highlight-dim/60 bg-t-surface'
           : highlightBorder
@@ -1430,7 +1468,7 @@ export const ColorStackView: React.FC<{
       )}
     </div>
   );
-};
+});
 
 export const CardBackChip: React.FC<{ back: CardBack; label?: string }> = ({ back, label }) => (
   <div

@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
 import {
   cloneTDModel,
   computeTDLambdaTargets,
@@ -22,7 +21,6 @@ import {
   buildModelBundleFromMap,
   computeCosineWarmupLR,
   evaluateTDVsHeuristicArena,
-  evaluateTDVsTDArena,
   TD_DEFAULT_DISTILL_WEIGHT,
   TD_DEFAULT_EMA_TAU,
   TD_DEFAULT_GAMMA,
@@ -38,6 +36,8 @@ import {
 } from '../src/engine/tdTrainer';
 import type { GameVariant } from '../src/engine/types';
 import type { SerializedModelPayload, WorkerJobRequest, WorkerJobResponse } from './td-worker';
+import { parseFiniteFloat, parseNonNegativeInt, parsePositiveInt } from './lib/cliUtils';
+import { ScriptWorkerPool } from './lib/workerPool';
 
 function getDefaultOutPathForVariant(variant: GameVariant): string {
   return `src/data/tdWeights.${variant}.json`;
@@ -120,18 +120,33 @@ function formatWindowSummary(
   return parts.join(' | ');
 }
 
-function createLogger(logFileArg: string | undefined) {
+function createLogger(logFileArg: string | undefined): {
+  log: (msg: string) => void;
+  close: () => Promise<void>;
+} {
   const disabled = logFileArg === 'none' || logFileArg === 'false';
   const logPath = disabled ? null : path.resolve(logFileArg ?? 'src/data/tdTraining.log');
+  let stream: fs.WriteStream | null = null;
   if (logPath) {
     fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    stream = fs.createWriteStream(logPath, { flags: 'a', encoding: 'utf-8' });
   }
-  return (msg: string) => {
-    console.log(msg);
-    if (logPath) {
-      const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
-      fs.appendFileSync(logPath, `[${ts}] ${msg}\n`, 'utf-8');
-    }
+  return {
+    log(msg: string) {
+      console.log(msg);
+      if (stream) {
+        const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
+        stream.write(`[${ts}] ${msg}\n`);
+      }
+    },
+    async close() {
+      if (!stream) return;
+      const s = stream;
+      stream = null;
+      await new Promise<void>((resolve) => {
+        s.end(() => resolve());
+      });
+    },
   };
 }
 
@@ -159,9 +174,9 @@ function parseArgs(argv: string[]) {
   }
 
   const defaultWorkers = Math.min(4, Math.max(1, os.cpus().length));
-  const workers = Math.max(1, Number(getVal('--workers') ?? defaultWorkers));
-  const logEvery = Math.max(1, Number(getVal('--log-every') ?? 100));
-  const tdGames = Number(getVal('--games') ?? 2000);
+  const workers = parsePositiveInt(getVal('--workers'), defaultWorkers, '--workers');
+  const logEvery = parsePositiveInt(getVal('--log-every'), 100, '--log-every');
+  const tdGames = parseNonNegativeInt(getVal('--games'), 2000, '--games');
   const checkpointEveryRaw = getVal('--checkpoint-every');
   const bestEvalEveryRaw = getVal('--best-eval-every');
   const bestEvalStartRaw = getVal('--best-eval-start');
@@ -169,31 +184,31 @@ function parseArgs(argv: string[]) {
   return {
     variants,
     activation: activationRaw as TDActivation,
-    warmstartGames: Number(getVal('--warmstart-games') ?? 5000),
+    warmstartGames: parseNonNegativeInt(getVal('--warmstart-games'), 5000, '--warmstart-games'),
     tdGames,
-    lambda: Number(getVal('--lambda') ?? 0.7),
-    gamma: Number(getVal('--gamma') ?? TD_DEFAULT_GAMMA),
-    alpha: Number(getVal('--alpha') ?? 0.0003),
-    warmstartAlpha: Number(getVal('--warmstart-alpha') ?? 0.0008),
-    batchSize: Math.max(1, Number(getVal('--batch-size') ?? TD_DEFAULT_BATCH_SIZE)),
-    distillWeight: Math.max(0, Math.min(1, Number(getVal('--distill') ?? TD_DEFAULT_DISTILL_WEIGHT))),
-    replayCapacity: Math.max(256, Number(getVal('--replay-size') ?? TD_DEFAULT_REPLAY_CAPACITY)),
-    emaTau: Math.max(0.001, Math.min(1, Number(getVal('--ema-tau') ?? TD_DEFAULT_EMA_TAU))),
-    checkpointEvery: checkpointEveryRaw ? Math.max(1, Number(checkpointEveryRaw)) : undefined,
+    lambda: parseFiniteFloat(getVal('--lambda'), 0.7, '--lambda'),
+    gamma: parseFiniteFloat(getVal('--gamma'), TD_DEFAULT_GAMMA, '--gamma'),
+    alpha: parseFiniteFloat(getVal('--alpha'), 0.0003, '--alpha'),
+    warmstartAlpha: parseFiniteFloat(getVal('--warmstart-alpha'), 0.0008, '--warmstart-alpha'),
+    batchSize: parsePositiveInt(getVal('--batch-size'), TD_DEFAULT_BATCH_SIZE, '--batch-size'),
+    distillWeight: Math.max(0, Math.min(1, parseFiniteFloat(getVal('--distill'), TD_DEFAULT_DISTILL_WEIGHT, '--distill'))),
+    replayCapacity: Math.max(256, parsePositiveInt(getVal('--replay-size'), TD_DEFAULT_REPLAY_CAPACITY, '--replay-size')),
+    emaTau: Math.max(0.001, Math.min(1, parseFiniteFloat(getVal('--ema-tau'), TD_DEFAULT_EMA_TAU, '--ema-tau'))),
+    checkpointEvery: checkpointEveryRaw ? parsePositiveInt(checkpointEveryRaw, 1000, '--checkpoint-every') : undefined,
     bestEvalEvery:
       bestEvalEveryRaw !== undefined
-        ? Math.max(0, Number(bestEvalEveryRaw))
+        ? parseNonNegativeInt(bestEvalEveryRaw, 0, '--best-eval-every')
         : tdGames >= 4000
         ? 5000
         : 0,
     bestEvalStart:
       bestEvalStartRaw !== undefined
-        ? Math.max(0, Number(bestEvalStartRaw))
+        ? parseNonNegativeInt(bestEvalStartRaw, 0, '--best-eval-start')
         : Math.floor(tdGames * 0.5),
-    bestEvalGames: Math.max(2, Number(getVal('--best-eval-games') ?? 180)),
+    bestEvalGames: Math.max(2, parsePositiveInt(getVal('--best-eval-games'), 180, '--best-eval-games')),
     bestAnchorPath: getVal('--best-anchor'),
-    evalGames: Number(getVal('--eval-games') ?? 40),
-    seed: Number(getVal('--seed') ?? 202611),
+    evalGames: parseNonNegativeInt(getVal('--eval-games'), 40, '--eval-games'),
+    seed: Math.floor(parseFiniteFloat(getVal('--seed'), 202611, '--seed')),
     outPath: getVal('--out'),
     resumePath: getVal('--resume'),
     fresh: hasFlag('--fresh'),
@@ -224,52 +239,7 @@ function serializeModelForWorker(model: TDFunnelModel): SerializedModelPayload {
   };
 }
 
-type WorkerJobInput = WorkerJobRequest extends infer R
-  ? R extends WorkerJobRequest
-    ? Omit<R, 'id'>
-    : never
-  : never;
-
-class WorkerPool {
-  private workers: Worker[] = [];
-  private nextId = 1;
-  private inflight = new Map<
-    number,
-    { resolve: (r: WorkerJobResponse) => void; reject: (e: unknown) => void }
-  >();
-
-  constructor(size: number) {
-    const workerUrl = new URL('./td-worker.ts', import.meta.url);
-    const execArgv = process.execArgv.filter((a) => !a.startsWith('--eval'));
-    for (let i = 0; i < size; i++) {
-      const w = new Worker(workerUrl, { execArgv });
-      w.on('message', (msg: WorkerJobResponse) => {
-        const entry = this.inflight.get(msg.id);
-        if (entry) {
-          this.inflight.delete(msg.id);
-          entry.resolve(msg);
-        }
-      });
-      w.on('error', (err) => {
-        console.error('Worker error:', err);
-      });
-      this.workers.push(w);
-    }
-  }
-
-  run(workerIndex: number, reqWithoutId: WorkerJobInput): Promise<WorkerJobResponse> {
-    const id = this.nextId++;
-    const req = { ...reqWithoutId, id } as WorkerJobRequest;
-    return new Promise((resolve, reject) => {
-      this.inflight.set(id, { resolve, reject });
-      this.workers[workerIndex % this.workers.length].postMessage(req);
-    });
-  }
-
-  async close() {
-    await Promise.all(this.workers.map((w) => w.terminate()));
-  }
-}
+type TDTrainWorkerPool = ScriptWorkerPool<WorkerJobRequest, WorkerJobResponse>;
 
 function recordSeatWinner(
   variant: GameVariant,
@@ -289,7 +259,7 @@ function recordSeatWinner(
 }
 
 async function trainVariantParallel(
-  pool: WorkerPool,
+  pool: TDTrainWorkerPool,
   numWorkers: number,
   args: {
     variant: GameVariant;
@@ -762,30 +732,18 @@ async function trainVariantParallel(
 
     model.trainedAt = new Date().toISOString();
 
-    let arena: ArenaStats | undefined;
-    if (args.evalGames > 0) {
-      log(
-        `[${args.variant}] Benchmarking ${args.evalGames} paired games vs Heuristic AI (post-serialization, ${numWorkers} workers)...`
-      );
-      const serializedEvalModel = hydrateTDModel(serializeTDModel(model));
-      arena = await evaluateParallel(
+    return {
+      model,
+      arena: await runPostTrainingArenaEval(
         pool,
         numWorkers,
-        serializedEvalModel,
+        model,
+        args.variant,
         args.evalGames,
         args.seed + 900000,
         args.logEvery,
         log
-      );
-      model.benchmarkWinRate = serializedEvalModel.benchmarkWinRate;
-      log(
-        `[${args.variant}] Arena: TD ${arena.tdWins}W - ${arena.heuristicWins}L - ${arena.draws}D (${(arena.tdWinRate * 100).toFixed(1)}% ± ${(arena.ci95 * 100).toFixed(1)}%, avg ${arena.avgTurns.toFixed(1)} turns)`
-      );
-    }
-
-    return {
-      model,
-      arena,
+      ),
       ...(finalModel ? { finalModel } : {}),
       ...(bestModel ? { bestAtGame } : {}),
     };
@@ -793,32 +751,54 @@ async function trainVariantParallel(
 
   model.trainedAt = new Date().toISOString();
 
-  let arena: ArenaStats | undefined;
-  if (args.evalGames > 0) {
-    log(
-      `[${args.variant}] Benchmarking ${args.evalGames} paired games vs Heuristic AI (post-serialization, ${numWorkers} workers)...`
-    );
-    const serializedEvalModel = hydrateTDModel(serializeTDModel(model));
-    arena = await evaluateParallel(
+  return {
+    model,
+    arena: await runPostTrainingArenaEval(
       pool,
       numWorkers,
-      serializedEvalModel,
+      model,
+      args.variant,
       args.evalGames,
       args.seed + 900000,
       args.logEvery,
       log
-    );
-    model.benchmarkWinRate = serializedEvalModel.benchmarkWinRate;
-    log(
-      `[${args.variant}] Arena: TD ${arena.tdWins}W - ${arena.heuristicWins}L - ${arena.draws}D (${(arena.tdWinRate * 100).toFixed(1)}% ± ${(arena.ci95 * 100).toFixed(1)}%, avg ${arena.avgTurns.toFixed(1)} turns)`
-    );
-  }
+    ),
+  };
+}
 
-  return { model, arena };
+async function runPostTrainingArenaEval(
+  pool: TDTrainWorkerPool,
+  numWorkers: number,
+  model: TDFunnelModel,
+  variant: GameVariant,
+  evalGames: number,
+  evalSeed: number,
+  logEvery: number,
+  log: (msg: string) => void
+): Promise<ArenaStats | undefined> {
+  if (evalGames <= 0) return undefined;
+  log(
+    `[${variant}] Benchmarking ${evalGames} paired games vs Heuristic AI (post-serialization, ${numWorkers} workers)...`
+  );
+  const serializedEvalModel = hydrateTDModel(serializeTDModel(model));
+  const arena = await evaluateParallel(
+    pool,
+    numWorkers,
+    serializedEvalModel,
+    evalGames,
+    evalSeed,
+    logEvery,
+    log
+  );
+  model.benchmarkWinRate = serializedEvalModel.benchmarkWinRate;
+  log(
+    `[${variant}] Arena: TD ${arena.tdWins}W - ${arena.heuristicWins}L - ${arena.draws}D (${(arena.tdWinRate * 100).toFixed(1)}% ± ${(arena.ci95 * 100).toFixed(1)}%, avg ${arena.avgTurns.toFixed(1)} turns)`
+  );
+  return arena;
 }
 
 async function evaluateTDVsTDParallel(
-  pool: WorkerPool,
+  pool: TDTrainWorkerPool,
   numWorkers: number,
   challenger: TDFunnelModel,
   opponent: TDFunnelModel,
@@ -833,6 +813,7 @@ async function evaluateTDVsTDParallel(
   let challengerWins = 0;
   let opponentWins = 0;
   let draws = 0;
+  let drawWeightSum = 0;
   let totalTurns = 0;
 
   while (done < numGames) {
@@ -864,12 +845,13 @@ async function evaluateTDVsTDParallel(
       challengerWins += r.challengerWins;
       opponentWins += r.opponentWins;
       draws += r.draws;
+      drawWeightSum += r.drawWeightSum;
       totalTurns += r.totalTurns;
     }
     done += count;
   }
 
-  const p = numGames > 0 ? (challengerWins + 0.5 * draws) / numGames : 0.5;
+  const p = numGames > 0 ? (challengerWins + drawWeightSum) / numGames : 0.5;
   const ci95 = numGames > 0 ? 1.96 * Math.sqrt((p * (1 - p)) / numGames) : 0;
 
   return {
@@ -910,7 +892,7 @@ function loadAnchorModels(
 }
 
 async function evaluateParallel(
-  pool: WorkerPool,
+  pool: TDTrainWorkerPool,
   numWorkers: number,
   model: TDFunnelModel,
   numGames: number,
@@ -926,6 +908,7 @@ async function evaluateParallel(
   let tdWins = 0;
   let heuristicWins = 0;
   let draws = 0;
+  let drawWeightSum = 0;
   let totalTurns = 0;
 
   while (done < numGames) {
@@ -954,12 +937,14 @@ async function evaluateParallel(
     let sliceW = 0;
     let sliceL = 0;
     let sliceD = 0;
+    let sliceDW = 0;
     let sliceTurns = 0;
     for (const r of responses) {
       if (r.mode !== 'eval') continue;
       sliceW += r.tdWins;
       sliceL += r.heuristicWins;
       sliceD += r.draws;
+      sliceDW += r.drawWeightSum;
       sliceTurns += r.totalTurns;
     }
 
@@ -967,10 +952,11 @@ async function evaluateParallel(
     tdWins += sliceW;
     heuristicWins += sliceL;
     draws += sliceD;
+    drawWeightSum += sliceDW;
     totalTurns += sliceTurns;
 
     if (numGames > logEvery && done < numGames) {
-      const cumRate = ((tdWins + 0.5 * draws) / done) * 100;
+      const cumRate = ((tdWins + drawWeightSum) / done) * 100;
       const elapsedSec = (Date.now() - tEval) / 1000;
       const rate = elapsedSec > 0 ? done / elapsedSec : 0;
       const eta = rate > 0 ? (numGames - done) / rate : 0;
@@ -980,7 +966,7 @@ async function evaluateParallel(
     }
   }
 
-  const p = numGames > 0 ? (tdWins + 0.5 * draws) / numGames : 0.5;
+  const p = numGames > 0 ? (tdWins + drawWeightSum) / numGames : 0.5;
   const ci95 = numGames > 0 ? 1.96 * Math.sqrt((p * (1 - p)) / numGames) : 0;
   model.benchmarkWinRate = Math.round(p * 1000) / 1000;
 
@@ -1099,12 +1085,20 @@ function saveVariantOutput(
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const log = createLogger(args.logFile);
+  const logger = createLogger(args.logFile);
+  const { log } = logger;
   const models = loadExistingModels(args.variants, args.resumePath, args.outPath, args.fresh, log);
+  const trainedModels: Partial<Record<GameVariant, TDFunnelModel>> = {};
   const anchorModels = loadAnchorModels(args.bestAnchorPath, log);
   const finalModels: Partial<Record<GameVariant, TDFunnelModel>> = {};
 
-  const pool = args.workers > 1 ? new WorkerPool(args.workers) : null;
+  const pool =
+    args.workers > 1
+      ? new ScriptWorkerPool<WorkerJobRequest, WorkerJobResponse>(
+          new URL('./td-worker.ts', import.meta.url),
+          args.workers
+        )
+      : null;
 
   try {
     for (let i = 0; i < args.variants.length; i++) {
@@ -1195,10 +1189,11 @@ async function main() {
         finalModel = res.finalModel;
       }
 
+      trainedModels[variant] = models[variant]!;
       if (finalModel) {
         finalModels[variant] = finalModel;
       }
-      saveVariantOutput(variant, models, args.outPath, log, finalModels);
+      saveVariantOutput(variant, trainedModels, args.outPath, log, finalModels);
       const elapsedSec = ((Date.now() - t0) / 1000).toFixed(1);
       log(`[${variant}] Completed in ${elapsedSec}s`);
     }
@@ -1206,6 +1201,7 @@ async function main() {
     if (pool) {
       await pool.close();
     }
+    await logger.close();
   }
 }
 

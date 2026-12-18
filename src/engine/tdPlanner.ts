@@ -1,7 +1,8 @@
 import { instantiateCard } from '../data/cards/catalog';
 import { applyAction, getLegalTurnOptions } from './engine';
+import { cloneGameState } from './keywords';
 import { projectPlayerView } from './playerView';
-import { canSplayStack } from './splay';
+import { canSplayStack, getTopCard } from './splay';
 import { extractTDFeatures, extractTDFeaturesFromState, getTDInputSize } from './tdFeatures';
 import {
   createForwardWorkspace,
@@ -76,6 +77,26 @@ export interface TDPlannerOptions {
   /** Reusable scratch buffers to minimize GC pressure during training */
   featureBuf?: Float32Array;
   workspace?: TDForwardWorkspace;
+  /** Optional full authoritative GameState for omniscient (all-cards-known) evaluation */
+  exactState?: GameState;
+  /** Blend weight for opponent reply (default 0.35; 0.50 for symmetric Eval Graph) */
+  oppReplyBlendWeight?: number;
+}
+
+export interface TDEvalMoveCandidate {
+  action: TurnAction;
+  label: string;
+  expectedWinProb: number;
+  delta: number;
+  utility: number;
+}
+
+export interface TDTurnEvalResult {
+  chosenAction: TurnAction;
+  baselineWinProb: number;
+  bestWinProb: number;
+  bestEndState: GameState | null;
+  topMoves: TDEvalMoveCandidate[];
 }
 
 function quickCardImpactHeuristic(def: CardDefinition, view: PlayerView): number {
@@ -220,12 +241,60 @@ function isTerminalEarlyCut(cand: ActorEvalResult, mode: ActorEvalMode): boolean
  * Combines immediate AI-perspective win probability with opponent turn reply.
  * Preserves forced wins (`>= 0.999`) and avoids diluting forced opponent wins (`<= 0.001`).
  */
-export function blendWithOpponentReply(meanWin: number, oppWin: number | null): number {
-  if (oppWin === null) return meanWin;
-  if (meanWin >= 0.999) return 1.0;
-  if (oppWin <= 0.001) return 0.02 * meanWin;
-  return meanWin * 0.65 + oppWin * 0.35;
+function isTerminalWin(state: GameState | null | undefined, viewerId: string): boolean {
+  return Boolean(
+    state &&
+      state.phase === 'gameover' &&
+      state.victory &&
+      state.victory.winnerPlayerIds.includes(viewerId)
+  );
 }
+
+function withTopDeckCard<T>(
+  state: GameState,
+  age: Age,
+  def: CardDefinition,
+  instanceId: string,
+  fn: () => T
+): T {
+  const deck = state.decks[age];
+  const card = instantiateCard(def, instanceId);
+  const hadCard = deck.length > 0;
+  const origTop = hadCard ? deck[0] : undefined;
+  const origLen = deck.length;
+  if (hadCard) {
+    deck[0] = card;
+  } else {
+    deck.push(card);
+  }
+  try {
+    return fn();
+  } finally {
+    if (hadCard && origTop) {
+      if (deck.length === origLen) {
+        deck[0] = origTop;
+      } else {
+        deck.unshift(origTop);
+      }
+    } else if (!hadCard && deck.length > origLen) {
+      deck.pop();
+    }
+  }
+}
+
+export function blendWithOpponentReply(
+  meanWin: number,
+  oppWin: number | null,
+  oppWeight = 0.35,
+  isTerminalImmediateWin = false
+): number {
+  if (oppWin === null) return meanWin;
+  if (isTerminalImmediateWin) return 1.0;
+  if (oppWin <= 0.001) return 0.02 * meanWin;
+  return meanWin * (1 - oppWeight) + oppWin * oppWeight;
+}
+
+export { evaluateGameStateWithTD, advanceAllyThenEvalOpponent };
 
 function buildCompactTurnCandidates(simState: GameState, player: PlayerState, maxMelds = 2): TurnAction[] {
   const opts = getLegalTurnOptions(simState, player.id);
@@ -307,7 +376,8 @@ function evaluateSingleActorStepTD(
   const cands = buildCompactTurnCandidates(actorSim, actor, maxMelds);
   if (cands.length === 0) return null;
 
-  const actorSitu = assessSituation(projectPlayerView(actorSim, actor.id));
+  let actorSitu: SituationAssessment | undefined;
+  const getActorSitu = () => (actorSitu ??= assessSituation(projectPlayerView(actorSim, actor.id)));
   const evalLeaf = (s: GameState, pid: string) =>
     evaluateGameStateWithTD(s, pid, model, featureBuf, ws);
 
@@ -317,16 +387,19 @@ function evaluateSingleActorStepTD(
   for (const c of cands) {
     try {
       const mid = applyAction(actorSim, c);
-      const after = resolveStateThroughPrompts(
-        mid,
-        actor.id,
-        actorSitu,
-        2,
-        { remaining: 6 },
-        undefined,
-        undefined,
-        evalLeaf
-      );
+      const after =
+        mid.pendingPrompts.length > 0
+          ? resolveStateThroughPrompts(
+              mid,
+              actor.id,
+              getActorSitu(),
+              2,
+              { remaining: 6 },
+              undefined,
+              undefined,
+              evalLeaf
+            )
+          : mid;
       const cand = evaluateStateForMode(after, aiId, actor.id, mode, model, featureBuf, ws);
       if (isBetterEval(cand, bestCand, mode)) {
         bestCand = cand;
@@ -467,7 +540,8 @@ export function evaluateOpponentCounterTD(
   const oppCands = buildCompactTurnCandidates(oppSim, opp, oppMaxMeldsStep1);
   if (oppCands.length === 0) return null;
 
-  const oppSitu = assessSituation(projectPlayerView(oppSim, opp.id));
+  let oppSitu: SituationAssessment | undefined;
+  const getOppSitu = () => (oppSitu ??= assessSituation(projectPlayerView(oppSim, opp.id)));
   const evalLeaf = (s: GameState, pid: string) =>
     evaluateGameStateWithTD(s, pid, model, featureBuf, ws);
 
@@ -481,16 +555,19 @@ export function evaluateOpponentCounterTD(
   for (const c of oppCands) {
     try {
       const oppMid = applyAction(oppSim, c);
-      const oppAfter = resolveStateThroughPrompts(
-        oppMid,
-        opp.id,
-        oppSitu,
-        2,
-        { remaining: 6 },
-        undefined,
-        undefined,
-        evalLeaf
-      );
+      const oppAfter =
+        oppMid.pendingPrompts.length > 0
+          ? resolveStateThroughPrompts(
+              oppMid,
+              opp.id,
+              getOppSitu(),
+              2,
+              { remaining: 6 },
+              undefined,
+              undefined,
+              evalLeaf
+            )
+          : oppMid;
       const cand = evaluateStateForMode(oppAfter, aiId, opp.id, mode, model, featureBuf, ws);
       const oppTurnContinues =
         oppAfter.phase === 'playing' &&
@@ -529,16 +606,19 @@ export function evaluateOpponentCounterTD(
       for (const c2 of opp2Cands) {
         try {
           const mid2 = applyAction(oppAfter1, c2);
-          const after2 = resolveStateThroughPrompts(
-            mid2,
-            opp2Player.id,
-            oppSitu,
-            2,
-            { remaining: 5 },
-            undefined,
-            undefined,
-            evalLeaf
-          );
+          const after2 =
+            mid2.pendingPrompts.length > 0
+              ? resolveStateThroughPrompts(
+                  mid2,
+                  opp2Player.id,
+                  getOppSitu(),
+                  2,
+                  { remaining: 5 },
+                  undefined,
+                  undefined,
+                  evalLeaf
+                )
+              : mid2;
           const cand2 = evaluateStateForMode(after2, aiId, opp2Player.id, mode, model, featureBuf, ws);
           if (isBetterEval(cand2, bestCompleted, mode)) {
             bestCompleted = cand2;
@@ -605,16 +685,17 @@ function buildChooseOrderCandidates(
 }
 
 function pickSoftmaxOrGreedy<T>(
-  items: ReadonlyArray<{ item: T; score: number }>,
+  items: ReadonlyArray<{ item: T; score: number; isTerminalWin?: boolean }>,
   epsilon: number,
   temperature: number,
   rng: () => number,
   preserveImmediateWin = true
 ): T {
   if (preserveImmediateWin) {
-    let winBest: { item: T; score: number } | null = null;
+    let winBest: { item: T; score: number; isTerminalWin?: boolean } | null = null;
     for (const s of items) {
-      if (s.score >= 0.999 && (!winBest || s.score > winBest.score)) {
+      const isWin = s.isTerminalWin !== undefined ? s.isTerminalWin : s.score >= 0.999;
+      if (isWin && (!winBest || s.score > winBest.score)) {
         winBest = s;
       }
     }
@@ -644,6 +725,65 @@ function pickSoftmaxOrGreedy<T>(
   return best.item;
 }
 
+function formatHintMoveLabel(view: PlayerView, cand: TurnAction, drawAgeTarget: number): string {
+  switch (cand.type) {
+    case 'achieve':
+      return `Ach ${cand.age}`;
+    case 'dogma': {
+      const top = getTopCard(view.viewer.board[cand.color]);
+      return `Dogma ${top?.name ?? cand.color.toUpperCase()}`;
+    }
+    case 'meld': {
+      const card = view.viewer.hand.find((c) => c.instanceId === cand.cardInstanceId);
+      return `Meld ${card ? `${card.name} [${card.age}]` : 'Card'}`;
+    }
+    case 'draw':
+      return `Draw [${drawAgeTarget}]`;
+    default:
+      return cand.type;
+  }
+}
+
+function formatPromptChoiceLabel(
+  prompt: NonNullable<PlayerView['pendingPromptForViewer']>,
+  action: TurnAction
+): string {
+  if (action.type === 'setup_meld' && prompt.kind === 'setup_meld') {
+    const c = prompt.options.find((o) => o.instanceId === action.cardInstanceId);
+    return `Meld ${c ? `${c.name} [${c.age}]` : 'Card'}`;
+  }
+  if (action.type !== 'answer_prompt') return action.type;
+  if (prompt.kind === 'choose_cards') {
+    const ids = action.selectedCardIds ?? [];
+    if (ids.length === 0) return prompt.skipLabel ?? 'Skip / None';
+    const names = ids
+      .map((id) => prompt.candidates.find((c) => c.instanceId === id)?.name ?? 'Card')
+      .slice(0, 2);
+    return ids.length > 2 ? `${names.join(', ')} +${ids.length - 2}` : names.join(', ');
+  }
+  if (prompt.kind === 'choose_color') {
+    return action.selectedColor
+      ? `Choose ${action.selectedColor.toUpperCase()}`
+      : prompt.skipLabel ?? 'Skip';
+  }
+  if (prompt.kind === 'choose_yes_no') {
+    return action.confirmed ? prompt.confirmLabel : prompt.declineLabel;
+  }
+  if (prompt.kind === 'choose_value') {
+    return `Choose Age ${action.selectedValue ?? ''}`;
+  }
+  if (prompt.kind === 'choose_option') {
+    const opt = prompt.options.find((o) => o.id === action.selectedOptionId);
+    return opt?.label ?? action.selectedOptionId ?? 'Option';
+  }
+  if (prompt.kind === 'choose_order') {
+    const firstId = action.orderedCardIds?.[0];
+    const first = prompt.cards.find((c) => c.instanceId === firstId);
+    return `Order (${first?.name ?? 'cards'} first)`;
+  }
+  return 'Choice';
+}
+
 function choosePromptActionWithTD(
   view: PlayerView,
   model: TDFunnelModel,
@@ -661,12 +801,30 @@ function choosePromptActionWithTD(
     oppStep2BeamWidth: number;
     oppMaxMeldsStep1: number;
     oppMaxMeldsStep2: number;
+    oppReplyBlendWeight: number;
+    exactState?: GameState;
     rng: () => number;
   }
-): TurnAction {
+): {
+  action: TurnAction;
+  baselineWinProb: number;
+  bestWinProb: number;
+  bestEndState: GameState | null;
+  topMoves: TDEvalMoveCandidate[];
+} {
   const prompt = view.pendingPromptForViewer!;
-  const simBase = buildFairPlaySimState(view, 0);
-  simBase.pendingPrompts = [prompt];
+  const isExact = Boolean(opts.exactState);
+  const simBase = isExact
+    ? { ...cloneGameState(opts.exactState!), fastSimulation: true }
+    : buildFairPlaySimState(view, 0);
+  if (!isExact) {
+    simBase.pendingPrompts = [prompt];
+  }
+
+  const baselineFeats = isExact
+    ? extractTDFeaturesFromState(simBase, view.viewerId, featureBuf)
+    : extractTDFeatures(view, featureBuf);
+  const baselineWinProb = evaluateTDWinProbability(model, baselineFeats, ws);
 
   const evalLeaf = (s: GameState, pid: string) =>
     evaluateGameStateWithTD(s, pid, model, featureBuf, ws);
@@ -690,27 +848,42 @@ function choosePromptActionWithTD(
   }
 
   if (candidateAnswers.length === 0) {
-    if (prompt.kind === 'setup_meld') {
-      return sanitizePromptAction(view, {
-        type: 'setup_meld',
-        playerId: view.viewerId,
-        cardInstanceId: prompt.options[0].instanceId,
-      });
-    }
-    return sanitizePromptAction(view, {
-      type: 'answer_prompt',
-      playerId: view.viewerId,
-      promptId: prompt.id,
-    });
+    const fallback =
+      prompt.kind === 'setup_meld'
+        ? sanitizePromptAction(view, {
+            type: 'setup_meld',
+            playerId: view.viewerId,
+            cardInstanceId: prompt.options[0].instanceId,
+          })
+        : sanitizePromptAction(view, {
+            type: 'answer_prompt',
+            playerId: view.viewerId,
+            promptId: prompt.id,
+          });
+    return {
+      action: fallback,
+      baselineWinProb,
+      bestWinProb: baselineWinProb,
+      bestEndState: null,
+      topMoves: [],
+    };
   }
 
-  const scoredPrompts: Array<{ item: TurnAction; score: number }> = [];
+  const scoredPrompts: Array<{
+    item: TurnAction;
+    score: number;
+    winProb: number;
+    endState: GameState | null;
+    isTerminalWin: boolean;
+  }> = [];
   const hasRealActiveDogma = Boolean(view.activeDogmaForViewer && prompt.kind !== 'setup_meld');
   const selfActivatedDogma =
     Boolean(view.activeDogmaForViewer && view.activeDogmaForViewer.activatingPlayerId === view.viewerId);
 
   if (hasRealActiveDogma) {
-    const sampleCount = opts.enableLookahead
+    const sampleCount = isExact
+      ? 1
+      : opts.enableLookahead
       ? Math.max(1, Math.min(Math.max(3, opts.oppReplySamples), Math.max(opts.dogmaSamples, opts.oppReplySamples)))
       : 1;
     const promptSamples: GameState[] = [simBase];
@@ -723,9 +896,11 @@ function choosePromptActionWithTD(
     for (const ans of candidateAnswers) {
       let sumWin = 0;
       let valid = 0;
+      let terminalWinCount = 0;
       let noOpCount = 0;
       let oppWinSum = 0;
       let oppWinCount = 0;
+      let sample0Resolved: GameState | null = null;
 
       for (let s = 0; s < promptSamples.length; s++) {
         const sampleBefore = promptSamples[s];
@@ -737,10 +912,14 @@ function choosePromptActionWithTD(
             situ,
             1,
             { remaining: 12 },
-            view,
+            isExact ? undefined : view,
             undefined,
             evalLeaf
           );
+          if (s === 0) sample0Resolved = resolved;
+          if (isTerminalWin(resolved, view.viewerId)) {
+            terminalWinCount += 1;
+          }
           if (!hasSelfMaterialProgress(sampleBefore, resolved, view.viewerId)) {
             noOpCount += 1;
           }
@@ -749,7 +928,7 @@ function choosePromptActionWithTD(
           valid += 1;
           if (
             opts.enableOppReply &&
-            s < opts.oppReplySamples &&
+            s < (isExact ? 1 : opts.oppReplySamples) &&
             resolved.phase === 'playing' &&
             resolved.players[resolved.currentPlayerIndex]?.id !== view.viewerId
           ) {
@@ -777,37 +956,125 @@ function choosePromptActionWithTD(
       if (valid > 0) {
         const meanWin = sumWin / valid;
         const oppWinRef = oppWinCount > 0 ? oppWinSum / oppWinCount : null;
-        const blended = blendWithOpponentReply(meanWin, oppWinRef);
+        const isUnambiguousWin = terminalWinCount === valid;
+        const blended = blendWithOpponentReply(meanWin, oppWinRef, opts.oppReplyBlendWeight, isUnambiguousWin);
         const allNoOp = noOpCount === valid;
         const score = allNoOp && selfActivatedDogma ? blended - 0.12 : blended;
-        scoredPrompts.push({ item: ans, score });
+        scoredPrompts.push({
+          item: ans,
+          score,
+          winProb: blended,
+          endState: sample0Resolved,
+          isTerminalWin: isUnambiguousWin,
+        });
       }
     }
   }
 
   // Fallback for setup_meld or synthetic prompts without an activeDogma execution context
   if (scoredPrompts.length === 0) {
-    for (const ans of candidateAnswers) {
-      try {
-        const simRes = simulateDirectPromptState(simBase, view, prompt, ans, situ, evalLeaf);
-        let resolved = simRes.sim;
-        if (!simRes.simulated) {
-          const next = applyAction(simBase, ans);
-          resolved = resolveStateThroughPrompts(
-            next,
-            view.viewerId,
-            situ,
-            1,
-            { remaining: 12 },
-            view,
-            undefined,
-            evalLeaf
-          );
+    if (prompt.kind === 'setup_meld') {
+      const worldCount = isExact ? 1 : Math.max(1, opts.dogmaSamples);
+      const setupWorlds: GameState[] = [];
+      for (let w = 0; w < worldCount; w++) {
+        const world = w === 0 ? cloneGameState(simBase) : buildFairPlaySimState(view, w);
+        for (const p of world.players) {
+          if (p.id === view.viewerId) continue;
+          const alreadyHasCard = Object.values(p.board).some((st) => st.cards.length > 0);
+          if (!alreadyHasCard && p.hand.length > 0) {
+            const pick = p.hand[w % p.hand.length];
+            const hIdx = p.hand.findIndex((h) => h.instanceId === pick.instanceId);
+            if (hIdx !== -1) {
+              const [c] = p.hand.splice(hIdx, 1);
+              p.board[c.color].cards.push(c);
+            }
+          }
         }
-        const prob = evalLeaf(resolved, view.viewerId);
-        scoredPrompts.push({ item: ans, score: prob });
-      } catch {
-        // Ignore invalid candidate branch
+        setupWorlds.push(world);
+      }
+      for (const ans of candidateAnswers) {
+        if (ans.type !== 'setup_meld') continue;
+        let sumWin = 0;
+        let valid = 0;
+        let firstResolved: GameState | null = null;
+        for (let w = 0; w < setupWorlds.length; w++) {
+          try {
+            const sim = cloneGameState(setupWorlds[w]);
+            const me = sim.players.find((p) => p.id === view.viewerId);
+            if (!me) continue;
+            const hIdx = me.hand.findIndex((h) => h.instanceId === ans.cardInstanceId);
+            if (hIdx !== -1) {
+              const [c] = me.hand.splice(hIdx, 1);
+              me.board[c.color].cards.push(c);
+            }
+            const candidatesTurnOrder = sim.players.map((p, idx) => {
+              let topName = 'ZZZZ';
+              for (const st of Object.values(p.board)) {
+                if (st.cards.length > 0) {
+                  topName = st.cards[st.cards.length - 1].name.toUpperCase();
+                  break;
+                }
+              }
+              return { playerIndex: idx, cardName: topName };
+            });
+            candidatesTurnOrder.sort((a, b) =>
+              a.cardName < b.cardName ? -1 : a.cardName > b.cardName ? 1 : a.playerIndex - b.playerIndex
+            );
+            sim.currentPlayerIndex = candidatesTurnOrder[0]?.playerIndex ?? 0;
+            sim.phase = 'playing';
+            sim.turnNumber = 1;
+            sim.actionsRemaining = 1;
+            sim.actionsTotalThisTurn = 1;
+            sim.openingSingleActionTurnsRemaining = sim.variant === '2v2' ? 1 : 0;
+            sim.pendingPrompts = [];
+            const pWin = evalLeaf(sim, view.viewerId);
+            sumWin += pWin;
+            valid += 1;
+            if (!firstResolved) firstResolved = sim;
+          } catch {
+            // Ignore invalid branch
+          }
+        }
+        if (valid > 0) {
+          const prob = sumWin / valid;
+          scoredPrompts.push({
+            item: ans,
+            score: prob,
+            winProb: prob,
+            endState: firstResolved,
+            isTerminalWin: false,
+          });
+        }
+      }
+    } else {
+      for (const ans of candidateAnswers) {
+        try {
+          const simRes = simulateDirectPromptState(simBase, view, prompt, ans, situ, evalLeaf);
+          let resolved = simRes.sim;
+          if (!simRes.simulated) {
+            const next = applyAction(simBase, ans);
+            resolved = resolveStateThroughPrompts(
+              next,
+              view.viewerId,
+              situ,
+              1,
+              { remaining: 12 },
+              isExact ? undefined : view,
+              undefined,
+              evalLeaf
+            );
+          }
+          const prob = evalLeaf(resolved, view.viewerId);
+          scoredPrompts.push({
+            item: ans,
+            score: prob,
+            winProb: prob,
+            endState: resolved,
+            isTerminalWin: isTerminalWin(resolved, view.viewerId),
+          });
+        } catch {
+          // Ignore invalid candidate branch
+        }
       }
     }
   }
@@ -823,7 +1090,24 @@ function choosePromptActionWithTD(
         )
       : candidateAnswers[0];
 
-  return sanitizePromptAction(view, picked);
+  const sortedPrompts = scoredPrompts.slice().sort((a, b) => b.score - a.score);
+  const pickedEntry = sortedPrompts.find((e) => e.item === picked) ?? sortedPrompts[0];
+  const sanitized = sanitizePromptAction(view, picked);
+  const topMoves: TDEvalMoveCandidate[] = sortedPrompts.map((entry) => ({
+    action: sanitizePromptAction(view, entry.item),
+    label: formatPromptChoiceLabel(prompt, entry.item),
+    expectedWinProb: entry.winProb,
+    delta: entry.winProb - baselineWinProb,
+    utility: entry.score,
+  }));
+
+  return {
+    action: sanitized,
+    baselineWinProb,
+    bestWinProb: pickedEntry ? pickedEntry.winProb : baselineWinProb,
+    bestEndState: pickedEntry?.endState ?? null,
+    topMoves,
+  };
 }
 
 /**
@@ -837,12 +1121,49 @@ export function chooseTDActionWithModel(
   traceOut?: AIDecisionTrace,
   options?: TDPlannerOptions
 ): TurnAction {
+  return evaluateTDTurnWithModel(view, model, traceOut, options).chosenAction;
+}
+
+/**
+ * Evaluates all legal moves at a decision point using the TD planner, returning
+ * the chosen action, static pre-move baseline, post-move win probability, and ranked moves.
+ */
+const plannerScratchCache = new Map<
+  string,
+  { featureBuf: Float32Array; ws: TDForwardWorkspace }
+>();
+
+function getSharedPlannerScratch(model: TDFunnelModel, inputSize: number) {
+  const key = `${inputSize}:${model.hidden1Size}:${model.outputSize}`;
+  let entry = plannerScratchCache.get(key);
+  if (!entry) {
+    entry = {
+      featureBuf: new Float32Array(inputSize),
+      ws: createForwardWorkspace(model.outputSize, inputSize),
+    };
+    plannerScratchCache.set(key, entry);
+  }
+  return entry;
+}
+
+export function evaluateTDTurnWithModel(
+  view: PlayerView,
+  model: TDFunnelModel,
+  traceOut?: AIDecisionTrace,
+  options?: TDPlannerOptions
+): TDTurnEvalResult {
   const aiId = view.viewerId;
-  const featureBuf = options?.featureBuf ?? new Float32Array(getTDInputSize(view.variant));
-  const ws = options?.workspace ?? createForwardWorkspace(model.outputSize, model.inputSize);
+  const isExact = Boolean(options?.exactState);
+  const oppReplyBlendWeight = options?.oppReplyBlendWeight ?? 0.35;
+  const sharedScratch =
+    !options?.featureBuf || !options?.workspace
+      ? getSharedPlannerScratch(model, getTDInputSize(view.variant))
+      : null;
+  const featureBuf = options?.featureBuf ?? sharedScratch!.featureBuf;
+  const ws = options?.workspace ?? sharedScratch!.ws;
   const enableLookahead = options?.enableLookahead ?? true;
-  const drawSamples = options?.drawSamples ?? (enableLookahead ? 6 : 1);
-  const dogmaSamples = options?.dogmaSamples ?? (enableLookahead ? 3 : 1);
+  const drawSamples = isExact ? 1 : (options?.drawSamples ?? (enableLookahead ? 6 : 1));
+  const dogmaSamples = isExact ? 1 : (options?.dogmaSamples ?? (enableLookahead ? 3 : 1));
   const enableOppReply = enableLookahead ? (options?.enableOpponentReply ?? true) : false;
   const epsilon = options?.epsilon ?? 0;
   const temperature = options?.temperature ?? 0;
@@ -851,9 +1172,9 @@ export function chooseTDActionWithModel(
   const preserveImmediateWin = options?.preserveImmediateWin ?? true;
   const action2BeamWidth = enableLookahead ? (options?.action2BeamWidth ?? 0) : 0;
   const action2MeldLimit = Math.max(1, options?.action2MeldLimit ?? 4);
-  const action2DrawSamples = Math.max(1, options?.action2DrawSamples ?? 2);
-  const action2DrawExpandCount = Math.max(1, options?.action2DrawExpandCount ?? 1);
-  const oppReplySamples = Math.max(1, options?.oppReplySamples ?? 1);
+  const action2DrawSamples = isExact ? 1 : Math.max(1, options?.action2DrawSamples ?? 2);
+  const action2DrawExpandCount = isExact ? 1 : Math.max(1, options?.action2DrawExpandCount ?? 1);
+  const oppReplySamples = isExact ? 1 : Math.max(1, options?.oppReplySamples ?? 1);
   const enableOppTwoAction = enableOppReply ? (options?.enableOppTwoAction ?? false) : false;
   const oppStep2BeamWidth = Math.max(1, options?.oppStep2BeamWidth ?? 2);
   const oppMaxMeldsStep1 = Math.max(1, options?.oppMaxMeldsStep1 ?? 2);
@@ -863,7 +1184,7 @@ export function chooseTDActionWithModel(
   const situ = assessSituation(view);
 
   if (view.pendingPromptForViewer) {
-    const promptAction = choosePromptActionWithTD(
+    const promptEval = choosePromptActionWithTD(
       view,
       model,
       situ,
@@ -880,6 +1201,8 @@ export function chooseTDActionWithModel(
         oppStep2BeamWidth,
         oppMaxMeldsStep1,
         oppMaxMeldsStep2,
+        oppReplyBlendWeight,
+        exactState: options?.exactState,
         rng,
       }
     );
@@ -891,26 +1214,40 @@ export function chooseTDActionWithModel(
       traceOut.actionLabel = `[TD] ${view.pendingPromptForViewer.title}`;
       traceOut.situationSummary = `Score ${situ.myScore} · Top [${view.viewer.highestTopAge}] · Hand ${view.viewer.hand.length}`;
       traceOut.chosenLabel =
-        promptAction.type === 'setup_meld'
-          ? `Starting meld (${promptAction.cardInstanceId})`
+        promptEval.action.type === 'setup_meld'
+          ? `Starting meld (${promptEval.action.cardInstanceId})`
           : 'TD Prompt Choice';
       traceOut.candidates = [];
+      traceOut.tdWinProb = promptEval.bestWinProb;
+      traceOut.tdWinDelta = promptEval.bestWinProb - promptEval.baselineWinProb;
     }
-    return promptAction;
+    return {
+      chosenAction: promptEval.action,
+      baselineWinProb: promptEval.baselineWinProb,
+      bestWinProb: promptEval.bestWinProb,
+      bestEndState: promptEval.bestEndState,
+      topMoves: promptEval.topMoves,
+    };
   }
 
-  const simBase = buildFairPlaySimState(view, 0);
+  const simBase = isExact
+    ? { ...cloneGameState(options!.exactState!), fastSimulation: true }
+    : buildFairPlaySimState(view, 0);
   const legal = getLegalTurnOptions(simBase, aiId);
-  const simWorldCount = Math.max(
-    legal.dogmaColors.length > 0 ? dogmaSamples : 1,
-    enableOppReply ? oppReplySamples : 1
-  );
+  const simWorldCount = isExact
+    ? 1
+    : Math.max(
+        legal.dogmaColors.length > 0 ? dogmaSamples : 1,
+        enableOppReply ? oppReplySamples : 1
+      );
   const simSamples: GameState[] = [simBase];
   for (let s = 1; s < simWorldCount; s++) {
     simSamples.push(buildFairPlaySimState(view, s));
   }
 
-  const baselineFeats = extractTDFeatures(view, featureBuf);
+  const baselineFeats = isExact
+    ? extractTDFeaturesFromState(simBase, aiId, featureBuf)
+    : extractTDFeatures(view, featureBuf);
   const baselineWinProb = evaluateTDWinProbability(model, baselineFeats, ws);
 
   const candidates: TurnAction[] = [];
@@ -927,6 +1264,17 @@ export function chooseTDActionWithModel(
     candidates.push({ type: 'draw', playerId: aiId });
   }
 
+  if (candidates.length === 0 && view.actionsRemaining <= 0 && view.phase === 'playing') {
+    const endAction: TurnAction = { type: 'end_turn', playerId: aiId };
+    return {
+      chosenAction: endAction,
+      baselineWinProb,
+      bestWinProb: baselineWinProb,
+      bestEndState: null,
+      topMoves: [],
+    };
+  }
+
   interface ScoredCandidate {
     cand: TurnAction;
     expectedWinProb: number;
@@ -938,6 +1286,7 @@ export function chooseTDActionWithModel(
     postAction1States?: GameState[];
     isPureNoOp: boolean;
     noOpPenalty: number;
+    isTerminalWin: boolean;
   }
 
   const scored: ScoredCandidate[] = [];
@@ -990,20 +1339,24 @@ export function chooseTDActionWithModel(
   for (const cand of candidates) {
     if (cand.type === 'draw') {
       const targetAge = legal.drawTargetAge;
-      if (targetAge === null) {
+      if (isExact || targetAge === null) {
         try {
           const simAfter = applyAction(simBase, cand);
-          const pWin = evaluateGameStateWithTD(simAfter, aiId, model, featureBuf, ws);
+          const immWin = evaluateGameStateWithTD(simAfter, aiId, model, featureBuf, ws);
+          const isWin = isTerminalWin(simAfter, aiId);
+          const oppWinRef = evalMultiWorldReply(simAfter);
+          const blended = blendWithOpponentReply(immWin, oppWinRef, oppReplyBlendWeight, isWin);
           scored.push({
             cand,
-            expectedWinProb: pWin,
-            utility: pWin,
-            immediateWinProb: pWin,
-            oppAdjustedWinProb: pWin,
+            expectedWinProb: blended,
+            utility: blended,
+            immediateWinProb: immWin,
+            oppAdjustedWinProb: oppWinRef ?? immWin,
             samplesUsed: 1,
             postAction1State: simAfter,
             isPureNoOp: false,
             noOpPenalty: 0,
+            isTerminalWin: isWin,
           });
         } catch {
           // ignore
@@ -1016,6 +1369,7 @@ export function chooseTDActionWithModel(
         try {
           const simAfter = applyAction(simBase, cand);
           const pWin = evaluateGameStateWithTD(simAfter, aiId, model, featureBuf, ws);
+          const isWin = isTerminalWin(simAfter, aiId);
           scored.push({
             cand,
             expectedWinProb: pWin,
@@ -1026,6 +1380,7 @@ export function chooseTDActionWithModel(
             postAction1State: simAfter,
             isPureNoOp: false,
             noOpPenalty: 0,
+            isTerminalWin: isWin,
           });
         } catch {
           // ignore
@@ -1035,48 +1390,49 @@ export function chooseTDActionWithModel(
 
       let sumWin = 0;
       let valid = 0;
+      let terminalWinCount = 0;
       let medianPostState: GameState | null = null;
       const medianIdx = Math.floor(drawPool.length / 2);
       const drawPostStates: Array<GameState | null> = new Array(drawPool.length).fill(null);
 
       for (let i = 0; i < drawPool.length; i++) {
         const def = drawPool[i];
-        simBase.decks[targetAge].unshift(instantiateCard(def, `td_chance_${i}`));
-        try {
-          const simAfter = applyAction(simBase, cand);
-          const pWin = evaluateGameStateWithTD(simAfter, aiId, model, featureBuf, ws);
-          sumWin += pWin;
-          valid += 1;
-          drawPostStates[i] = simAfter;
-          if (i === medianIdx || medianPostState === null) {
-            medianPostState = simAfter;
+        withTopDeckCard(simBase, targetAge, def, `td_chance_${i}`, () => {
+          try {
+            const simAfter = applyAction(simBase, cand);
+            const pWin = evaluateGameStateWithTD(simAfter, aiId, model, featureBuf, ws);
+            if (isTerminalWin(simAfter, aiId)) terminalWinCount += 1;
+            sumWin += pWin;
+            valid += 1;
+            drawPostStates[i] = simAfter;
+            if (i === medianIdx || medianPostState === null) {
+              medianPostState = simAfter;
+            }
+          } catch {
+            // ignore
           }
-        } catch {
-          // ignore
-        } finally {
-          simBase.decks[targetAge].shift();
-        }
+        });
       }
 
       if (valid > 0) {
         const meanWin = sumWin / valid;
+        const allTerminalWins = terminalWinCount === valid;
         const medianDef = drawPool[medianIdx] ?? drawPool[0];
         const oppWinRef =
           medianPostState !== null
             ? evalMultiWorldReply(medianPostState, (r) => {
                 const w = simSamples[r];
                 if (!w) return null;
-                w.decks[targetAge].unshift(instantiateCard(medianDef, `td_chance_${medianIdx}_${r}`));
-                try {
-                  return applyAction(w, cand);
-                } catch {
-                  return null;
-                } finally {
-                  w.decks[targetAge].shift();
-                }
+                return withTopDeckCard(w, targetAge, medianDef, `td_chance_${medianIdx}_${r}`, () => {
+                  try {
+                    return applyAction(w, cand);
+                  } catch {
+                    return null;
+                  }
+                });
               })
             : null;
-        const blended = blendWithOpponentReply(meanWin, oppWinRef);
+        const blended = blendWithOpponentReply(meanWin, oppWinRef, oppReplyBlendWeight, allTerminalWins);
         let expandedDrawStates: GameState[] | undefined;
         if (action2DrawExpandCount > 1 && valid > 1) {
           const picked: GameState[] = [];
@@ -1100,6 +1456,7 @@ export function chooseTDActionWithModel(
           ...(expandedDrawStates ? { postAction1States: expandedDrawStates } : {}),
           isPureNoOp: false,
           noOpPenalty: 0,
+          isTerminalWin: allTerminalWins,
         });
       }
       continue;
@@ -1109,6 +1466,7 @@ export function chooseTDActionWithModel(
       try {
         const simAfter = applyAction(simBase, cand);
         const immediateWin = evaluateGameStateWithTD(simAfter, aiId, model, featureBuf, ws);
+        const isWin = isTerminalWin(simAfter, aiId);
         let oppWin = immediateWin;
         let blended = immediateWin;
         const reply = evalMultiWorldReply(simAfter, (r) => {
@@ -1122,7 +1480,7 @@ export function chooseTDActionWithModel(
         });
         if (reply !== null) {
           oppWin = reply;
-          blended = blendWithOpponentReply(immediateWin, reply);
+          blended = blendWithOpponentReply(immediateWin, reply, oppReplyBlendWeight, isWin);
         }
         scored.push({
           cand,
@@ -1134,6 +1492,7 @@ export function chooseTDActionWithModel(
           postAction1State: simAfter,
           isPureNoOp: false,
           noOpPenalty: 0,
+          isTerminalWin: isWin,
         });
       } catch {
         // ignore
@@ -1167,7 +1526,7 @@ export function chooseTDActionWithModel(
                 age: achieveAge,
               });
               const achWin = evaluateGameStateWithTD(afterAchieve, aiId, model, featureBuf, ws);
-              const blendedAch = achWin >= 0.999 ? 1.0 : immediateWin * 0.3 + achWin * 0.7;
+              const blendedAch = isTerminalWin(afterAchieve, aiId) ? 1.0 : immediateWin * 0.3 + achWin * 0.7;
               if (blendedAch > bestCombo) {
                 bestCombo = blendedAch;
                 comboEndState = afterAchieve;
@@ -1200,7 +1559,7 @@ export function chooseTDActionWithModel(
                 evalLeaf
               );
               const comboWin = evaluateGameStateWithTD(afterDogma, aiId, model, featureBuf, ws);
-              const blendedDogma = comboWin >= 0.999 ? 1.0 : immediateWin * 0.3 + comboWin * 0.7;
+              const blendedDogma = isTerminalWin(afterDogma, aiId) ? 1.0 : immediateWin * 0.3 + comboWin * 0.7;
               if (blendedDogma > bestCombo) {
                 bestCombo = blendedDogma;
                 comboEndState = afterDogma;
@@ -1211,6 +1570,7 @@ export function chooseTDActionWithModel(
           }
         }
 
+        const isComboWin = isTerminalWin(comboEndState, aiId);
         let blended = bestCombo;
         let oppWin = bestCombo;
         const reply = evalMultiWorldReply(
@@ -1229,7 +1589,7 @@ export function chooseTDActionWithModel(
         );
         if (reply !== null) {
           oppWin = reply;
-          blended = blendWithOpponentReply(bestCombo, reply);
+          blended = blendWithOpponentReply(bestCombo, reply, oppReplyBlendWeight, isComboWin);
         }
 
         scored.push({
@@ -1242,6 +1602,7 @@ export function chooseTDActionWithModel(
           postAction1State: simAfter,
           isPureNoOp: false,
           noOpPenalty: 0,
+          isTerminalWin: isComboWin,
         });
       } catch {
         // ignore
@@ -1252,6 +1613,7 @@ export function chooseTDActionWithModel(
     if (cand.type === 'dogma') {
       let sumWin = 0;
       let valid = 0;
+      let terminalWinCount = 0;
       let noOpCount = 0;
       let oppWinSum = 0;
       let oppWinCount = 0;
@@ -1300,7 +1662,7 @@ export function chooseTDActionWithModel(
                   age: achAge,
                 });
                 const achWin = evaluateGameStateWithTD(afterAch, aiId, model, featureBuf, ws);
-                const combo = achWin >= 0.999 ? 1.0 : pWin * 0.3 + achWin * 0.7;
+                const combo = isTerminalWin(afterAch, aiId) ? 1.0 : pWin * 0.3 + achWin * 0.7;
                 if (combo > pWin) {
                   pWin = combo;
                   endState = afterAch;
@@ -1311,6 +1673,9 @@ export function chooseTDActionWithModel(
             }
           }
 
+          if (isTerminalWin(endState, aiId)) {
+            terminalWinCount += 1;
+          }
           sumWin += pWin;
           valid += 1;
 
@@ -1333,8 +1698,9 @@ export function chooseTDActionWithModel(
 
       if (valid > 0) {
         const meanWin = sumWin / valid;
+        const allTerminalWins = terminalWinCount === valid;
         const oppWinRef = oppWinCount > 0 ? oppWinSum / oppWinCount : null;
-        const blended = blendWithOpponentReply(meanWin, oppWinRef);
+        const blended = blendWithOpponentReply(meanWin, oppWinRef, oppReplyBlendWeight, allTerminalWins);
         const noOpFrac = noOpCount / valid;
         const noOpPenalty = noOpFrac === 1 ? 0.25 : noOpFrac * 0.12;
         const utility = blended - noOpPenalty;
@@ -1348,6 +1714,7 @@ export function chooseTDActionWithModel(
           postAction1State: sample0PostState,
           isPureNoOp: noOpFrac === 1,
           noOpPenalty,
+          isTerminalWin: allTerminalWins,
         });
       }
     }
@@ -1394,12 +1761,14 @@ export function chooseTDActionWithModel(
       let worldAction2ProbSum = 0;
       let worldAction2OppSum = 0;
       let worldAction2Valid = 0;
+      let worldAction2TerminalWins = 0;
 
       for (const state1 of states1) {
         const aiPlayer1 = state1.players.find((p) => p.id === aiId);
         if (!aiPlayer1) continue;
         const legal2 = getLegalTurnOptions(state1, aiId);
-        const situ1 = assessSituation(projectPlayerView(state1, aiId));
+        let situ1: SituationAssessment | undefined;
+        const getSitu1 = () => (situ1 ??= assessSituation(projectPlayerView(state1, aiId)));
 
         const action2Cands: TurnAction[] = [];
         if (legal2.achievableAges.length > 0) {
@@ -1424,19 +1793,22 @@ export function chooseTDActionWithModel(
 
         let bestAction2Prob = -Infinity;
         let bestAction2Opp = entry.oppAdjustedWinProb;
+        let bestAction2TerminalWin = false;
 
         for (const a2 of action2Cands) {
           if (a2.type === 'draw') {
             const targetAge2 = legal2.drawTargetAge;
-            if (targetAge2 === null) {
+            if (isExact || targetAge2 === null) {
               try {
                 const s2 = applyAction(state1, a2);
                 const w2 = evalLeaf(s2, aiId);
+                const isWin2 = isTerminalWin(s2, aiId);
                 const rep2 = evalMultiWorldReply(s2);
-                const b2 = blendWithOpponentReply(w2, rep2);
+                const b2 = blendWithOpponentReply(w2, rep2, oppReplyBlendWeight, isWin2);
                 if (b2 > bestAction2Prob) {
                   bestAction2Prob = b2;
                   bestAction2Opp = rep2 ?? w2;
+                  bestAction2TerminalWin = isWin2;
                 }
               } catch {
                 // ignore
@@ -1448,28 +1820,31 @@ export function chooseTDActionWithModel(
             if (pool2.length === 0) continue;
             let sum2 = 0;
             let cnt2 = 0;
+            let termWins2 = 0;
             let repState2: GameState | null = null;
             const medianIdx2 = Math.floor(pool2.length / 2);
             for (let d = 0; d < pool2.length; d++) {
-              state1.decks[targetAge2].unshift(instantiateCard(pool2[d], `td_a2_${d}`));
-              try {
-                const s2 = applyAction(state1, a2);
-                sum2 += evalLeaf(s2, aiId);
-                cnt2 += 1;
-                if (d === medianIdx2 || repState2 === null) repState2 = s2;
-              } catch {
-                // ignore
-              } finally {
-                state1.decks[targetAge2].shift();
-              }
+              withTopDeckCard(state1, targetAge2, pool2[d], `td_a2_${d}`, () => {
+                try {
+                  const s2 = applyAction(state1, a2);
+                  if (isTerminalWin(s2, aiId)) termWins2 += 1;
+                  sum2 += evalLeaf(s2, aiId);
+                  cnt2 += 1;
+                  if (d === medianIdx2 || repState2 === null) repState2 = s2;
+                } catch {
+                  // ignore
+                }
+              });
             }
             if (cnt2 > 0) {
               const mean2 = sum2 / cnt2;
+              const allTermWins2 = termWins2 === cnt2;
               const rep2Ref = repState2 ? evalMultiWorldReply(repState2) : null;
-              const b2 = blendWithOpponentReply(mean2, rep2Ref);
+              const b2 = blendWithOpponentReply(mean2, rep2Ref, oppReplyBlendWeight, allTermWins2);
               if (b2 > bestAction2Prob) {
                 bestAction2Prob = b2;
                 bestAction2Opp = rep2Ref ?? mean2;
+                bestAction2TerminalWin = allTermWins2;
               }
             }
             continue;
@@ -1478,11 +1853,11 @@ export function chooseTDActionWithModel(
           try {
             const mid2 = applyAction(state1, a2);
             const s2 =
-              a2.type === 'dogma'
+              a2.type === 'dogma' && mid2.pendingPrompts.length > 0
                 ? resolveStateThroughPrompts(
                     mid2,
                     aiId,
-                    situ1,
+                    getSitu1(),
                     1,
                     { remaining: 8 },
                     undefined,
@@ -1494,11 +1869,13 @@ export function chooseTDActionWithModel(
               continue;
             }
             const w2 = evalLeaf(s2, aiId);
+            const isWin2 = isTerminalWin(s2, aiId);
             const rep2 = evalMultiWorldReply(s2);
-            const b2 = blendWithOpponentReply(w2, rep2);
+            const b2 = blendWithOpponentReply(w2, rep2, oppReplyBlendWeight, isWin2);
             if (b2 > bestAction2Prob) {
               bestAction2Prob = b2;
               bestAction2Opp = rep2 ?? w2;
+              bestAction2TerminalWin = isWin2;
             }
           } catch {
             // ignore
@@ -1509,20 +1886,23 @@ export function chooseTDActionWithModel(
           worldAction2ProbSum += bestAction2Prob;
           worldAction2OppSum += bestAction2Opp;
           worldAction2Valid += 1;
+          if (bestAction2TerminalWin) worldAction2TerminalWins += 1;
         }
       }
 
       if (worldAction2Valid > 0) {
         const meanAction2Prob = worldAction2ProbSum / worldAction2Valid;
         const meanAction2Opp = worldAction2OppSum / worldAction2Valid;
+        const allWorldTermWins = worldAction2TerminalWins === worldAction2Valid;
         const updatedExpected =
-          meanAction2Prob >= 0.999
+          allWorldTermWins
             ? 1.0
             : meanAction2Prob <= 0.001
             ? Math.min(entry.expectedWinProb, 0.02 * entry.immediateWinProb)
             : entry.immediateWinProb * 0.25 + meanAction2Prob * 0.75;
         entry.expectedWinProb = updatedExpected;
         entry.oppAdjustedWinProb = meanAction2Opp;
+        if (allWorldTermWins) entry.isTerminalWin = true;
         const achTb = entry.cand.type === 'achieve' ? entry.cand.age * 0.0005 : 0;
         entry.utility = updatedExpected - entry.noOpPenalty + achTb;
         beamExpanded.add(entry);
@@ -1530,7 +1910,9 @@ export function chooseTDActionWithModel(
     }
   }
 
-  let chosen: TurnAction = { type: 'draw', playerId: aiId };
+  let chosen: TurnAction =
+    candidates[0] ??
+    (view.actionsRemaining <= 0 ? { type: 'end_turn', playerId: aiId } : { type: 'draw', playerId: aiId });
   const selectionPoolRaw =
     beamExpanded.size > 0
       ? scored.filter(
@@ -1547,12 +1929,12 @@ export function chooseTDActionWithModel(
 
   if (selectionPool.length > 0) {
     const winNow = preserveImmediateWin
-      ? selectionPool.find((s) => !s.isPureNoOp && (s.expectedWinProb >= 0.999 || s.immediateWinProb >= 0.999))
+      ? selectionPool.find((s) => !s.isPureNoOp && (s.isTerminalWin || s.expectedWinProb >= 0.999))
       : undefined;
     if (winNow) {
       let bestWin = winNow;
       for (const s of selectionPool) {
-        if (!s.isPureNoOp && (s.expectedWinProb >= 0.999 || s.immediateWinProb >= 0.999) && s.utility > bestWin.utility) {
+        if (!s.isPureNoOp && (s.isTerminalWin || s.expectedWinProb >= 0.999) && s.utility > bestWin.utility) {
           bestWin = s;
         }
       }
@@ -1595,37 +1977,33 @@ export function chooseTDActionWithModel(
         const explorePool = activePool.filter((s) => !s.isPureNoOp);
         const pool = explorePool.length > 0 ? explorePool : activePool;
         chosen = pool[Math.floor(rng() * pool.length)].cand;
-      } else if (temperature > 0 && activePool.length > 1) {
-        let maxU = -Infinity;
-        for (const s of activePool) if (s.utility > maxU) maxU = s.utility;
-        const weights = activePool.map((s) => Math.exp(((s.utility - maxU) * 10) / temperature));
-        const wSum = weights.reduce((a, b) => a + b, 0);
-        let r = rng() * wSum;
-        let picked = activePool[0].cand;
-        for (let i = 0; i < activePool.length; i++) {
-          r -= weights[i];
-          if (r <= 0) {
-            picked = activePool[i].cand;
-            break;
-          }
-        }
-        chosen = picked;
       } else {
-        let best = activePool[0];
-        for (let i = 1; i < activePool.length; i++) {
-          if (activePool[i].utility > best.utility) best = activePool[i];
-        }
-        chosen = best.cand;
+        chosen = pickSoftmaxOrGreedy(
+          activePool.map((s) => ({ item: s.cand, score: s.utility, isTerminalWin: s.isTerminalWin })),
+          0,
+          temperature,
+          rng,
+          false
+        );
       }
     }
   }
 
+  const drawTargetForHints = legal.drawTargetAge ?? Math.max(1, view.viewer.highestTopAge);
+  const sortedScored = scored.slice().sort((a, b) => b.utility - a.utility);
+  const topMoves: TDEvalMoveCandidate[] = sortedScored.map((entry) => ({
+    action: entry.cand,
+    label: formatHintMoveLabel(view, entry.cand, drawTargetForHints),
+    expectedWinProb: entry.expectedWinProb,
+    delta: entry.expectedWinProb - baselineWinProb,
+    utility: entry.utility,
+  }));
+  const chosenEntry = sortedScored.find((e) => e.cand === chosen) ?? sortedScored[0];
+
   if (traceOut) {
-    const drawTarget = legal.drawTargetAge ?? Math.max(1, view.viewer.highestTopAge);
+    const drawTarget = drawTargetForHints;
     const chosenLabel = formatCandidateLabel(view, chosen, drawTarget);
-    const traceCandidates: AIDecisionCandidateTrace[] = scored
-      .slice()
-      .sort((a, b) => b.utility - a.utility)
+    const traceCandidates: AIDecisionCandidateTrace[] = sortedScored
       .map((entry) => {
         const winPct = Math.round(entry.expectedWinProb * 1000) / 10;
         const immPct = Math.round(entry.immediateWinProb * 1000) / 10;
@@ -1654,17 +2032,33 @@ export function chooseTDActionWithModel(
     traceOut.situationSummary = `Est Win ${(baselineWinProb * 100).toFixed(1)}% · Score ${situ.myScore} · Ach ${view.viewer.achievements.length}/${view.achievementTarget} · Top [${view.viewer.highestTopAge}]`;
     traceOut.chosenLabel = `${chosenLabel}`;
     traceOut.candidates = traceCandidates;
+    const chosenWin = chosenEntry ? chosenEntry.expectedWinProb : baselineWinProb;
+    traceOut.tdWinProb = chosenWin;
+    traceOut.tdWinDelta = chosenWin - baselineWinProb;
   }
 
   if (scored.length > 0) {
-    return chosen;
+    return {
+      chosenAction: chosen,
+      baselineWinProb,
+      bestWinProb: chosenEntry ? chosenEntry.expectedWinProb : baselineWinProb,
+      bestEndState: chosenEntry?.postAction1State ?? null,
+      topMoves,
+    };
   }
 
+  let fallback: TurnAction =
+    view.actionsRemaining <= 0 ? { type: 'end_turn', playerId: aiId } : { type: 'draw', playerId: aiId };
   if (legal.achievableAges.length > 0) {
-    return { type: 'achieve', playerId: aiId, age: legal.achievableAges[0] };
+    fallback = { type: 'achieve', playerId: aiId, age: legal.achievableAges[0] };
+  } else if (legal.meldableCardIds.length > 0) {
+    fallback = { type: 'meld', playerId: aiId, cardInstanceId: legal.meldableCardIds[0] };
   }
-  if (legal.meldableCardIds.length > 0) {
-    return { type: 'meld', playerId: aiId, cardInstanceId: legal.meldableCardIds[0] };
-  }
-  return { type: 'draw', playerId: aiId };
+  return {
+    chosenAction: fallback,
+    baselineWinProb,
+    bestWinProb: baselineWinProb,
+    bestEndState: null,
+    topMoves: [],
+  };
 }

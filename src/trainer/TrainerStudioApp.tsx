@@ -146,6 +146,13 @@ const TD_TIERS: ReadonlyArray<{ id: BackendTier; label: string }> = [
   { id: 'td_very_easy', label: 'Very Easy TD' },
 ];
 
+function parseFiniteInput(raw: string, fallback: number, min = -Infinity, max = Infinity): number {
+  if (raw.trim() === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -154,6 +161,11 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
       ...(init?.headers ?? {}),
     },
   });
+  const contentType = res.headers.get('content-type') ?? '';
+  if (!contentType.toLowerCase().includes('application/json')) {
+    const text = await res.text().catch(() => '');
+    throw new Error(text.slice(0, 160) || `Unexpected response (${res.status})`);
+  }
   const data = (await res.json()) as T & { error?: string };
   if (!res.ok) {
     throw new Error(data.error || `Request failed (${res.status})`);
@@ -163,18 +175,24 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 function renderBenchmarkSummaryCanvas(output: CompareJobOutput): string {
   const width = 1400;
-  const headerH = 115;
-  const rowCount = Math.max(output.leaderboard.length, output.matchups.length);
-  const matrixRows = output.mode === 'round-robin' ? output.leaderboard.length : 0;
-  const height = Math.max(
-    680,
-    headerH + rowCount * 58 + (matrixRows > 0 ? matrixRows * 42 + 120 : 120) + 170
+  const reasonEntries = Object.entries(output.reasons)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10);
+  const topSectionH = Math.max(
+    output.leaderboard.length * 54 + 34,
+    reasonEntries.length * 40 + 36
   );
+  const bottomSectionH =
+    output.mode === 'round-robin'
+      ? output.leaderboard.length * 38 + 80
+      : output.matchups.length * 44 + 60;
+  const height = Math.max(680, 165 + topSectionH + 28 + bottomSectionH + 40);
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return '';
 
   // Background
   ctx.fillStyle = '#1C1714';
@@ -217,22 +235,22 @@ function renderBenchmarkSummaryCanvas(output: CompareJobOutput): string {
   ctx.fillText('OVERALL STANDINGS & WIN RATE (±95% CI)', 52, y);
   y += 26;
 
-  const barMaxW = 460;
-  const labelW = 300;
+  const barMaxW = 300;
+  const labelW = 250;
   for (let i = 0; i < output.leaderboard.length; i++) {
     const item = output.leaderboard[i];
     const pct = item.winRate * 100;
     const ci = item.ci95 * 100;
 
     ctx.fillStyle = '#27201B';
-    ctx.fillRect(52, y, 860, 44);
+    ctx.fillRect(52, y, 880, 44);
     ctx.strokeStyle = i === 0 ? '#C88A1E' : 'rgba(217, 199, 163, 0.18)';
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(52, y, 860, 44);
+    ctx.strokeRect(52, y, 880, 44);
 
     ctx.fillStyle = '#F5EFE2';
     ctx.font = 'bold 16px system-ui, sans-serif';
-    ctx.fillText(`#${i + 1} ${item.label.slice(0, 28)}`, 68, y + 27);
+    ctx.fillText(`#${i + 1} ${item.label.slice(0, 22)}`, 68, y + 27);
 
     // Bar track
     const bx = 52 + labelW;
@@ -271,10 +289,8 @@ function renderBenchmarkSummaryCanvas(output: CompareJobOutput): string {
   ctx.fillText('VICTORY METHODS', rx, ry);
   ry += 28;
 
-  const reasonEntries = Object.entries(output.reasons)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 10);
-  for (const [label, count] of reasonEntries) {
+  const reasonEntriesBlock = reasonEntries;
+  for (const [label, count] of reasonEntriesBlock) {
     const rPct = output.totalGames > 0 ? ((count / output.totalGames) * 100).toFixed(1) : '0.0';
     ctx.fillStyle = '#27201B';
     ctx.fillRect(rx, ry, 395, 34);
@@ -372,7 +388,7 @@ export const TrainerStudioApp: React.FC = () => {
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   // Train state (all CLI flags)
-  const [trainModelName, setTrainModelName] = useState('TD Run v1.6');
+  const [trainModelName, setTrainModelName] = useState('TD Run v1.13');
   const [trainNotes, setTrainNotes] = useState('');
   const [resumeModelId, setResumeModelId] = useState<string>('');
   const [trainVariant, setTrainVariant] = useState<GameVariant | 'all'>('all');
@@ -454,41 +470,128 @@ export const TrainerStudioApp: React.FC = () => {
       .catch(() => {});
   }, [loadModels]);
 
-  // Poll running training job
+  // Poll running training job (sequential timeout + AbortController to avoid overlapping requests)
   useEffect(() => {
     if (!trainJob?.running) return;
-    const id = window.setInterval(() => {
-      void apiJson<{ job: TrainJobState | null }>('/__trainer_api/train/status')
-        .then((res) => {
-          if (!res.job) return;
+    let cancelled = false;
+    let timerId: number | null = null;
+    let consecutiveErrors = 0;
+    const controller = new AbortController();
+
+    const poll = async () => {
+      if (cancelled) return;
+      try {
+        const res = await apiJson<{ job: TrainJobState | null }>('/__trainer_api/train/status', {
+          signal: controller.signal,
+        });
+        if (cancelled) return;
+        consecutiveErrors = 0;
+        if (res.job) {
           setTrainJob(res.job);
           if (!res.job.running) {
-            void loadModels();
+            void loadModels().catch((err) =>
+              setStatusBanner({
+                kind: 'err',
+                text: err instanceof Error ? err.message : String(err),
+              })
+            );
+            return;
           }
-        })
-        .catch(() => {});
-    }, 1000);
-    return () => window.clearInterval(id);
+        }
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= 3) {
+          setStatusBanner({
+            kind: 'err',
+            text: `Lost connection while polling training status: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          });
+          setTrainJob((prev) => (prev ? { ...prev, running: false } : prev));
+          return;
+        }
+      }
+      if (!cancelled) {
+        timerId = window.setTimeout(() => void poll(), 1000);
+      }
+    };
+
+    timerId = window.setTimeout(() => void poll(), 1000);
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
   }, [trainJob?.running, loadModels]);
 
   // Poll running benchmark job
   useEffect(() => {
     if (!benchJob?.running) return;
-    const id = window.setInterval(() => {
-      void apiJson<{ job: BenchmarkJobState | null }>('/__trainer_api/benchmark/status')
-        .then((res) => {
-          if (res.job) setBenchJob(res.job);
-        })
-        .catch(() => {});
-    }, 800);
-    return () => window.clearInterval(id);
+    let cancelled = false;
+    let timerId: number | null = null;
+    let consecutiveErrors = 0;
+    const controller = new AbortController();
+
+    const poll = async () => {
+      if (cancelled) return;
+      try {
+        const res = await apiJson<{ job: BenchmarkJobState | null }>(
+          '/__trainer_api/benchmark/status',
+          { signal: controller.signal }
+        );
+        if (cancelled) return;
+        consecutiveErrors = 0;
+        if (res.job) {
+          setBenchJob(res.job);
+          if (!res.job.running) return;
+        }
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= 3) {
+          setStatusBanner({
+            kind: 'err',
+            text: `Lost connection while polling benchmark status: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          });
+          setBenchJob((prev) => (prev ? { ...prev, running: false } : prev));
+          return;
+        }
+      }
+      if (!cancelled) {
+        timerId = window.setTimeout(() => void poll(), 800);
+      }
+    };
+
+    timerId = window.setTimeout(() => void poll(), 800);
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
   }, [benchJob?.running]);
 
   const handleSetPrimary = async (id: string) => {
     try {
+      const target = models.find((m) => m.id === id);
+      const missingVariants = ALL_VARIANTS.filter((v) => !target?.variants[v]);
+      let allowPartial = false;
+      if (missingVariants.length > 0) {
+        const confirmed = window.confirm(
+          `This model is missing variant(s): ${missingVariants.join(
+            ', '
+          )}. Promoting it will keep the previous Primary weights for those missing variants. Continue?`
+        );
+        if (!confirmed) return;
+        allowPartial = true;
+      }
       const data = await apiJson<{ primaryModelId: string; models: StoredModelMeta[] }>(
         `/__trainer_api/models/${encodeURIComponent(id)}/set-primary`,
-        { method: 'POST', body: '{}' }
+        { method: 'POST', body: JSON.stringify({ allowPartial }) }
       );
       setModels(data.models);
       setPrimaryModelId(data.primaryModelId);
@@ -527,6 +630,9 @@ export const TrainerStudioApp: React.FC = () => {
       setModels(data.models);
       setPrimaryModelId(data.primaryModelId);
       setConfirmDeleteId(null);
+      setContestants((prev) => prev.filter((c) => c.modelId !== id));
+      setResumeModelId((prev) => (prev === id ? '' : prev));
+      setPickModelId((prev) => (prev === id ? data.primaryModelId || data.models[0]?.id || '' : prev));
       setStatusBanner({ kind: 'ok', text: 'Deleted non-primary model.' });
     } catch (err) {
       setStatusBanner({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
@@ -611,7 +717,11 @@ export const TrainerStudioApp: React.FC = () => {
   };
 
   const handleStopTraining = async () => {
-    await apiJson('/__trainer_api/train/stop', { method: 'POST', body: '{}' }).catch(() => {});
+    try {
+      await apiJson('/__trainer_api/train/stop', { method: 'POST', body: '{}' });
+    } catch (err) {
+      setStatusBanner({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
+    }
   };
 
   const addModelContestant = () => {
@@ -666,12 +776,20 @@ export const TrainerStudioApp: React.FC = () => {
   };
 
   const handleStopBenchmark = async () => {
-    await apiJson('/__trainer_api/benchmark/stop', { method: 'POST', body: '{}' }).catch(() => {});
+    try {
+      await apiJson('/__trainer_api/benchmark/stop', { method: 'POST', body: '{}' });
+    } catch (err) {
+      setStatusBanner({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
+    }
   };
 
   const handleDownloadBenchmarkPng = () => {
     if (!benchJob?.result) return;
     const dataUrl = renderBenchmarkSummaryCanvas(benchJob.result);
+    if (!dataUrl) {
+      setStatusBanner({ kind: 'err', text: 'Failed to create 2D canvas context for PNG export.' });
+      return;
+    }
     const a = document.createElement('a');
     a.href = dataUrl;
     a.download = `innovation-benchmark-${benchJob.result.variant}-${benchJob.result.mode}.png`;
@@ -681,9 +799,10 @@ export const TrainerStudioApp: React.FC = () => {
   };
 
   const cliPreview = useMemo(() => {
+    const outVariant = trainVariant === 'all' ? '<variant>' : trainVariant;
     const parts = [
       'npm run train:td --',
-      `--variant ${trainVariant}`,
+      `--variant ${trainVariant === 'all' ? '<1v1|1v1v1|2v2>' : trainVariant}`,
       `--activation ${activation}`,
       `--warmstart-games ${warmstartGames}`,
       `--games ${tdGames}`,
@@ -696,8 +815,10 @@ export const TrainerStudioApp: React.FC = () => {
       `--workers ${trainWorkers}`,
       `--seed ${trainSeed}`,
       `--log-every ${logEvery}`,
+      '--log-file trained-models/<run-id>/tdTraining.log',
+      `--out trained-models/<run-id>/tdWeights.${outVariant}.json`,
     ];
-    if (resumeModelId) parts.push(`--resume trained-models/${resumeModelId}/tdWeights.${trainVariant === 'all' ? '1v1' : trainVariant}.json`);
+    if (resumeModelId) parts.push(`--resume trained-models/${resumeModelId}/tdWeights.${outVariant}.json`);
     if (evalOnly) parts.push('--eval-only');
     return parts.join(' ');
   }, [
@@ -805,7 +926,14 @@ export const TrainerStudioApp: React.FC = () => {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => void loadModels()}
+                  onClick={() =>
+                    void loadModels().catch((err) =>
+                      setStatusBanner({
+                        kind: 'err',
+                        text: err instanceof Error ? err.message : String(err),
+                      })
+                    )
+                  }
                   className="min-h-[36px] px-3 rounded-lg border border-[#D9C7A3]/25 bg-[#27201B] text-xs font-semibold text-[#E5DAC5] hover:border-[#F6C945] inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
@@ -979,13 +1107,22 @@ export const TrainerStudioApp: React.FC = () => {
                       </button>
                       {!isPrimary && (
                         confirmDeleteId === m.id ? (
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteModel(m.id)}
-                            className="min-h-[32px] px-2.5 rounded-lg bg-[#8E2920] text-[#F5EFE2] text-xs font-bold cursor-pointer"
-                          >
-                            Confirm Delete
-                          </button>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteModel(m.id)}
+                              className="min-h-[32px] px-2.5 rounded-lg bg-[#8E2920] text-[#F5EFE2] text-xs font-bold cursor-pointer"
+                            >
+                              Confirm Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="min-h-[32px] px-2.5 rounded-lg border border-[#D9C7A3]/20 bg-[#1C1714] text-xs font-medium text-[#E5DAC5] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
                         ) : (
                           <button
                             type="button"
@@ -1118,7 +1255,7 @@ export const TrainerStudioApp: React.FC = () => {
                     type="number"
                     min={0}
                     value={warmstartGames}
-                    onChange={(e) => setWarmstartGames(Number(e.target.value))}
+                    onChange={(e) => setWarmstartGames(Math.floor(parseFiniteInput(e.target.value, warmstartGames, 0)))}
                     className="w-full min-h-[36px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] px-3 text-xs font-mono-num text-[#F5EFE2]"
                   />
                 </label>
@@ -1129,7 +1266,7 @@ export const TrainerStudioApp: React.FC = () => {
                     type="number"
                     min={0}
                     value={tdGames}
-                    onChange={(e) => setTdGames(Number(e.target.value))}
+                    onChange={(e) => setTdGames(Math.floor(parseFiniteInput(e.target.value, tdGames, 0)))}
                     className="w-full min-h-[36px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] px-3 text-xs font-mono-num text-[#F5EFE2]"
                   />
                 </label>
@@ -1142,7 +1279,7 @@ export const TrainerStudioApp: React.FC = () => {
                     min={0}
                     max={1}
                     value={lambdaVal}
-                    onChange={(e) => setLambdaVal(Number(e.target.value))}
+                    onChange={(e) => setLambdaVal(parseFiniteInput(e.target.value, lambdaVal, 0, 1))}
                     className="w-full min-h-[36px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] px-3 text-xs font-mono-num text-[#F5EFE2]"
                   />
                 </label>
@@ -1154,7 +1291,7 @@ export const TrainerStudioApp: React.FC = () => {
                     step="0.0001"
                     min={0}
                     value={alphaVal}
-                    onChange={(e) => setAlphaVal(Number(e.target.value))}
+                    onChange={(e) => setAlphaVal(parseFiniteInput(e.target.value, alphaVal, 0))}
                     className="w-full min-h-[36px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] px-3 text-xs font-mono-num text-[#F5EFE2]"
                   />
                 </label>
@@ -1166,7 +1303,7 @@ export const TrainerStudioApp: React.FC = () => {
                     step="0.0001"
                     min={0}
                     value={warmstartAlphaVal}
-                    onChange={(e) => setWarmstartAlphaVal(Number(e.target.value))}
+                    onChange={(e) => setWarmstartAlphaVal(parseFiniteInput(e.target.value, warmstartAlphaVal, 0))}
                     className="w-full min-h-[36px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] px-3 text-xs font-mono-num text-[#F5EFE2]"
                   />
                 </label>
@@ -1177,7 +1314,7 @@ export const TrainerStudioApp: React.FC = () => {
                     type="number"
                     min={1}
                     value={batchSize}
-                    onChange={(e) => setBatchSize(Number(e.target.value))}
+                    onChange={(e) => setBatchSize(Math.floor(parseFiniteInput(e.target.value, batchSize, 1)))}
                     className="w-full min-h-[36px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] px-3 text-xs font-mono-num text-[#F5EFE2]"
                   />
                 </label>
@@ -1190,7 +1327,7 @@ export const TrainerStudioApp: React.FC = () => {
                     min={0}
                     max={1}
                     value={distillWeight}
-                    onChange={(e) => setDistillWeight(Number(e.target.value))}
+                    onChange={(e) => setDistillWeight(parseFiniteInput(e.target.value, distillWeight, 0, 1))}
                     className="w-full min-h-[36px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] px-3 text-xs font-mono-num text-[#F5EFE2]"
                   />
                 </label>
@@ -1201,7 +1338,7 @@ export const TrainerStudioApp: React.FC = () => {
                     type="number"
                     min={0}
                     value={evalGames}
-                    onChange={(e) => setEvalGames(Number(e.target.value))}
+                    onChange={(e) => setEvalGames(Math.floor(parseFiniteInput(e.target.value, evalGames, 0)))}
                     className="w-full min-h-[36px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] px-3 text-xs font-mono-num text-[#F5EFE2]"
                   />
                 </label>
@@ -1212,7 +1349,7 @@ export const TrainerStudioApp: React.FC = () => {
                     type="number"
                     min={1}
                     value={trainWorkers}
-                    onChange={(e) => setTrainWorkers(Number(e.target.value))}
+                    onChange={(e) => setTrainWorkers(Math.floor(parseFiniteInput(e.target.value, trainWorkers, 1)))}
                     className="w-full min-h-[36px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] px-3 text-xs font-mono-num text-[#F5EFE2]"
                   />
                 </label>
@@ -1222,7 +1359,7 @@ export const TrainerStudioApp: React.FC = () => {
                   <input
                     type="number"
                     value={trainSeed}
-                    onChange={(e) => setTrainSeed(Number(e.target.value))}
+                    onChange={(e) => setTrainSeed(Math.floor(parseFiniteInput(e.target.value, trainSeed)))}
                     className="w-full min-h-[36px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] px-3 text-xs font-mono-num text-[#F5EFE2]"
                   />
                 </label>
@@ -1233,7 +1370,7 @@ export const TrainerStudioApp: React.FC = () => {
                     type="number"
                     min={1}
                     value={logEvery}
-                    onChange={(e) => setLogEvery(Number(e.target.value))}
+                    onChange={(e) => setLogEvery(Math.floor(parseFiniteInput(e.target.value, logEvery, 1)))}
                     className="w-full min-h-[36px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] px-3 text-xs font-mono-num text-[#F5EFE2]"
                   />
                 </label>
@@ -1430,7 +1567,7 @@ export const TrainerStudioApp: React.FC = () => {
                     min={2}
                     step={2}
                     value={benchGames}
-                    onChange={(e) => setBenchGames(Number(e.target.value))}
+                    onChange={(e) => setBenchGames(Math.floor(parseFiniteInput(e.target.value, benchGames, 2)))}
                     className="w-full min-h-[36px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] px-2.5 text-xs font-mono-num text-[#F5EFE2]"
                   />
                 </label>
@@ -1441,7 +1578,7 @@ export const TrainerStudioApp: React.FC = () => {
                     type="number"
                     min={1}
                     value={benchWorkers}
-                    onChange={(e) => setBenchWorkers(Number(e.target.value))}
+                    onChange={(e) => setBenchWorkers(Math.floor(parseFiniteInput(e.target.value, benchWorkers, 1)))}
                     className="w-full min-h-[36px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] px-2.5 text-xs font-mono-num text-[#F5EFE2]"
                   />
                 </label>
@@ -1452,7 +1589,7 @@ export const TrainerStudioApp: React.FC = () => {
                 <input
                   type="number"
                   value={benchSeed}
-                  onChange={(e) => setBenchSeed(Number(e.target.value))}
+                  onChange={(e) => setBenchSeed(Math.floor(parseFiniteInput(e.target.value, benchSeed)))}
                   className="w-full min-h-[36px] rounded-lg border border-[#D9C7A3]/25 bg-[#1C1714] px-2.5 text-xs font-mono-num text-[#F5EFE2]"
                 />
               </label>

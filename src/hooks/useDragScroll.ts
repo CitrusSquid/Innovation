@@ -56,24 +56,34 @@ export function useDragScroll() {
     let startScrollTop = 0;
     let scroller: HTMLElement | null = null;
 
+    let modalSyncRaf: number | null = null;
     const syncModalScrollLock = () => {
+      modalSyncRaf = null;
       const hasOpenDialog = getOpenDialog() !== null;
       document.documentElement.classList.toggle('modal-open', hasOpenDialog);
       document.body.classList.toggle('modal-open', hasOpenDialog);
     };
 
+    const scheduleModalSync = () => {
+      if (modalSyncRaf !== null) return;
+      if (typeof requestAnimationFrame === 'function') {
+        modalSyncRaf = requestAnimationFrame(syncModalScrollLock);
+      } else {
+        syncModalScrollLock();
+      }
+    };
+
     syncModalScrollLock();
-    const observer = new MutationObserver(syncModalScrollLock);
+    const observer = new MutationObserver(scheduleModalSync);
     observer.observe(document.body, {
       childList: true,
       subtree: true,
-      attributes: true,
-      attributeFilter: ['role', 'aria-modal'],
     });
 
     const onPointerDown = (e: PointerEvent) => {
       if (e.pointerType !== 'mouse' || e.button !== 0) return;
       if (isInteractiveInput(e.target)) return;
+      if (e.target instanceof Element && e.target.closest('[data-no-drag-scroll="true"]')) return;
 
       const openDialog = getOpenDialog();
       scroller = findScrollableAncestor(e.target, openDialog);
@@ -147,6 +157,9 @@ export function useDragScroll() {
     window.addEventListener('click', onClickCapture, true);
 
     return () => {
+      if (modalSyncRaf !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(modalSyncRaf);
+      }
       observer.disconnect();
       document.documentElement.classList.remove('modal-open');
       document.body.classList.remove('modal-open', 'select-none', 'cursor-grabbing');
