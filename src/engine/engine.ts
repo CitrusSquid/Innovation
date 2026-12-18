@@ -20,6 +20,8 @@ import {
   meldCardInstance,
   recordAchievementPopupSeq,
   recordChronologyAchievement,
+  recordMatchReplayStep,
+  recordTurnSnapshot,
   removeCardFromHand,
   syncLastLoggedScores,
 } from './keywords';
@@ -27,6 +29,7 @@ import { generateRandomSeed, shuffleWithSeed } from './rng';
 import { createEmptyBoard, getHighestTopCardAge, getTopCard } from './splay';
 import { resolveUndoMode } from './undo';
 import type {
+  AIAssistanceMode,
   Age,
   CardColor,
   CardDefinition,
@@ -36,6 +39,7 @@ import type {
   OpponentMoveHighlight,
   PlayerState,
   TurnAction,
+  UndoMode,
 } from './types';
 
 export interface LegalTurnOptions {
@@ -205,6 +209,7 @@ export function createGame(
     variant: config.variant,
     controlMode: resolvedControlMode,
     undoMode: resolvedUndoMode,
+    aiAssistanceMode: config.aiAssistanceMode ?? 'off',
     ...(config.fastSimulation ? { fastSimulation: true } : {}),
     phase: 'setup',
     turnNumber: 0,
@@ -235,6 +240,20 @@ export function createGame(
       ? undefined
       : Object.fromEntries(players.map((p) => [p.id, 1])),
     chronologyEvents: config.fastSimulation ? undefined : [],
+    turnSnapshots: config.fastSimulation ? undefined : [],
+    matchHistory: config.fastSimulation
+      ? undefined
+      : {
+          seed,
+          variant: config.variant,
+          controlMode: resolvedControlMode,
+          playerNames: players.map((p) => p.name),
+          playerIsAI: players.map((p) => p.isAI),
+          playerAIBackends: players.map((p) => p.aiBackend ?? 'heuristic'),
+          manualEndTurn: Boolean(config.manualEndTurn),
+          manualEndTurnForAI: Boolean(config.manualEndTurnForAI),
+          steps: [],
+        },
     log: initialLog,
     victory: null,
   };
@@ -312,6 +331,7 @@ function recordLastTurnHighlight(
 
 function advanceToNextTurn(state: GameState): void {
   if (state.phase === 'gameover') return;
+  recordTurnSnapshot(state);
   let nextIdx = (state.currentPlayerIndex + 1) % state.players.length;
   while (state.players[nextIdx].eliminated) {
     nextIdx = (nextIdx + 1) % state.players.length;
@@ -358,6 +378,32 @@ export function setManualEndTurn(
   ) {
     advanceToNextTurn(state);
   }
+  recordMatchReplayStep(state, {
+    kind: 'set_manual_end_turn',
+    manual,
+    ...(manualForAI !== undefined ? { manualForAI } : {}),
+  });
+  return state;
+}
+
+/**
+ * Updates the active match's Undo mode mid-game (used by Debug Tools).
+ */
+export function setGameUndoMode(rawState: GameState, undoMode: UndoMode): GameState {
+  const state = cloneGameState(rawState);
+  state.undoMode = undoMode;
+  return state;
+}
+
+/**
+ * Updates the active match's AI Engine Assistance mode mid-game (used by Debug Tools).
+ */
+export function setGameAiAssistanceMode(
+  rawState: GameState,
+  aiAssistanceMode: AIAssistanceMode
+): GameState {
+  const state = cloneGameState(rawState);
+  state.aiAssistanceMode = aiAssistanceMode;
   return state;
 }
 
@@ -399,7 +445,7 @@ function finalizeSetupIfReady(state: GameState): void {
     const card = removeCardFromHand(player, chosenId);
     meldCardInstance(state, player.id, card);
     meldedByPlayer.push({ playerIndex: i, playerId: player.id, cardName: card.name });
-    appendLog(state, player.id, `Melded starting card ${card.name} (Age ${card.age} ${card.color}).`);
+    appendLog(state, player.id, `Melded starting card ${card.name} [${card.age}].`);
   }
 
   // First player: card title first in alphabetical order
@@ -423,6 +469,7 @@ function finalizeSetupIfReady(state: GameState): void {
     for (const p of state.players) {
       state.highestAgeReachedByPlayer[p.id] = getHighestTopCardAge(p.board);
     }
+    recordTurnSnapshot(state, 0);
   }
 }
 
@@ -534,6 +581,15 @@ export function applyAction(
   options?: { mutateInPlace?: boolean }
 ): GameState {
   const state = options?.mutateInPlace ? rawState : cloneGameState(rawState);
+  const res = applyActionCore(state, action);
+  recordMatchReplayStep(res, { kind: 'action', action });
+  if (res.phase === 'gameover') {
+    recordTurnSnapshot(res);
+  }
+  return res;
+}
+
+function applyActionCore(state: GameState, action: TurnAction): GameState {
   syncLastLoggedScores(state);
 
   if (state.phase === 'gameover') {
@@ -642,6 +698,13 @@ export function applyAction(
         fullMessage: res.card
           ? `Drew ${res.card.name} [${res.card.age}] from Age ${res.drawnFromAge}${emptyNote}.`
           : undefined,
+        ...(res.card
+          ? {
+              viewerMessages: {
+                [currentPlayer.id]: `Drew ${res.card.name} [${res.card.age}] from Age ${res.drawnFromAge}${emptyNote}.`,
+              },
+            }
+          : {}),
       }
     );
     advanceTurnOrAction(state);
@@ -652,7 +715,7 @@ export function applyAction(
     const card = removeCardFromHand(currentPlayer, action.cardInstanceId);
     meldCardInstance(state, currentPlayer.id, card);
     recordLastTurnHighlight(state, currentPlayer.id, { kind: 'meld', color: card.color });
-    appendLog(state, currentPlayer.id, `Melded ${card.name} (Age ${card.age} ${card.color}).`);
+    appendLog(state, currentPlayer.id, `Melded ${card.name} [${card.age}].`);
     advanceTurnOrAction(state);
     return state;
   }

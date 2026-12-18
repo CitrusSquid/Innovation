@@ -14,19 +14,22 @@ import type {
 function projectActionLog(
   log: ReadonlyArray<ActionLogEntry>,
   viewerId: string,
-  showFullChronicle: boolean
+  showFullChronicle: boolean,
+  showAiDecisions: boolean
 ): ActionLogEntry[] {
   if (showFullChronicle) {
-    return log.map(({ fullMessage, viewerMessages: _vm, fullOnly: _fo, ...rest }) => ({
+    return log.map(({ fullMessage, viewerMessages: _vm, fullOnly: _fo, tdEval, ...rest }) => ({
       ...rest,
       message: fullMessage ?? rest.message,
+      ...(showAiDecisions && tdEval ? { tdEval } : {}),
     }));
   }
   return log
     .filter((entry) => !entry.fullOnly)
-    .map(({ fullMessage: _fm, viewerMessages, fullOnly: _fo, ...rest }) => ({
+    .map(({ fullMessage: _fm, viewerMessages, fullOnly: _fo, tdEval, ...rest }) => ({
       ...rest,
       message: viewerMessages?.[viewerId] ?? rest.message,
+      ...(showAiDecisions && tdEval ? { tdEval } : {}),
     }));
 }
 import { ALL_AGES, ALL_COLORS } from './constants';
@@ -88,7 +91,12 @@ function toPublicPlayerView(player: PlayerState, revealHidden: boolean): PublicP
 export function projectPlayerView(
   state: GameState,
   viewerId: string,
-  options?: { revealHidden?: boolean; showFullChronicle?: boolean; maskViewerSecrets?: boolean }
+  options?: {
+    revealHidden?: boolean;
+    showFullChronicle?: boolean;
+    maskViewerSecrets?: boolean;
+    showAiDecisions?: boolean;
+  }
 ): PlayerView {
   const viewer = state.players.find((p) => p.id === viewerId);
   if (!viewer) {
@@ -97,6 +105,7 @@ export function projectPlayerView(
 
   const revealHidden = Boolean(options?.revealHidden);
   const showFullChronicle = Boolean(options?.showFullChronicle);
+  const showAiDecisions = Boolean(options?.showAiDecisions);
   const maskViewerSecrets = Boolean(options?.maskViewerSecrets) && !revealHidden;
 
   const deckCounts = {} as Record<Age, number>;
@@ -203,6 +212,7 @@ export function projectPlayerView(
     variant: state.variant,
     controlMode: state.controlMode,
     undoMode: state.undoMode ?? 'off',
+    aiAssistanceMode: state.aiAssistanceMode ?? 'off',
     phase: state.phase,
     turnNumber: state.turnNumber,
     currentPlayerId: currentPlayer.id,
@@ -244,7 +254,12 @@ export function projectPlayerView(
     lastTurnActionsByPlayer,
     log: state.fastSimulation
       ? []
-      : projectActionLog(state.log, maskViewerSecrets ? '__public_observer__' : viewerId, showFullChronicle),
+      : projectActionLog(
+          state.log,
+          maskViewerSecrets ? '__public_observer__' : viewerId,
+          showFullChronicle,
+          showAiDecisions
+        ),
     victory: state.victory,
   };
 }

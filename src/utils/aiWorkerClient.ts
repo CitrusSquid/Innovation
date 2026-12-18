@@ -5,13 +5,31 @@ import {
   type BenchmarkMatchResult,
   type RunBenchmarkMatchOptions,
 } from '../engine/tdBenchmark';
-import type { TDFunnelModel } from '../engine/tdNetwork';
+import {
+  evaluateFairPlayAssist,
+  evaluatePerspectiveAllPlayers,
+  evaluateTrueAllPlayers,
+  evaluateTrueWinProb,
+  replayMatchTurnStates,
+  type LiveAssistResult,
+  type MatchEvalPoint,
+} from '../engine/tdEval';
+import { getTDInputSize } from '../engine/tdFeatures';
+import { createForwardWorkspace, type TDFunnelModel } from '../engine/tdNetwork';
 import {
   chooseActionForBackend,
   getActiveTDModel,
   getAIDifficultyProfile,
 } from '../engine/tdWeights';
-import type { AIBackend, AIDecisionTrace, GameVariant, PlayerView, TurnAction } from '../engine/types';
+import type {
+  AIBackend,
+  AIDecisionTrace,
+  GameState,
+  GameVariant,
+  MatchHistory,
+  PlayerView,
+  TurnAction,
+} from '../engine/types';
 
 function spawnAIWorker(): Worker | null {
   try {
@@ -216,4 +234,274 @@ export async function chooseActionForBackendAsync(
   }
 
   return chooseActionForBackend(view, backend, traceOut, undefined, activeModel);
+}
+
+export interface AssistEvaluator {
+  evaluate: (params: {
+    view: PlayerView;
+    includeTrue: boolean;
+    trueState?: GameState;
+  }) => Promise<LiveAssistResult | null>;
+  terminate: () => void;
+}
+
+/**
+ * Dedicated coalescing Web Worker client for live AI Engine Assistance.
+ * Maintains at most 1 in-flight request + 1 pending latest request so fast AI vs AI
+ * turns never queue a backlog.
+ */
+export function createAssistEvaluator(): AssistEvaluator {
+  let worker: Worker | null = spawnAIWorker();
+  let sentModels: Partial<Record<GameVariant, TDFunnelModel>> = {};
+  let nextId = 1;
+  let disposed = false;
+
+  let inflight: {
+    id: number;
+    resolve: (res: LiveAssistResult | null) => void;
+    reject: (err: unknown) => void;
+  } | null = null;
+
+  let pending: {
+    view: PlayerView;
+    includeTrue: boolean;
+    trueState?: GameState;
+    resolve: (res: LiveAssistResult | null) => void;
+    reject: (err: unknown) => void;
+  } | null = null;
+
+  const dispatchNext = () => {
+    if (disposed || inflight || !pending) return;
+    const job = pending;
+    pending = null;
+    const id = nextId++;
+    const activeModel = getActiveTDModel(job.view.variant);
+
+    if (worker) {
+      let modelToSend: TDFunnelModel | undefined;
+      if (sentModels[job.view.variant] !== activeModel) {
+        sentModels[job.view.variant] = activeModel;
+        modelToSend = activeModel;
+      }
+      inflight = { id, resolve: job.resolve, reject: job.reject };
+      const req: AIWorkerRequest = {
+        type: 'eval_assist',
+        id,
+        view: job.view,
+        includeTrue: job.includeTrue,
+        trueState: job.includeTrue ? job.trueState : undefined,
+        overrideModel: modelToSend,
+      };
+      try {
+        worker.postMessage(req);
+        return;
+      } catch {
+        inflight = null;
+      }
+    }
+
+    // Main-thread async fallback
+    window.setTimeout(() => {
+      if (disposed) {
+        job.resolve(null);
+        return;
+      }
+      try {
+        const res = evaluateFairPlayAssist(job.view, activeModel);
+        if (job.includeTrue && job.trueState) {
+          res.trueWinProb = evaluateTrueWinProb(job.trueState, job.view.viewerId, activeModel);
+        }
+        job.resolve(res);
+      } catch (err) {
+        job.reject(err);
+      } finally {
+        dispatchNext();
+      }
+    }, 0);
+  };
+
+  const attachWorker = (w: Worker) => {
+    w.onmessage = (event: MessageEvent<AIWorkerResponse>) => {
+      const msg = event.data;
+      if (msg.type !== 'assist_done' && msg.type !== 'error') return;
+      if (!inflight || inflight.id !== msg.id) return;
+      const current = inflight;
+      inflight = null;
+      if (msg.type === 'assist_done') {
+        current.resolve(disposed ? null : msg.result);
+      } else {
+        current.reject(new Error(msg.message));
+      }
+      dispatchNext();
+    };
+    w.onerror = () => {
+      const current = inflight;
+      inflight = null;
+      sentModels = {};
+      w.terminate();
+      worker = null;
+      if (current) {
+        current.reject(new Error('Assist Worker failed'));
+      }
+      dispatchNext();
+    };
+  };
+
+  if (worker) {
+    attachWorker(worker);
+  }
+
+  return {
+    evaluate({ view, includeTrue, trueState }) {
+      if (disposed) return Promise.resolve(null);
+      return new Promise<LiveAssistResult | null>((resolve, reject) => {
+        if (pending) {
+          pending.resolve(null);
+        }
+        pending = { view, includeTrue, trueState, resolve, reject };
+        dispatchNext();
+      });
+    },
+    terminate() {
+      disposed = true;
+      if (pending) {
+        pending.resolve(null);
+        pending = null;
+      }
+      if (inflight) {
+        inflight.resolve(null);
+        inflight = null;
+      }
+      if (worker) {
+        worker.terminate();
+        worker = null;
+      }
+    },
+  };
+}
+
+export interface MatchEvalRunner {
+  run: (
+    matchHistory: MatchHistory,
+    mode: 'true' | 'perspective',
+    callbacks: {
+      onInit?: (totalPoints: number) => void;
+      onPoint: (index: number, point: MatchEvalPoint) => void;
+      onDone: () => void;
+      onError?: (err: Error) => void;
+    }
+  ) => void;
+  cancel: () => void;
+}
+
+/**
+ * Progressive off-thread runner for End-of-Game Eval Graphs.
+ * Terminates the active worker immediately on cancel so switching views or leaving
+ * the victory screen stops computation cleanly.
+ */
+export function createMatchEvalRunner(): MatchEvalRunner {
+  let worker: Worker | null = null;
+  let activeRunId = 0;
+  let sentModels: Partial<Record<GameVariant, TDFunnelModel>> = {};
+
+  const stopWorker = () => {
+    activeRunId += 1;
+    if (worker) {
+      worker.terminate();
+      worker = null;
+      sentModels = {};
+    }
+  };
+
+  return {
+    run(matchHistory, mode, callbacks) {
+      stopWorker();
+      const runId = activeRunId;
+      const model = getActiveTDModel(matchHistory.variant);
+
+      const spawned = spawnAIWorker();
+      if (spawned) {
+        worker = spawned;
+        let modelToSend: TDFunnelModel | undefined;
+        if (sentModels[matchHistory.variant] !== model) {
+          sentModels[matchHistory.variant] = model;
+          modelToSend = model;
+        }
+        spawned.onmessage = (event: MessageEvent<AIWorkerResponse>) => {
+          if (runId !== activeRunId) return;
+          const msg = event.data;
+          if (msg.id !== runId) return;
+          if (msg.type === 'eval_graph_init') {
+            callbacks.onInit?.(msg.totalPoints);
+          } else if (msg.type === 'eval_graph_point') {
+            callbacks.onPoint(msg.index, msg.point);
+          } else if (msg.type === 'eval_graph_done') {
+            callbacks.onDone();
+          } else if (msg.type === 'error') {
+            callbacks.onError?.(new Error(msg.message));
+          }
+        };
+        spawned.onerror = () => {
+          if (runId !== activeRunId) return;
+          stopWorker();
+          callbacks.onError?.(new Error('Eval Graph worker failed'));
+        };
+        const req: AIWorkerRequest = {
+          type: 'eval_match_graph',
+          id: runId,
+          matchHistory,
+          mode,
+          overrideModel: modelToSend,
+        };
+        spawned.postMessage(req);
+        return;
+      }
+
+      // Chunked setTimeout fallback when Web Workers are unavailable
+      try {
+        const snapshots = replayMatchTurnStates(matchHistory);
+        callbacks.onInit?.(snapshots.length);
+        const featureBuf = new Float32Array(getTDInputSize(matchHistory.variant));
+        const ws = createForwardWorkspace(model.outputSize, model.inputSize);
+        let idx = 0;
+
+        const stepChunk = () => {
+          if (runId !== activeRunId) return;
+          if (idx >= snapshots.length) {
+            callbacks.onDone();
+            return;
+          }
+          const snap = snapshots[idx];
+          let point: MatchEvalPoint;
+          if (mode === 'true') {
+            const res = evaluateTrueAllPlayers(snap.state, model, featureBuf, ws);
+            point = {
+              turn: snap.turn,
+              activePlayerId: snap.activePlayerId,
+              truePrimaryProb: res.truePrimaryProb,
+              trueProbsByPlayer: res.trueProbsByPlayer,
+            };
+          } else {
+            const perspectiveProbs = evaluatePerspectiveAllPlayers(snap.state, model, featureBuf, ws);
+            point = {
+              turn: snap.turn,
+              activePlayerId: snap.activePlayerId,
+              truePrimaryProb: 0,
+              trueProbsByPlayer: {},
+              perspectiveProbsByPlayer: perspectiveProbs,
+            };
+          }
+          callbacks.onPoint(idx, point);
+          idx += 1;
+          window.setTimeout(stepChunk, 0);
+        };
+        window.setTimeout(stepChunk, 0);
+      } catch (err) {
+        callbacks.onError?.(err instanceof Error ? err : new Error(String(err)));
+      }
+    },
+    cancel() {
+      stopWorker();
+    },
+  };
 }

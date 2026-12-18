@@ -245,6 +245,26 @@ export function cloneGameState(state: GameState): GameState {
           })),
         }
       : {}),
+    ...(state.turnSnapshots
+      ? {
+          turnSnapshots: state.turnSnapshots.map((snap) => ({
+            ...snap,
+            scoresByPlayer: { ...snap.scoresByPlayer },
+            achievementsByPlayer: { ...snap.achievementsByPlayer },
+          })),
+        }
+      : {}),
+    ...(state.matchHistory
+      ? {
+          matchHistory: {
+            ...state.matchHistory,
+            playerNames: [...state.matchHistory.playerNames],
+            playerIsAI: [...state.matchHistory.playerIsAI],
+            playerAIBackends: [...state.matchHistory.playerAIBackends],
+            steps: [...state.matchHistory.steps],
+          },
+        }
+      : {}),
     log: [...state.log],
     victory: state.victory
       ? {
@@ -412,6 +432,39 @@ function snapshotMatchMetrics(state: GameState): {
     achievementsByPlayer[p.id] = p.achievements.length;
   }
   return { scoresByPlayer, achievementsByPlayer };
+}
+
+/**
+ * Records or updates the score/achievement snapshot for `turnOverride ?? state.turnNumber`.
+ */
+export function recordTurnSnapshot(state: GameState, turnOverride?: number): void {
+  if (state.fastSimulation || !state.turnSnapshots) return;
+  const turn = turnOverride ?? state.turnNumber;
+  const activePlayerId = state.players[state.currentPlayerIndex]?.id ?? '';
+  const { scoresByPlayer, achievementsByPlayer } = snapshotMatchMetrics(state);
+  const entry = {
+    turn,
+    activePlayerId,
+    scoresByPlayer,
+    achievementsByPlayer,
+  };
+  const last = state.turnSnapshots[state.turnSnapshots.length - 1];
+  if (last && last.turn === turn) {
+    state.turnSnapshots[state.turnSnapshots.length - 1] = entry;
+  } else {
+    state.turnSnapshots.push(entry);
+  }
+}
+
+/**
+ * Appends a deterministic replay step to `state.matchHistory` when tracking is enabled.
+ */
+export function recordMatchReplayStep(
+  state: GameState,
+  step: NonNullable<GameState['matchHistory']>['steps'][number]
+): void {
+  if (state.fastSimulation || !state.matchHistory) return;
+  state.matchHistory.steps.push(step);
 }
 
 export function recordChronologyAchievement(

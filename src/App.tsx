@@ -1,6 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { debugTakeAnyCard, debugTriggerEndGame } from './engine/debug';
-import { applyAction, createGame, setManualEndTurn } from './engine/engine';
+import {
+  debugSwapHumanAndAI,
+  debugTakeAnyCard,
+  debugTakeOverPlayer,
+  debugTriggerEndGame,
+  debugUpdateMatchSeats,
+} from './engine/debug';
+import {
+  applyAction,
+  createGame,
+  setGameAiAssistanceMode,
+  setGameUndoMode,
+  setManualEndTurn,
+} from './engine/engine';
 import { getCurrentActionLabel } from './engine/keywords';
 import { projectPlayerView } from './engine/playerView';
 import { generateRandomSeed } from './engine/rng';
@@ -10,11 +22,18 @@ import {
   saveSettings,
   shouldShowPlayerTurnPopups,
   type AppSettings,
+  type ShowOpponentMovesMode,
 } from './engine/settings';
 import { applyColorSchemeToDocument } from './engine/themes';
 import { getHighestTopCardAge, getVisibleIconCounts } from './engine/splay';
 import { clearAutoMatch, clearUndoHistory, loadAutoMatch, loadUndoHistory, saveAutoMatch, saveUndoHistory } from './engine/storage';
-import { chooseActionForBackendAsync } from './utils/aiWorkerClient';
+import type { LiveAssistResult } from './engine/tdEval';
+import { hasTrainedTDWeights, isTDBackend } from './engine/tdWeights';
+import {
+  chooseActionForBackendAsync,
+  createAssistEvaluator,
+  createMatchEvalRunner,
+} from './utils/aiWorkerClient';
 import { shouldInvalidateFairUndo } from './engine/undo';
 import {
   claimCompletedDogmaNoticeGroups,
@@ -34,15 +53,20 @@ import { BackNavigationProvider, useBackHandler } from './contexts/BackNavigatio
 import { IconNamingProvider } from './contexts/IconNamingContext';
 import { downloadTextFile } from './utils/offlineExport';
 import type {
+  AIAssistanceMode,
+  AIBackend,
   AIDecisionTrace,
+  ActionLogEntry,
   Age,
   GameConfig,
   GameState,
   SelfExecuteEvent,
   TurnAction,
+  UndoMode,
 } from './engine/types';
 import { useDragScroll } from './hooks/useDragScroll';
 import { BenchmarkModal } from './components/BenchmarkModal';
+import { type MatchEvalCacheState } from './components/MatchGraphs';
 import {
   AboutModal,
   AchievementPopupModal,
@@ -305,6 +329,15 @@ function isMultiHumanState(state: GameState | null): boolean {
   return Boolean(state && state.players.filter((p) => !p.isAI).length > 1);
 }
 
+const EMPTY_EVAL_CACHE: MatchEvalCacheState = {
+  matchKey: '',
+  totalPoints: 0,
+  truePoints: [],
+  perspectivePoints: [],
+  trueStatus: 'idle',
+  perspectiveStatus: 'idle',
+};
+
 function AppContent() {
   useDragScroll();
 
@@ -363,8 +396,20 @@ function AppContent() {
     )
   );
   const [aiTraces, setAiTraces] = useState<AIDecisionTrace[]>([]);
+  const [assistResult, setAssistResult] = useState<LiveAssistResult | null>(null);
+  const [assistLoading, setAssistLoading] = useState(false);
+  const [activeHint, setActiveHint] = useState<{
+    stateKey: string;
+    entry: ActionLogEntry;
+    recommendedAction: TurnAction | null;
+  } | null>(null);
+  const [hintStage, setHintStage] = useState<'idle' | 'suggested' | 'confirm' | 'executing'>('idle');
+  const [matchEvalCache, setMatchEvalCache] = useState<MatchEvalCacheState>(EMPTY_EVAL_CACHE);
   const [debugToast, setDebugToast] = useState<string | null>(null);
   const debugToastTimerRef = useRef<number | null>(null);
+  const assistEvaluatorRef = useRef<ReturnType<typeof createAssistEvaluator> | null>(null);
+  const trueEvalRunnerRef = useRef<ReturnType<typeof createMatchEvalRunner> | null>(null);
+  const perspectiveEvalRunnerRef = useRef<ReturnType<typeof createMatchEvalRunner> | null>(null);
   const activeAIDogmaTrackerRef = useRef<PendingDogmaNoticeTracker | null>(null);
   const multiHumanTrackersRef = useRef<Record<string, PendingDogmaNoticeTracker | null>>({});
   const pendingPopupsByHumanRef = useRef<Record<string, AppPopupItem[]>>({});
@@ -428,7 +473,16 @@ function AppContent() {
       if (debugToastTimerRef.current !== null) {
         window.clearTimeout(debugToastTimerRef.current);
       }
+      assistEvaluatorRef.current?.terminate();
+      trueEvalRunnerRef.current?.cancel();
+      perspectiveEvalRunnerRef.current?.cancel();
     };
+  }, []);
+
+  const resetMatchEvalCache = useCallback(() => {
+    trueEvalRunnerRef.current?.cancel();
+    perspectiveEvalRunnerRef.current?.cancel();
+    setMatchEvalCache(EMPTY_EVAL_CACHE);
   }, []);
 
   const enqueuePopups = useCallback((items: AppPopupItem[]) => {
@@ -594,6 +648,8 @@ function AppContent() {
 
       if (!multiHuman) {
         const singleHumanViewerId = humans.length === 1 ? humans[0].id : null;
+        const effectiveOppMoves: ShowOpponentMovesMode =
+          humans.length === 0 ? 'off' : settings.showOpponentMoves;
         const defaultBaseline = createSequentialPopupBaseline(prevState);
         const humanNotices = singleHumanViewerId
           ? buildNoticesForViewer(
@@ -607,9 +663,9 @@ function AppContent() {
 
         if (actorBefore.isAI) {
           const tracker =
-            action.type === 'dogma' && settings.showOpponentMoves !== 'off'
+            action.type === 'dogma' && effectiveOppMoves !== 'off'
               ? buildDogmaNoticeTracker(prevState, nextState, actorId, action.color)
-              : action.type === 'answer_prompt' && settings.showOpponentMoves !== 'off'
+              : action.type === 'answer_prompt' && effectiveOppMoves !== 'off'
               ? activeAIDogmaTrackerRef.current
               : null;
 
@@ -630,7 +686,7 @@ function AppContent() {
                 tracker.popupBaseline ?? defaultBaseline,
                 nextState,
                 {
-                  showOpponentMoves: settings.showOpponentMoves,
+                  showOpponentMoves: effectiveOppMoves,
                   achievementPopups: settings.achievementPopups,
                   showPlayerTurnPopups,
                   viewerId: singleHumanViewerId ?? undefined,
@@ -643,11 +699,11 @@ function AppContent() {
             }
             activeAIDogmaTrackerRef.current = flushed.done ? null : tracker;
           } else {
-            if (action.type === 'dogma' || settings.showOpponentMoves === 'off') {
+            if (action.type === 'dogma' || effectiveOppMoves === 'off') {
               activeAIDogmaTrackerRef.current = null;
             }
             const seqItems = collectPopupItemsFromBaseline(defaultBaseline, nextState, {
-              showOpponentMoves: settings.showOpponentMoves,
+              showOpponentMoves: effectiveOppMoves,
               achievementPopups: settings.achievementPopups,
               showPlayerTurnPopups,
               viewerId: singleHumanViewerId ?? undefined,
@@ -657,7 +713,7 @@ function AppContent() {
               nextState,
               actorId,
               action,
-              settings.showOpponentMoves,
+              effectiveOppMoves,
               false,
               singleHumanViewerId
             );
@@ -671,7 +727,7 @@ function AppContent() {
           if (batch.length > 0) enqueuePopups(batch);
         } else {
           const seqItems = collectPopupItemsFromBaseline(defaultBaseline, nextState, {
-            showOpponentMoves: settings.showOpponentMoves,
+            showOpponentMoves: effectiveOppMoves,
             achievementPopups: settings.achievementPopups,
             showPlayerTurnPopups,
             viewerId: singleHumanViewerId ?? undefined,
@@ -680,7 +736,7 @@ function AppContent() {
 
           if (action.type === 'answer_prompt' && activeAIDogmaTrackerRef.current) {
             const tracker = activeAIDogmaTrackerRef.current;
-            if (settings.showOpponentMoves !== 'off') {
+            if (effectiveOppMoves !== 'off') {
               const flushed = flushPendingDogmaNotice(tracker, nextState, {
                 excludeSelfExecuteSubEntries: true,
                 skipEmitIfOnlyActorId: action.playerId,
@@ -929,7 +985,7 @@ function AppContent() {
       !activeActor ||
       !activeActor.isAI ||
       gameState.phase === 'gameover' ||
-      (isAllAI && aiAutoMode && aiPaused) ||
+      (isAllAI && aiPaused) ||
       (gameState.phase === 'playing' &&
         gameState.actionsRemaining <= 0 &&
         gameState.pendingPrompts.length === 0) ||
@@ -949,8 +1005,10 @@ function AppContent() {
         if (!actor || !actor.isAI) return;
 
         const safeView = projectPlayerView(gameState, actor.id);
+        const debugAiOn = settings.debugUnlocked && settings.debugShowAiDecisions;
+        const isTDSeat = isTDBackend(actor.aiBackend);
         const trace: AIDecisionTrace | undefined =
-          settings.debugUnlocked && settings.debugShowAiDecisions
+          debugAiOn || isTDSeat
             ? {
                 id: '',
                 turn: gameState.turnNumber,
@@ -965,11 +1023,28 @@ function AppContent() {
 
         const aiAction = await chooseActionForBackendAsync(safeView, actor.aiBackend, trace);
         if (cancelled) return;
-        const nextState = applyAction(gameState, aiAction);
+        let nextState = applyAction(gameState, aiAction);
+        if (trace && trace.tdWinProb !== undefined && trace.tdWinDelta !== undefined) {
+          const newStartIdx = gameState.log.length;
+          const targetOffset = nextState.log
+            .slice(newStartIdx)
+            .findIndex((e) => e.actorId === actor.id && !e.parentLogId);
+          const targetIdx =
+            targetOffset >= 0 ? newStartIdx + targetOffset : nextState.log.length - 1;
+          if (targetIdx >= newStartIdx && nextState.log[targetIdx]) {
+            const patchedLog = nextState.log.slice();
+            patchedLog[targetIdx] = {
+              ...patchedLog[targetIdx],
+              tdEval: { winProb: trace.tdWinProb, delta: trace.tdWinDelta },
+            };
+            nextState = { ...nextState, log: patchedLog };
+          }
+        }
 
-        const nextTraces = trace ? [...aiTracesRef.current.slice(-49), trace] : aiTracesRef.current;
+        const nextTraces =
+          debugAiOn && trace ? [...aiTracesRef.current.slice(-49), trace] : aiTracesRef.current;
         aiTracesByStateRef.current.set(nextState, nextTraces);
-        if (trace) {
+        if (debugAiOn && trace) {
           setAiTraces(nextTraces);
         }
 
@@ -1026,6 +1101,9 @@ function AppContent() {
       });
       setRevealedHumanId(null);
       resetPopupTracking(fresh);
+      resetMatchEvalCache();
+      setActiveHint(null);
+      setAssistResult(null);
       aiTracesByStateRef.current = new WeakMap([[fresh, []]]);
       setAiTraces([]);
       setAiPaused(false);
@@ -1073,6 +1151,9 @@ function AppContent() {
       });
       setRevealedHumanId(null);
       resetPopupTracking(saved);
+      resetMatchEvalCache();
+      setActiveHint(null);
+      setAssistResult(null);
       aiTracesByStateRef.current = new WeakMap();
       setAiTraces([]);
       setVictoryHiddenForInspect(false);
@@ -1171,6 +1252,8 @@ function AppContent() {
       }
 
       resetPopupTracking(synced);
+      resetMatchEvalCache();
+      setActiveHint(null);
       aiTracesByStateRef.current.set(currentState, aiTracesRef.current);
       const restoredTraces =
         aiTracesByStateRef.current.get(targetState) ??
@@ -1290,6 +1373,7 @@ function AppContent() {
       showFullChronicle:
         gameState.phase === 'gameover' ||
         (settings.debugUnlocked && settings.debugShowFullChronicle),
+      showAiDecisions: settings.debugUnlocked && settings.debugShowAiDecisions,
       maskViewerSecrets,
     });
   }, [
@@ -1300,6 +1384,7 @@ function AppContent() {
     settings.debugUnlocked,
     settings.debugRevealHidden,
     settings.debugShowFullChronicle,
+    settings.debugShowAiDecisions,
   ]);
 
   const handleDebugEndGame = useCallback(
@@ -1337,6 +1422,353 @@ function AppContent() {
     },
     [viewerId, persistUndoHistory]
   );
+
+  const handleDebugChangeUndoMode = useCallback(
+    (nextMode: UndoMode) => {
+      const prev = gameStateRef.current;
+      if (!prev) return;
+      const next = setGameUndoMode(prev, nextMode);
+      setLastConfig((c) => ({ ...c, undoMode: nextMode }));
+      if (nextMode === 'off') {
+        persistUndoHistory(next, [], []);
+      } else if (nextMode === 'fair') {
+        const curP = next.players[next.currentPlayerIndex];
+        if (next.phase !== 'playing' || curP?.isAI) {
+          persistUndoHistory(next, [], []);
+        } else {
+          persistUndoHistory(next, undoStackRef.current, redoStackRef.current);
+        }
+      } else {
+        persistUndoHistory(next, undoStackRef.current, redoStackRef.current);
+      }
+      saveAutoMatch(next);
+      setAutoSavedGame(next);
+      setGameState(next);
+    },
+    [persistUndoHistory]
+  );
+
+  const handleDebugChangeAiAssistance = useCallback((nextMode: AIAssistanceMode) => {
+    const prev = gameStateRef.current;
+    if (!prev) return;
+    const next = setGameAiAssistanceMode(prev, nextMode);
+    if (nextMode === 'off') {
+      setActiveHint(null);
+      setHintStage('idle');
+      setAssistResult(null);
+      setAssistLoading(false);
+    }
+    saveAutoMatch(next);
+    setAutoSavedGame(next);
+    setGameState(next);
+  }, []);
+
+  const handleDebugTakeOverPlayer = useCallback(
+    (targetPlayerId: string) => {
+      const prev = gameStateRef.current;
+      if (!prev) return;
+      let next = debugTakeOverPlayer(prev, targetPlayerId);
+      const manual = isMultiHumanState(next) || !settings.autoEndTurn;
+      next = setManualEndTurn(next, manual, false);
+      setLastConfig((c) => ({
+        ...c,
+        controlMode: next.controlMode,
+        playerIsAI: next.players.map((p) => p.isAI),
+      }));
+      setAiPaused(false);
+      setRevealedHumanId(targetPlayerId);
+      setLastHumanViewerId(targetPlayerId);
+      resetPopupTracking(next);
+      setActiveHint(null);
+      setHintStage('idle');
+      persistUndoHistory(next, [], []);
+      saveAutoMatch(next);
+      setAutoSavedGame(next);
+      setGameState(next);
+    },
+    [settings.autoEndTurn, persistUndoHistory, resetPopupTracking]
+  );
+
+  const handleDebugSwapPlayer = useCallback(
+    (aiPlayerId: string) => {
+      const prev = gameStateRef.current;
+      if (!prev || !viewerId) return;
+      const next = debugSwapHumanAndAI(prev, viewerId, aiPlayerId);
+      setLastConfig((c) => ({
+        ...c,
+        playerNames: next.players.map((p) => p.name),
+        playerIsAI: next.players.map((p) => p.isAI),
+        playerAIBackends: next.players.map((p) => p.aiBackend ?? 'heuristic'),
+      }));
+      setRevealedHumanId(aiPlayerId);
+      setLastHumanViewerId(aiPlayerId);
+      resetPopupTracking(next);
+      setActiveHint(null);
+      setHintStage('idle');
+      persistUndoHistory(next, [], []);
+      saveAutoMatch(next);
+      setAutoSavedGame(next);
+      setGameState(next);
+    },
+    [viewerId, persistUndoHistory, resetPopupTracking]
+  );
+
+  const handleDebugUpdateMatchSeats = useCallback(
+    (seats: Array<{ id: string; name: string; isAI: boolean; aiBackend?: AIBackend }>) => {
+      const prev = gameStateRef.current;
+      if (!prev) return;
+      let next = debugUpdateMatchSeats(prev, seats);
+      const humans = next.players.filter((p) => !p.isAI);
+      const allAI = humans.length === 0;
+      const manual = humans.length > 1 || !settings.autoEndTurn;
+      next = setManualEndTurn(next, manual, allAI && !aiAutoMode && manual);
+      setLastConfig((c) => ({
+        ...c,
+        controlMode: next.controlMode,
+        playerNames: next.players.map((p) => p.name),
+        playerIsAI: next.players.map((p) => p.isAI),
+        playerAIBackends: next.players.map((p) => p.aiBackend ?? 'heuristic'),
+      }));
+      setAiPaused(false);
+      if (humans.length > 0) {
+        const stillHuman = humans.find((h) => h.id === viewerId);
+        const targetViewer = stillHuman?.id ?? humans[0].id;
+        setRevealedHumanId(targetViewer);
+        setLastHumanViewerId(targetViewer);
+      } else {
+        setRevealedHumanId(null);
+      }
+      resetPopupTracking(next);
+      setActiveHint(null);
+      setHintStage('idle');
+      persistUndoHistory(next, [], []);
+      saveAutoMatch(next);
+      setAutoSavedGame(next);
+      setGameState(next);
+    },
+    [viewerId, settings.autoEndTurn, aiAutoMode, persistUndoHistory, resetPopupTracking]
+  );
+
+  const assistMode: AIAssistanceMode = gameState?.aiAssistanceMode ?? 'off';
+  const assistStateKey = useMemo(() => {
+    if (!gameState || !viewerId) return '';
+    return `${gameState.seed}_${gameState.turnNumber}_${gameState.currentPlayerIndex}_${gameState.actionsRemaining}_${gameState.pendingPrompts[0]?.id ?? 'none'}_${gameState.log.length}_${viewerId}_${assistMode}`;
+  }, [gameState, viewerId, assistMode]);
+
+  useEffect(() => {
+    setActiveHint(null);
+    setHintStage('idle');
+  }, [assistStateKey]);
+
+  useEffect(() => {
+    if (
+      !gameState ||
+      !viewerId ||
+      gameState.phase === 'gameover' ||
+      assistMode === 'off' ||
+      curtainContext.needsCurtain ||
+      maskViewerSecrets ||
+      !hasTrainedTDWeights(gameState.variant)
+    ) {
+      setAssistLoading(false);
+      if (assistMode === 'off') {
+        setAssistResult(null);
+      }
+      return;
+    }
+
+    let cancelled = false;
+    setAssistLoading(true);
+    const timer = window.setTimeout(() => {
+      if (!assistEvaluatorRef.current) {
+        assistEvaluatorRef.current = createAssistEvaluator();
+      }
+      const safeView = projectPlayerView(gameState, viewerId, { revealHidden: false });
+      const includeTrue = assistMode === 'full';
+      void assistEvaluatorRef.current
+        .evaluate({
+          view: safeView,
+          includeTrue,
+          trueState: includeTrue ? gameState : undefined,
+        })
+        .then((res) => {
+          if (cancelled || !res) return;
+          setAssistResult(res);
+          setAssistLoading(false);
+        })
+        .catch(() => {
+          if (!cancelled) setAssistLoading(false);
+        });
+    }, 120);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    assistStateKey,
+    gameState,
+    viewerId,
+    assistMode,
+    curtainContext.needsCurtain,
+    maskViewerSecrets,
+  ]);
+
+  const canRequestHint = Boolean(
+    gameState &&
+      viewerId &&
+      gameState.phase !== 'gameover' &&
+      assistMode !== 'off' &&
+      !curtainContext.needsCurtain &&
+      !maskViewerSecrets &&
+      hasTrainedTDWeights(gameState.variant) &&
+      (gameState.pendingPrompts[0]?.playerId === viewerId ||
+        (gameState.phase === 'playing' &&
+          gameState.players[gameState.currentPlayerIndex]?.id === viewerId &&
+          gameState.actionsRemaining > 0 &&
+          gameState.pendingPrompts.length === 0))
+  );
+
+  const handleRequestHint = useCallback(() => {
+    const state = gameStateRef.current;
+    if (!state || !viewerId || !canRequestHint) return;
+    if (hintStage === 'executing') return;
+
+    if (hintStage === 'suggested' && activeHint && activeHint.stateKey === assistStateKey) {
+      if (activeHint.recommendedAction) {
+        setHintStage('confirm');
+      }
+      return;
+    }
+
+    if (hintStage === 'confirm' && activeHint && activeHint.stateKey === assistStateKey) {
+      if (activeHint.recommendedAction) {
+        setHintStage('executing');
+        handleAction(activeHint.recommendedAction);
+      }
+      return;
+    }
+
+    const viewerPlayer = state.players.find((p) => p.id === viewerId);
+    if (!viewerPlayer) return;
+
+    const applyHintResult = (res: LiveAssistResult) => {
+      const liveState = gameStateRef.current;
+      if (!liveState) return;
+      const currentKey = `${liveState.seed}_${liveState.turnNumber}_${liveState.currentPlayerIndex}_${liveState.actionsRemaining}_${liveState.pendingPrompts[0]?.id ?? 'none'}_${liveState.log.length}_${viewerId}_${liveState.aiAssistanceMode ?? 'off'}`;
+      if (assistStateKey !== currentKey) {
+        return;
+      }
+      const moves = res.topMoves.slice(0, 3);
+      const lines =
+        moves.length > 0
+          ? [
+              `Base ${res.baselineWinProb.toFixed(2)} · Top ${moves.length}:`,
+              ...moves.map((m, idx) => {
+                const sign = m.delta >= 0 ? '+' : '';
+                return `${idx + 1}. ${m.label}: ${m.winProb.toFixed(2)} (${sign}${m.delta.toFixed(2)})`;
+              }),
+            ].join('\n')
+          : `Win estimate: ${res.playerWinProb.toFixed(2)}`;
+
+      setActiveHint({
+        stateKey: assistStateKey,
+        entry: {
+          id: `hint_${assistStateKey}`,
+          turn: liveState.turnNumber,
+          actorId: viewerId,
+          actorName: viewerPlayer.name,
+          actionTag: 'Hint',
+          message: lines,
+        },
+        recommendedAction: moves[0]?.action ?? null,
+      });
+      setHintStage('suggested');
+    };
+
+    if (assistResult && assistResult.viewerId === viewerId && !assistLoading) {
+      applyHintResult(assistResult);
+      return;
+    }
+
+    if (!assistEvaluatorRef.current) {
+      assistEvaluatorRef.current = createAssistEvaluator();
+    }
+    setAssistLoading(true);
+    const safeView = projectPlayerView(state, viewerId, { revealHidden: false });
+    const includeTrue = (state.aiAssistanceMode ?? 'off') === 'full';
+    void assistEvaluatorRef.current
+      .evaluate({
+        view: safeView,
+        includeTrue,
+        trueState: includeTrue ? state : undefined,
+      })
+      .then((res) => {
+        setAssistLoading(false);
+        if (!res) return;
+        setAssistResult(res);
+        applyHintResult(res);
+      })
+      .catch(() => {
+        setAssistLoading(false);
+      });
+  }, [
+    canRequestHint,
+    viewerId,
+    hintStage,
+    activeHint,
+    assistStateKey,
+    assistResult,
+    assistLoading,
+    handleAction,
+  ]);
+
+  const startMatchEvalMode = useCallback((mode: 'true' | 'perspective') => {
+    const state = gameStateRef.current;
+    if (!state?.matchHistory || !hasTrainedTDWeights(state.variant)) return;
+    const matchKey = `${state.seed}_${state.matchHistory.steps.length}_${state.turnNumber}`;
+    const runnerRef = mode === 'true' ? trueEvalRunnerRef : perspectiveEvalRunnerRef;
+    if (!runnerRef.current) {
+      runnerRef.current = createMatchEvalRunner();
+    }
+    setMatchEvalCache((prev) => {
+      const base = prev.matchKey === matchKey ? prev : { ...EMPTY_EVAL_CACHE, matchKey };
+      return mode === 'true'
+        ? { ...base, truePoints: [], trueStatus: 'running', errorMessage: undefined }
+        : { ...base, perspectivePoints: [], perspectiveStatus: 'running', errorMessage: undefined };
+    });
+
+    runnerRef.current.run(state.matchHistory, mode, {
+      onInit(totalPoints) {
+        setMatchEvalCache((prev) => (prev.matchKey === matchKey ? { ...prev, totalPoints } : prev));
+      },
+      onPoint(_index, point) {
+        setMatchEvalCache((prev) => {
+          if (prev.matchKey !== matchKey) return prev;
+          if (mode === 'true') {
+            return { ...prev, truePoints: [...prev.truePoints, point] };
+          }
+          return { ...prev, perspectivePoints: [...prev.perspectivePoints, point] };
+        });
+      },
+      onDone() {
+        setMatchEvalCache((prev) => {
+          if (prev.matchKey !== matchKey) return prev;
+          return mode === 'true'
+            ? { ...prev, trueStatus: 'done' }
+            : { ...prev, perspectiveStatus: 'done' };
+        });
+      },
+      onError(err) {
+        setMatchEvalCache((prev) => {
+          if (prev.matchKey !== matchKey) return prev;
+          return mode === 'true'
+            ? { ...prev, trueStatus: 'error', errorMessage: err.message }
+            : { ...prev, perspectiveStatus: 'error', errorMessage: err.message };
+        });
+      },
+    });
+  }, []);
 
   const activePopup = popupQueue[0] ?? null;
   const visiblePopup = curtainContext.needsCurtain ? null : activePopup;
@@ -1396,6 +1828,15 @@ function AppContent() {
             onUpdateSettings={handleUpdateSettings}
             onOpenSettings={() => setShowSettingsModal(true)}
             onToggleDebugUnlock={handleToggleDebugUnlock}
+            assistResult={assistResult}
+            assistLoading={assistLoading}
+            activeHintEntry={activeHint?.stateKey === assistStateKey ? activeHint.entry : null}
+            canRequestHint={canRequestHint}
+            hintStage={activeHint?.stateKey === assistStateKey ? hintStage : 'idle'}
+            recommendedAction={
+              activeHint?.stateKey === assistStateKey ? activeHint.recommendedAction : null
+            }
+            onRequestHint={handleRequestHint}
           />
 
           {curtainContext.needsCurtain && (
@@ -1421,6 +1862,7 @@ function AppContent() {
               summary={gameState.victory.summary}
               reason={gameState.victory.reason}
               totalTurns={gameState.turnNumber}
+              variant={gameState.variant}
               is2v2={gameState.variant === '2v2'}
               players={gameState.players.map((p) => ({
                 id: p.id,
@@ -1435,6 +1877,12 @@ function AppContent() {
                 isWinner: gameState.victory!.winnerPlayerIds.includes(p.id),
               }))}
               chronology={gameState.chronologyEvents ?? []}
+              turnSnapshots={gameState.turnSnapshots}
+              hasMatchHistory={Boolean(gameState.matchHistory)}
+              hasTDWeights={hasTrainedTDWeights(gameState.variant)}
+              evalCache={matchEvalCache}
+              onStartTrueEval={() => startMatchEvalMode('true')}
+              onRequestPerspectiveEval={() => startMatchEvalMode('perspective')}
               onInspectBoard={() => setVictoryHiddenForInspect(true)}
               onExportChronicle={() => {
                 const playersSummary = gameState.players.map((p) => ({
@@ -1473,6 +1921,7 @@ function AppContent() {
                 clearUndoHistory();
                 setUndoStack([]);
                 setRedoStack([]);
+                resetMatchEvalCache();
                 handleStartGame({ ...lastConfig, seed: generateRandomSeed() });
               }}
               onReturnTitle={() => {
@@ -1483,6 +1932,9 @@ function AppContent() {
                 setAutoSavedGame(null);
                 setRevealedHumanId(null);
                 resetPopupTracking();
+                resetMatchEvalCache();
+                setActiveHint(null);
+                setAssistResult(null);
                 setVictoryHiddenForInspect(false);
                 setGameState(null);
               }}
@@ -1546,6 +1998,9 @@ function AppContent() {
           }
           setRevealedHumanId(null);
           resetPopupTracking();
+          resetMatchEvalCache();
+          setActiveHint(null);
+          setAssistResult(null);
           setVictoryHiddenForInspect(false);
           setAiPaused(false);
           setGameState(null);
@@ -1554,6 +2009,11 @@ function AppContent() {
         viewerId={viewerId}
         onDebugEndGame={handleDebugEndGame}
         onDebugTakeCard={handleDebugTakeCard}
+        onDebugChangeUndoMode={handleDebugChangeUndoMode}
+        onDebugChangeAiAssistance={handleDebugChangeAiAssistance}
+        onDebugTakeOverPlayer={handleDebugTakeOverPlayer}
+        onDebugSwapPlayer={handleDebugSwapPlayer}
+        onDebugUpdateMatchSeats={handleDebugUpdateMatchSeats}
         onClose={() => setShowSettingsModal(false)}
       />
 
@@ -1592,6 +2052,9 @@ function AppContent() {
             });
             setRevealedHumanId(null);
             resetPopupTracking(loaded);
+            resetMatchEvalCache();
+            setActiveHint(null);
+            setAssistResult(null);
             aiTracesByStateRef.current = new WeakMap();
             setAiTraces([]);
             setVictoryHiddenForInspect(false);

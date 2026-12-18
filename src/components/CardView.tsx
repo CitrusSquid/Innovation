@@ -667,6 +667,7 @@ export const CardTile: React.FC<{
   colorBlindMode?: boolean;
   cardSize?: CardSizeMode;
   textSize?: CardSizeMode;
+  recommendedHighlight?: boolean;
   onClick?: (e?: React.MouseEvent) => void;
   onAction?: () => void;
   onConfirmAction?: (e: React.MouseEvent) => void;
@@ -684,6 +685,7 @@ export const CardTile: React.FC<{
   colorBlindMode = false,
   cardSize = 'small',
   textSize,
+  recommendedHighlight = false,
   onClick,
   onAction,
   onConfirmAction,
@@ -771,6 +773,8 @@ export const CardTile: React.FC<{
             className={`group relative flex flex-col rounded-lg border overflow-hidden text-left transition-all duration-150 select-none touch-manipulation cursor-pointer focus-visible:outline-2 focus-visible:outline-t-highlight ${
               selected || confirmOverlay
                 ? 'ring-2 ring-t-highlight border-t-highlight'
+                : recommendedHighlight
+                ? 'ring-2 ring-[#38BDF8] border-[#38BDF8] shadow-[0_0_12px_rgba(56,189,248,0.45)]'
                 : selectable
                 ? 'border-[#1F1A17]/75 hover:border-t-highlight hover:ring-2 hover:ring-t-highlight/60 hover:shadow-[0_0_12px_color-mix(in_oklab,var(--t-highlight)_28%,transparent)]'
                 : 'border-[#1F1A17]/75 hover:border-t-highlight/80'
@@ -960,6 +964,7 @@ export const ColorStackView: React.FC<{
   textSize?: CardSizeMode;
   highlightBorder?: boolean;
   highlightDouble?: boolean;
+  recommendedHighlight?: boolean;
   onInspectStack: (stack: ColorStack) => void;
   onDogma?: () => void;
   onDogmaHoverChange?: (hovering: boolean) => void;
@@ -977,6 +982,7 @@ export const ColorStackView: React.FC<{
   textSize,
   highlightBorder = false,
   highlightDouble = false,
+  recommendedHighlight = false,
   onInspectStack,
   onDogma,
   onDogmaHoverChange,
@@ -1103,6 +1109,8 @@ export const ColorStackView: React.FC<{
         className={`relative ${compactHeightClass} flex flex-col justify-between rounded-lg border p-[1px] transition-all ${
           confirmOverlay
             ? 'border-t-highlight ring-2 ring-t-highlight bg-t-stack-active'
+            : recommendedHighlight
+            ? 'border-[#38BDF8] ring-2 ring-[#38BDF8] shadow-[0_0_12px_rgba(56,189,248,0.45)] bg-t-surface'
             : highlightDouble
             ? 'border-t-highlight-dim/70 outline outline-1 outline-offset-[1.5px] outline-t-highlight-dim/60 bg-t-surface'
             : highlightBorder
@@ -1320,6 +1328,8 @@ export const ColorStackView: React.FC<{
       } transition-all ${
         confirmOverlay
           ? 'border-t-highlight ring-2 ring-t-highlight bg-t-stack-active'
+          : recommendedHighlight
+          ? 'border-[#38BDF8] ring-2 ring-[#38BDF8] shadow-[0_0_12px_rgba(56,189,248,0.45)] bg-t-surface'
           : highlightDouble
           ? 'border-t-highlight-dim/70 outline outline-1 outline-offset-[1.5px] outline-t-highlight-dim/60 bg-t-surface'
           : highlightBorder

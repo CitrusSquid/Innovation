@@ -39,7 +39,7 @@ import {
   serializeGameState,
   type SaveSlotRecord,
 } from '../engine/storage';
-import type { AppSettings, ShowOpponentMovesMode } from '../engine/settings';
+import type { AppSettings } from '../engine/settings';
 import {
   getTDWeightMetadata,
   importTDWeightBundleJson,
@@ -3314,33 +3314,6 @@ export const AllAISetupModal: React.FC<{
               />
             </span>
           </button>
-
-          {/* Opponent Move Popups (clone of Settings screen) */}
-          <div className="rounded-lg border border-t-border/18 bg-t-table px-3.5 py-2.5 space-y-2">
-            <div className="text-sm font-semibold text-t-text">Opponent Move Popups</div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(
-                [
-                  { value: 'off', label: 'Off' },
-                  { value: 'dogma', label: 'Dogma' },
-                  { value: 'full', label: 'Full' },
-                ] as Array<{ value: ShowOpponentMovesMode; label: string }>
-              ).map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => onUpdateSettings({ showOpponentMoves: opt.value })}
-                  className={`min-h-[36px] rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
-                    settings.showOpponentMoves === opt.value
-                      ? 'bg-t-accent text-t-on-accent border-t-accent'
-                      : 'bg-t-panel text-t-text-muted border-t-border/20 hover:text-t-text'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
 
         <div className="px-5 py-4 border-t border-t-border/15 bg-t-table/70 flex items-center gap-2">

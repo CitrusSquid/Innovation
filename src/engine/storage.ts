@@ -222,6 +222,12 @@ export function deserializeGameState(raw: string): GameState {
   if (!state.undoMode) {
     state.undoMode = 'off';
   }
+  if (
+    state.aiAssistanceMode !== 'on' &&
+    state.aiAssistanceMode !== 'full'
+  ) {
+    state.aiAssistanceMode = 'off';
+  }
   if (typeof state.drawSeq !== 'number') {
     state.drawSeq = 0;
   }
@@ -384,6 +390,7 @@ export function clearUndoHistory(): void {
 
 export interface PersistedMatchSetup {
   undoMode: NonNullable<GameState['undoMode']>;
+  aiAssistanceEnabled?: boolean;
   playerAIBackends: [
     CanonicalAIBackend,
     CanonicalAIBackend,
@@ -427,6 +434,7 @@ export function loadLastMatchSetup(): PersistedMatchSetup | null {
     };
     return {
       undoMode,
+      aiAssistanceEnabled: Boolean(parsed.aiAssistanceEnabled),
       playerAIBackends: [
         normalizeBackend(rawBackends[0]),
         normalizeBackend(rawBackends[1]),
