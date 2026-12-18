@@ -156,7 +156,7 @@ const ChronicleTextWithCards: React.FC<{
                       e.stopPropagation();
                       onSelectCard(def);
                     }}
-                    className="font-semibold underline decoration-dotted underline-offset-2 text-t-highlight hover:text-t-accent cursor-pointer"
+                    className="font-semibold text-t-highlight hover:text-t-accent cursor-pointer"
                     title={`Inspect ${def.name}`}
                   >
                     {part}
@@ -1300,7 +1300,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
               }
               className="min-h-[26px] w-[76px] rounded border border-t-border/20 bg-t-table px-2 py-0.5 font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center shrink-0"
             >
-              {sidebarTab === 'ai' ? 'AI' : 'Chronicle'}
+              {sidebarTab === 'ai' ? 'AI Heur' : 'Chronicle'}
             </button>
           )}
         </div>
@@ -1373,10 +1373,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
             }
           >
             {hintStage === 'idle' ? (
-              <>
-                <span>AI</span>
-                <Lightbulb className="w-3 h-3" />
-              </>
+              <span>AI</span>
             ) : hintStage === 'suggested' ? (
               <span>Move</span>
             ) : (
@@ -2561,6 +2558,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                         </section>
                       )}
 
+                      {!isLandscapeLayout && renderAiAssistanceBar()}
                     </div>
                   )}
                 </>
@@ -2568,13 +2566,6 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
             })()}
 
           </div>
-
-          {/* Mobile Carousel Pane 1: AI Engine Assistance Bar directly above action dock */}
-          {isMobileCarousel && view.aiAssistanceMode !== 'off' && view.phase !== 'gameover' && (
-            <div className="shrink-0 px-1.5 py-1 bg-t-table/95 border-t border-t-border/15">
-              {renderAiAssistanceBar()}
-            </div>
-          )}
 
           {/* Mobile Carousel Pane 1 Footer: Portrait Thumb-Zone Action Dock */}
           {isMobileCarousel && renderPortraitActionDock(false)}
@@ -2816,7 +2807,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                       }
                       className="min-h-[26px] w-[76px] rounded border border-t-border/20 bg-t-table px-2 py-0.5 font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center shrink-0"
                     >
-                      {sidebarTab === 'ai' ? 'AI' : 'Chronicle'}
+                      {sidebarTab === 'ai' ? 'AI Heur' : 'Chronicle'}
                     </button>
                   )}
                 </div>
