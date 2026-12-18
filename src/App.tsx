@@ -15,6 +15,7 @@ import {
 } from './engine/engine';
 import { getCurrentActionLabel } from './engine/keywords';
 import { projectPlayerView } from './engine/playerView';
+import { reconstructUndoHistoryFromMatchHistory } from './engine/replay';
 import { generateRandomSeed } from './engine/rng';
 import {
   computeIsHorizontalView,
@@ -406,7 +407,10 @@ function AppContent() {
   const [hintStage, setHintStage] = useState<'idle' | 'suggested' | 'confirm' | 'executing'>('idle');
   const [matchEvalCache, setMatchEvalCache] = useState<MatchEvalCacheState>(EMPTY_EVAL_CACHE);
   const [debugToast, setDebugToast] = useState<string | null>(null);
+  const [chronicleMode, setChronicleMode] = useState<'full' | 'partial'>('full');
   const debugToastTimerRef = useRef<number | null>(null);
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const pendingAutoSaveRef = useRef<GameState | null>(null);
   const assistEvaluatorRef = useRef<ReturnType<typeof createAssistEvaluator> | null>(null);
   const trueEvalRunnerRef = useRef<ReturnType<typeof createMatchEvalRunner> | null>(null);
   const perspectiveEvalRunnerRef = useRef<ReturnType<typeof createMatchEvalRunner> | null>(null);
@@ -437,7 +441,11 @@ function AppContent() {
         setUndoStack(nextUndo);
         setRedoStack(nextRedo);
       }
-      if (stateForMeta.undoMode && stateForMeta.undoMode !== 'off' && stateForMeta.phase !== 'gameover') {
+      if (
+        stateForMeta.undoMode &&
+        stateForMeta.undoMode !== 'off' &&
+        (stateForMeta.phase !== 'gameover' || stateForMeta.undoMode === 'full')
+      ) {
         if (!sameStacks) {
           saveUndoHistory({
             seed: stateForMeta.seed,
@@ -468,8 +476,54 @@ function AppContent() {
     return () => window.removeEventListener('resize', syncLayout);
   }, [settings.layoutMode]);
 
+  const cancelPendingAutoSave = useCallback(() => {
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    pendingAutoSaveRef.current = null;
+  }, []);
+
+  const flushPendingAutoSave = useCallback(() => {
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    const pending = pendingAutoSaveRef.current;
+    if (pending) {
+      pendingAutoSaveRef.current = null;
+      saveAutoMatch(pending);
+    }
+  }, []);
+
+  const scheduleAutoMatchSave = useCallback((state: GameState) => {
+    pendingAutoSaveRef.current = state;
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+    }
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      const latest = pendingAutoSaveRef.current;
+      pendingAutoSaveRef.current = null;
+      if (latest) {
+        saveAutoMatch(latest);
+      }
+    }, 400);
+  }, []);
+
+  const clearAutoMatchAndPending = useCallback(() => {
+    cancelPendingAutoSave();
+    clearAutoMatch();
+  }, [cancelPendingAutoSave]);
+
   useEffect(() => {
+    const onUnload = () => flushPendingAutoSave();
+    window.addEventListener('pagehide', onUnload);
+    window.addEventListener('beforeunload', onUnload);
     return () => {
+      window.removeEventListener('pagehide', onUnload);
+      window.removeEventListener('beforeunload', onUnload);
+      flushPendingAutoSave();
       if (debugToastTimerRef.current !== null) {
         window.clearTimeout(debugToastTimerRef.current);
       }
@@ -477,7 +531,7 @@ function AppContent() {
       trueEvalRunnerRef.current?.cancel();
       perspectiveEvalRunnerRef.current?.cancel();
     };
-  }, []);
+  }, [flushPendingAutoSave]);
 
   const resetMatchEvalCache = useCallback(() => {
     trueEvalRunnerRef.current?.cancel();
@@ -495,11 +549,13 @@ function AppContent() {
   }, []);
 
   const dismissActivePopup = useCallback(() => {
-    if (popupQueue.length <= 1) {
-      setLivePreHandoffViewerId(null);
-    }
-    setPopupQueue((prev) => prev.slice(1));
-  }, [popupQueue.length]);
+    setPopupQueue((prev) => {
+      if (prev.length <= 1) {
+        setLivePreHandoffViewerId(null);
+      }
+      return prev.slice(1);
+    });
+  }, []);
 
   const resetPopupTracking = useCallback((seedState?: GameState | null) => {
     setPopupQueue([]);
@@ -561,6 +617,17 @@ function AppContent() {
     [aiAutoMode, persistUndoHistory]
   );
 
+  const showStatusToast = useCallback((message: string) => {
+    setDebugToast(message);
+    if (debugToastTimerRef.current !== null) {
+      window.clearTimeout(debugToastTimerRef.current);
+    }
+    debugToastTimerRef.current = window.setTimeout(() => {
+      debugToastTimerRef.current = null;
+      setDebugToast(null);
+    }, 3200);
+  }, []);
+
   const handleToggleDebugUnlock = useCallback(() => {
     const nextUnlocked = !settings.debugUnlocked;
     handleUpdateSettings(
@@ -573,15 +640,8 @@ function AppContent() {
             debugShowAiDecisions: false,
           }
     );
-    setDebugToast(nextUnlocked ? 'Debug options unlocked' : 'Debug options hidden');
-    if (debugToastTimerRef.current !== null) {
-      window.clearTimeout(debugToastTimerRef.current);
-    }
-    debugToastTimerRef.current = window.setTimeout(() => {
-      debugToastTimerRef.current = null;
-      setDebugToast(null);
-    }, 3200);
-  }, [settings.debugUnlocked, handleUpdateSettings]);
+    showStatusToast(nextUnlocked ? 'Debug options unlocked' : 'Debug options hidden');
+  }, [settings.debugUnlocked, handleUpdateSettings, showStatusToast]);
 
   // Sync document.body.dataset.state for shell parity & verification
   useEffect(() => {
@@ -594,13 +654,13 @@ function AppContent() {
     }
   }, [gameState]);
 
-  // Auto-save whenever gameState updates
+  // Auto-save (debounced) whenever gameState updates
   useEffect(() => {
     if (gameState) {
-      saveAutoMatch(gameState);
+      scheduleAutoMatchSave(gameState);
       setAutoSavedGame(gameState);
     }
-  }, [gameState]);
+  }, [gameState, scheduleAutoMatchSave]);
 
   // Determine whose turn / prompt needs resolution
   const activeActorId = useMemo(() => {
@@ -999,71 +1059,78 @@ function AppContent() {
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void (async () => {
-        const promptPlayerId = gameState.pendingPrompts[0]?.playerId;
-        const actorId = promptPlayerId ?? gameState.players[gameState.currentPlayerIndex]?.id;
-        const actor = gameState.players.find((p) => p.id === actorId);
-        if (!actor || !actor.isAI) return;
+        try {
+          const promptPlayerId = gameState.pendingPrompts[0]?.playerId;
+          const actorId = promptPlayerId ?? gameState.players[gameState.currentPlayerIndex]?.id;
+          const actor = gameState.players.find((p) => p.id === actorId);
+          if (!actor || !actor.isAI) return;
 
-        const safeView = projectPlayerView(gameState, actor.id);
-        const debugAiOn = settings.debugUnlocked && settings.debugShowAiDecisions;
-        const isTDSeat = isTDBackend(actor.aiBackend);
-        const trace: AIDecisionTrace | undefined =
-          debugAiOn || isTDSeat
-            ? {
-                id: '',
-                turn: gameState.turnNumber,
-                actorId: actor.id,
-                actorName: actor.name,
-                actionLabel: '',
-                situationSummary: '',
-                chosenLabel: '',
-                candidates: [],
-              }
-            : undefined;
+          const safeView = projectPlayerView(gameState, actor.id);
+          const debugAiOn = settings.debugUnlocked && settings.debugShowAiDecisions;
+          const isTDSeat = isTDBackend(actor.aiBackend);
+          const trace: AIDecisionTrace | undefined =
+            debugAiOn || isTDSeat
+              ? {
+                  id: '',
+                  turn: gameState.turnNumber,
+                  actorId: actor.id,
+                  actorName: actor.name,
+                  actionLabel: '',
+                  situationSummary: '',
+                  chosenLabel: '',
+                  candidates: [],
+                }
+              : undefined;
 
-        const aiAction = await chooseActionForBackendAsync(safeView, actor.aiBackend, trace);
-        if (cancelled) return;
-        let nextState = applyAction(gameState, aiAction);
-        if (trace && trace.tdWinProb !== undefined && trace.tdWinDelta !== undefined) {
-          const newStartIdx = gameState.log.length;
-          const targetOffset = nextState.log
-            .slice(newStartIdx)
-            .findIndex((e) => e.actorId === actor.id && !e.parentLogId);
-          const targetIdx =
-            targetOffset >= 0 ? newStartIdx + targetOffset : nextState.log.length - 1;
-          if (targetIdx >= newStartIdx && nextState.log[targetIdx]) {
-            const patchedLog = nextState.log.slice();
-            patchedLog[targetIdx] = {
-              ...patchedLog[targetIdx],
-              tdEval: { winProb: trace.tdWinProb, delta: trace.tdWinDelta },
-            };
-            nextState = { ...nextState, log: patchedLog };
+          const aiAction = await chooseActionForBackendAsync(safeView, actor.aiBackend, trace);
+          if (cancelled) return;
+          let nextState = applyAction(gameState, aiAction);
+          if (trace && trace.tdWinProb !== undefined && trace.tdWinDelta !== undefined) {
+            const newStartIdx = gameState.log.length;
+            const targetOffset = nextState.log
+              .slice(newStartIdx)
+              .findIndex((e) => e.actorId === actor.id && !e.parentLogId);
+            const targetIdx =
+              targetOffset >= 0 ? newStartIdx + targetOffset : nextState.log.length - 1;
+            if (targetIdx >= newStartIdx && nextState.log[targetIdx]) {
+              const patchedLog = nextState.log.slice();
+              patchedLog[targetIdx] = {
+                ...patchedLog[targetIdx],
+                tdEval: { winProb: trace.tdWinProb, delta: trace.tdWinDelta },
+              };
+              nextState = { ...nextState, log: patchedLog };
+            }
+          }
+
+          const nextTraces =
+            debugAiOn && trace ? [...aiTracesRef.current.slice(-49), trace] : aiTracesRef.current;
+          aiTracesByStateRef.current.set(nextState, nextTraces);
+          if (debugAiOn && trace) {
+            setAiTraces(nextTraces);
+          }
+
+          deliverActionPopups(gameState, nextState, actor.id, aiAction);
+
+          const mode = gameState.undoMode ?? 'off';
+          if (mode === 'fair') {
+            persistUndoHistory(nextState, [], []);
+          } else if (mode === 'full') {
+            if (isAllAI) {
+              persistUndoHistory(nextState, [...undoStackRef.current.slice(-49), gameState], []);
+            } else {
+              persistUndoHistory(nextState, undoStackRef.current, []);
+            }
+          }
+
+          setAutoSavedGame(nextState);
+          setGameState(nextState);
+        } catch (err) {
+          console.error('AI turn failed:', err);
+          if (!cancelled) {
+            setAiPaused(true);
+            showStatusToast('AI move failed — AI paused');
           }
         }
-
-        const nextTraces =
-          debugAiOn && trace ? [...aiTracesRef.current.slice(-49), trace] : aiTracesRef.current;
-        aiTracesByStateRef.current.set(nextState, nextTraces);
-        if (debugAiOn && trace) {
-          setAiTraces(nextTraces);
-        }
-
-        deliverActionPopups(gameState, nextState, actor.id, aiAction);
-
-        const mode = gameState.undoMode ?? 'off';
-        if (mode === 'fair') {
-          persistUndoHistory(nextState, [], []);
-        } else if (mode === 'full') {
-          if (isAllAI) {
-            persistUndoHistory(nextState, [...undoStackRef.current.slice(-49), gameState], []);
-          } else {
-            persistUndoHistory(nextState, undoStackRef.current, []);
-          }
-        }
-
-        saveAutoMatch(nextState);
-        setAutoSavedGame(nextState);
-        setGameState(nextState);
       })();
     }, 420);
 
@@ -1084,6 +1151,7 @@ function AppContent() {
     showSaveModal,
     settings.debugUnlocked,
     settings.debugShowAiDecisions,
+    showStatusToast,
   ]);
 
   const launchGame = useCallback(
@@ -1108,9 +1176,9 @@ function AppContent() {
       setAiTraces([]);
       setAiPaused(false);
       setVictoryHiddenForInspect(false);
+      setChronicleMode('full');
       persistUndoHistory(fresh, [], []);
       setHistoryRevision((r) => r + 1);
-      saveAutoMatch(fresh);
       setAutoSavedGame(fresh);
       setGameState(fresh);
     },
@@ -1158,6 +1226,7 @@ function AppContent() {
       setAiTraces([]);
       setVictoryHiddenForInspect(false);
       setAiPaused(false);
+      setChronicleMode('full');
       const manual = isMultiHumanState(saved) || !settings.autoEndTurn;
       const savedAllAI = saved.players.every((p) => p.isAI);
       const next = setManualEndTurn(saved, manual, savedAllAI && !aiAutoMode && manual);
@@ -1165,12 +1234,13 @@ function AppContent() {
         savedUndoMode === 'fair' &&
         (next.phase !== 'playing' || Boolean(next.players[next.currentPlayerIndex]?.isAI));
       const restored =
-        savedUndoMode !== 'off' && next.phase !== 'gameover' && !isFairOnOpponentTurn
+        savedUndoMode !== 'off' &&
+        (next.phase !== 'gameover' || savedUndoMode === 'full') &&
+        !isFairOnOpponentTurn
           ? loadUndoHistory(next.seed, savedUndoMode)
           : null;
       persistUndoHistory(next, restored?.undoStack ?? [], restored?.redoStack ?? []);
       setHistoryRevision((r) => r + 1);
-      saveAutoMatch(next);
       setAutoSavedGame(next);
       setGameState(next);
     }
@@ -1185,7 +1255,8 @@ function AppContent() {
         aiTracesByStateRef.current.set(next, aiTracesRef.current);
         const mode = prev.undoMode ?? 'off';
         const isPromptResolution =
-          action.type === 'answer_prompt' || prev.pendingPrompts.length > 0;
+          action.type !== 'setup_meld' &&
+          (action.type === 'answer_prompt' || prev.pendingPrompts.length > 0);
         if (mode === 'fair') {
           if (shouldInvalidateFairUndo(prev, next, action)) {
             persistUndoHistory(next, [], []);
@@ -1233,7 +1304,16 @@ function AppContent() {
       const targetAllAI = targetState.players.every((p) => p.isAI);
       const targetMultiHuman = isMultiHumanState(targetState);
       const manual = targetMultiHuman || !settings.autoEndTurn;
-      const synced = setManualEndTurn(targetState, manual, targetAllAI && !aiAutoMode && manual);
+      let synced = setManualEndTurn(targetState, manual, targetAllAI && !aiAutoMode && manual);
+      if (currentState.undoMode && synced.undoMode !== currentState.undoMode) {
+        synced = setGameUndoMode(synced, currentState.undoMode);
+      }
+      if (
+        currentState.aiAssistanceMode &&
+        (synced.aiAssistanceMode ?? 'off') !== currentState.aiAssistanceMode
+      ) {
+        synced = setGameAiAssistanceMode(synced, currentState.aiAssistanceMode);
+      }
 
       const currentActorId = getActiveActorId(currentState);
       const nextActorId = getActiveActorId(synced);
@@ -1265,7 +1345,6 @@ function AppContent() {
         setAiPaused(true);
       }
       persistUndoHistory(synced, nextUndo, nextRedo);
-      saveAutoMatch(synced);
       setAutoSavedGame(synced);
       setGameState(synced);
       setHistoryRevision((r) => r + 1);
@@ -1291,7 +1370,11 @@ function AppContent() {
       return;
     }
     let targetIdx = stack.length - 1;
-    while (targetIdx > 0 && stack[targetIdx].pendingPrompts.length > 0) {
+    while (
+      targetIdx > 0 &&
+      stack[targetIdx].pendingPrompts.length > 0 &&
+      stack[targetIdx].pendingPrompts[0]?.kind !== 'setup_meld'
+    ) {
       targetIdx--;
     }
     const target = stack[targetIdx];
@@ -1363,6 +1446,14 @@ function AppContent() {
       !deferCurtainForLivePopups
   );
 
+  const canViewFullChronicle = Boolean(
+    gameState &&
+      (isAllAI ||
+        gameState.phase === 'gameover' ||
+        (settings.debugUnlocked && settings.debugShowFullChronicle))
+  );
+  const effectiveShowFullChronicle = canViewFullChronicle && chronicleMode === 'full';
+
   const playerView = useMemo(() => {
     if (!gameState || !viewerId) return null;
     return projectPlayerView(gameState, viewerId, {
@@ -1370,9 +1461,7 @@ function AppContent() {
         isAllAI ||
         gameState.phase === 'gameover' ||
         (settings.debugUnlocked && settings.debugRevealHidden),
-      showFullChronicle:
-        gameState.phase === 'gameover' ||
-        (settings.debugUnlocked && settings.debugShowFullChronicle),
+      showFullChronicle: effectiveShowFullChronicle,
       showAiDecisions: settings.debugUnlocked && settings.debugShowAiDecisions,
       maskViewerSecrets,
     });
@@ -1383,9 +1472,26 @@ function AppContent() {
     maskViewerSecrets,
     settings.debugUnlocked,
     settings.debugRevealHidden,
-    settings.debugShowFullChronicle,
+    effectiveShowFullChronicle,
     settings.debugShowAiDecisions,
   ]);
+
+  const victoryPlayers = useMemo(() => {
+    if (!gameState?.victory) return [];
+    const victory = gameState.victory;
+    return gameState.players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      teamId: p.teamId,
+      score: victory.finalScores[p.id] ?? 0,
+      achievements: victory.finalAchievements[p.id] ?? 0,
+      highestTopAge: Math.max(
+        gameState.highestAgeReachedByPlayer?.[p.id] ?? 1,
+        getHighestTopCardAge(p.board)
+      ),
+      isWinner: victory.winnerPlayerIds.includes(p.id),
+    }));
+  }, [gameState]);
 
   const handleDebugEndGame = useCallback(
     (outcome: 'win' | 'lose') => {
@@ -1398,7 +1504,6 @@ function AppContent() {
       } else {
         persistUndoHistory(next, [], []);
       }
-      saveAutoMatch(next);
       setAutoSavedGame(next);
       setGameState(next);
     },
@@ -1416,7 +1521,6 @@ function AppContent() {
       } else {
         persistUndoHistory(next, [], []);
       }
-      saveAutoMatch(next);
       setAutoSavedGame(next);
       setGameState(next);
     },
@@ -1436,12 +1540,20 @@ function AppContent() {
         if (next.phase !== 'playing' || curP?.isAI) {
           persistUndoHistory(next, [], []);
         } else {
-          persistUndoHistory(next, undoStackRef.current, redoStackRef.current);
+          const stack =
+            undoStackRef.current.length > 0
+              ? undoStackRef.current
+              : reconstructUndoHistoryFromMatchHistory(next, 'fair');
+          persistUndoHistory(next, stack, redoStackRef.current);
         }
       } else {
-        persistUndoHistory(next, undoStackRef.current, redoStackRef.current);
+        const reconstructed = reconstructUndoHistoryFromMatchHistory(next, 'full');
+        const stack =
+          reconstructed.length >= undoStackRef.current.length
+            ? reconstructed
+            : undoStackRef.current;
+        persistUndoHistory(next, stack, redoStackRef.current);
       }
-      saveAutoMatch(next);
       setAutoSavedGame(next);
       setGameState(next);
     },
@@ -1481,8 +1593,11 @@ function AppContent() {
       resetPopupTracking(next);
       setActiveHint(null);
       setHintStage('idle');
-      persistUndoHistory(next, [], []);
-      saveAutoMatch(next);
+      if ((next.undoMode ?? 'off') === 'full') {
+        persistUndoHistory(next, [...undoStackRef.current.slice(-49), prev], []);
+      } else {
+        persistUndoHistory(next, [], []);
+      }
       setAutoSavedGame(next);
       setGameState(next);
     },
@@ -1505,8 +1620,11 @@ function AppContent() {
       resetPopupTracking(next);
       setActiveHint(null);
       setHintStage('idle');
-      persistUndoHistory(next, [], []);
-      saveAutoMatch(next);
+      if ((next.undoMode ?? 'off') === 'full') {
+        persistUndoHistory(next, [...undoStackRef.current.slice(-49), prev], []);
+      } else {
+        persistUndoHistory(next, [], []);
+      }
       setAutoSavedGame(next);
       setGameState(next);
     },
@@ -1541,8 +1659,11 @@ function AppContent() {
       resetPopupTracking(next);
       setActiveHint(null);
       setHintStage('idle');
-      persistUndoHistory(next, [], []);
-      saveAutoMatch(next);
+      if ((next.undoMode ?? 'off') === 'full') {
+        persistUndoHistory(next, [...undoStackRef.current.slice(-49), prev], []);
+      } else {
+        persistUndoHistory(next, [], []);
+      }
       setAutoSavedGame(next);
       setGameState(next);
     },
@@ -1554,6 +1675,8 @@ function AppContent() {
     if (!gameState || !viewerId) return '';
     return `${gameState.seed}_${gameState.turnNumber}_${gameState.currentPlayerIndex}_${gameState.actionsRemaining}_${gameState.pendingPrompts[0]?.id ?? 'none'}_${gameState.log.length}_${viewerId}_${assistMode}`;
   }, [gameState, viewerId, assistMode]);
+  const assistStateKeyRef = useRef(assistStateKey);
+  assistStateKeyRef.current = assistStateKey;
 
   useEffect(() => {
     setActiveHint(null);
@@ -1652,11 +1775,10 @@ function AppContent() {
     const viewerPlayer = state.players.find((p) => p.id === viewerId);
     if (!viewerPlayer) return;
 
+    const reqKey = assistStateKey;
     const applyHintResult = (res: LiveAssistResult) => {
       const liveState = gameStateRef.current;
-      if (!liveState) return;
-      const currentKey = `${liveState.seed}_${liveState.turnNumber}_${liveState.currentPlayerIndex}_${liveState.actionsRemaining}_${liveState.pendingPrompts[0]?.id ?? 'none'}_${liveState.log.length}_${viewerId}_${liveState.aiAssistanceMode ?? 'off'}`;
-      if (assistStateKey !== currentKey) {
+      if (!liveState || assistStateKeyRef.current !== reqKey) {
         return;
       }
       const moves = res.topMoves.slice(0, 3);
@@ -1672,9 +1794,9 @@ function AppContent() {
           : `Win estimate: ${res.playerWinProb.toFixed(2)}`;
 
       setActiveHint({
-        stateKey: assistStateKey,
+        stateKey: reqKey,
         entry: {
-          id: `hint_${assistStateKey}`,
+          id: `hint_${reqKey}`,
           turn: liveState.turnNumber,
           actorId: viewerId,
           actorName: viewerPlayer.name,
@@ -1784,7 +1906,7 @@ function AppContent() {
           onStartGame={handleStartGame}
           onResumeAutoSave={handleResumeAutoSave}
           onDeleteAutoSave={() => {
-            clearAutoMatch();
+            clearAutoMatchAndPending();
             clearUndoHistory();
             setUndoStack([]);
             setRedoStack([]);
@@ -1822,6 +1944,11 @@ function AppContent() {
             historyRevision={historyRevision}
             onUndo={handleUndo}
             onRedo={handleRedo}
+            canToggleChronicleMode={canViewFullChronicle}
+            chronicleMode={chronicleMode}
+            onToggleChronicleMode={() =>
+              setChronicleMode((prev) => (prev === 'full' ? 'partial' : 'full'))
+            }
             onToggleAiPause={() => setAiPaused((p) => !p)}
             onReopenVictory={() => setVictoryHiddenForInspect(false)}
             onAction={handleAction}
@@ -1864,18 +1991,7 @@ function AppContent() {
               totalTurns={gameState.turnNumber}
               variant={gameState.variant}
               is2v2={gameState.variant === '2v2'}
-              players={gameState.players.map((p) => ({
-                id: p.id,
-                name: p.name,
-                teamId: p.teamId,
-                score: gameState.victory!.finalScores[p.id] ?? 0,
-                achievements: gameState.victory!.finalAchievements[p.id] ?? 0,
-                highestTopAge: Math.max(
-                  gameState.highestAgeReachedByPlayer?.[p.id] ?? 1,
-                  getHighestTopCardAge(p.board)
-                ),
-                isWinner: gameState.victory!.winnerPlayerIds.includes(p.id),
-              }))}
+              players={victoryPlayers}
               chronology={gameState.chronologyEvents ?? []}
               turnSnapshots={gameState.turnSnapshots}
               hasMatchHistory={Boolean(gameState.matchHistory)}
@@ -1885,29 +2001,17 @@ function AppContent() {
               onRequestPerspectiveEval={() => startMatchEvalMode('perspective')}
               onInspectBoard={() => setVictoryHiddenForInspect(true)}
               onExportChronicle={() => {
-                const playersSummary = gameState.players.map((p) => ({
-                  id: p.id,
-                  name: p.name,
-                  teamId: p.teamId,
-                  score: gameState.victory!.finalScores[p.id] ?? 0,
-                  achievements: gameState.victory!.finalAchievements[p.id] ?? 0,
-                  highestTopAge: Math.max(
-                    gameState.highestAgeReachedByPlayer?.[p.id] ?? 1,
-                    getHighestTopCardAge(p.board)
-                  ),
-                  isWinner: gameState.victory!.winnerPlayerIds.includes(p.id),
-                }));
                 const text = formatMatchChronicleText({
                   summary: gameState.victory!.summary,
                   reason: gameState.victory!.reason,
                   totalTurns: gameState.turnNumber,
                   variant: gameState.variant,
                   seed: gameState.seed,
-                  players: playersSummary,
+                  players: victoryPlayers,
                   chronology: gameState.chronologyEvents ?? [],
                   log: gameState.log,
                   iconNamesMode: settings.iconNamesMode,
-                  useFullChronicle: true,
+                  useFullChronicle: effectiveShowFullChronicle,
                 });
                 const stamp = new Date().toISOString().slice(0, 10);
                 downloadTextFile(
@@ -1917,7 +2021,7 @@ function AppContent() {
                 );
               }}
               onPlayAgain={() => {
-                clearAutoMatch();
+                clearAutoMatchAndPending();
                 clearUndoHistory();
                 setUndoStack([]);
                 setRedoStack([]);
@@ -1925,7 +2029,7 @@ function AppContent() {
                 handleStartGame({ ...lastConfig, seed: generateRandomSeed() });
               }}
               onReturnTitle={() => {
-                clearAutoMatch();
+                clearAutoMatchAndPending();
                 clearUndoHistory();
                 setUndoStack([]);
                 setRedoStack([]);
@@ -1993,6 +2097,7 @@ function AppContent() {
         onOpenSaves={() => setShowSaveModal(true)}
         onSaveAndExitToMenu={() => {
           if (gameState) {
+            cancelPendingAutoSave();
             saveAutoMatch(gameState);
             setAutoSavedGame(gameState);
           }
@@ -2041,6 +2146,13 @@ function AppContent() {
       {showSaveModal && (
         <SaveLoadModal
           currentState={gameState}
+          onDeleteAutoSave={() => {
+            cancelPendingAutoSave();
+            clearUndoHistory();
+            setUndoStack([]);
+            setRedoStack([]);
+            setAutoSavedGame(null);
+          }}
           onLoadState={(loaded) => {
             setLastConfig({
               variant: loaded.variant,
@@ -2059,6 +2171,7 @@ function AppContent() {
             setAiTraces([]);
             setVictoryHiddenForInspect(false);
             setAiPaused(false);
+            setChronicleMode('full');
             const manual = isMultiHumanState(loaded) || !settings.autoEndTurn;
             const loadedAllAI = loaded.players.every((p) => p.isAI);
             const next = setManualEndTurn(loaded, manual, loadedAllAI && !aiAutoMode && manual);

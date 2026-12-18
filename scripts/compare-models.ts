@@ -1,13 +1,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
 import {
   hydrateTDModel,
   serializeTDModel,
   validateTDModelBundle,
+  type TDFunnelModel,
   type TDVariantWeights,
 } from '../src/engine/tdNetwork';
+import { getSymmetricChallengerSeats } from '../src/engine/tdTrainer';
 import {
   formatVictoryDetailLabel,
   runHeadlessBenchmarkMatch,
@@ -21,6 +22,8 @@ import {
 } from '../src/engine/tdWeights';
 import type { GameVariant } from '../src/engine/types';
 import type { BenchWorkerResponse, BenchWorkerTask } from './bench-worker';
+import { mergeReasons, parsePositiveInt } from './lib/cliUtils';
+import { ScriptWorkerPool } from './lib/workerPool';
 
 export interface ContestantSpec {
   id: string;
@@ -110,47 +113,6 @@ function loadWeightsForContestant(
   return undefined;
 }
 
-class CompareWorkerPool {
-  private workers: Worker[] = [];
-  private nextId = 1;
-  private inflight = new Map<
-    number,
-    { resolve: (r: BenchWorkerResponse) => void; reject: (err: unknown) => void }
-  >();
-
-  constructor(size: number) {
-    const workerUrl = new URL('./bench-worker.ts', import.meta.url);
-    const execArgv = process.execArgv.filter((a) => !a.startsWith('--eval'));
-    for (let i = 0; i < size; i++) {
-      const w = new Worker(workerUrl, { execArgv });
-      w.on('message', (msg: BenchWorkerResponse) => {
-        const cb = this.inflight.get(msg.id);
-        if (cb) {
-          this.inflight.delete(msg.id);
-          cb.resolve(msg);
-        }
-      });
-      w.on('error', (err) => {
-        for (const cb of this.inflight.values()) cb.reject(err);
-        this.inflight.clear();
-      });
-      this.workers.push(w);
-    }
-  }
-
-  run(workerIndex: number, req: Omit<BenchWorkerTask, 'id'>): Promise<BenchWorkerResponse> {
-    const id = this.nextId++;
-    return new Promise((resolve, reject) => {
-      this.inflight.set(id, { resolve, reject });
-      this.workers[workerIndex % this.workers.length].postMessage({ ...req, id });
-    });
-  }
-
-  async close(): Promise<void> {
-    await Promise.all(this.workers.map((w) => w.terminate()));
-  }
-}
-
 interface ScheduledMatch {
   matchIndex: number;
   seed: number;
@@ -173,10 +135,11 @@ function buildSchedule(
   const wA = weightsMap.get(cA.id);
   const wB = weightsMap.get(cB.id);
   const wC = cC ? weightsMap.get(cC.id) : undefined;
+  const twoWay1v1v1 = variant === '1v1v1' && (!cC || cC.id === cB.id);
 
   for (let idx = 0; idx < games; idx++) {
     const pairIdx = Math.floor(idx / 2);
-    const pairSeed = seedBase + pairIdx * 131 + (variant === '1v1v1' ? idx % 3 : 0);
+    const pairSeed = seedBase + pairIdx * 131;
 
     if (variant === '1v1') {
       const aFirst = idx % 2 === 0;
@@ -197,6 +160,18 @@ function buildSchedule(
       out.push({
         matchIndex: idx + 1,
         seed: pairSeed,
+        playerNames: order.map((c, s) => `${c.label} [S${s + 1}]`),
+        playerAIBackends: order.map((c) => c.backend),
+        seatContestantIds: order.map((c) => c.id),
+        modelWeightsBySeat: wOrder,
+      });
+    } else if (twoWay1v1v1) {
+      const { seed: blockSeed, challengerIds } = getSymmetricChallengerSeats('1v1v1', idx, seedBase);
+      const order = ['p1', 'p2', 'p3'].map((pid) => (challengerIds.has(pid) ? cA : cB));
+      const wOrder = ['p1', 'p2', 'p3'].map((pid) => (challengerIds.has(pid) ? wA : wB));
+      out.push({
+        matchIndex: idx + 1,
+        seed: blockSeed,
         playerNames: order.map((c, s) => `${c.label} [S${s + 1}]`),
         playerAIBackends: order.map((c) => c.backend),
         seatContestantIds: order.map((c) => c.id),
@@ -224,7 +199,7 @@ function buildSchedule(
 }
 
 async function runPairwise(
-  pool: CompareWorkerPool | null,
+  pool: ScriptWorkerPool<BenchWorkerTask, BenchWorkerResponse> | null,
   workers: number,
   variant: GameVariant,
   games: number,
@@ -237,11 +212,13 @@ async function runPairwise(
 ): Promise<MatchupComparisonResult> {
   const scheduled = buildSchedule(variant, games, seedBase, cA, cB, cC, weightsMap);
   const byMatchIdx = new Map(scheduled.map((s) => [s.matchIndex, s]));
+  const seatCount = variant === '1v1v1' ? 3 : variant === '2v2' ? 4 : 2;
 
   let winsA = 0;
   let winsB = 0;
   let winsC = 0;
   let draws = 0;
+  let drawCreditA = 0;
   let totalTurns = 0;
   let completed = 0;
   const reasons: Record<string, number> = {};
@@ -262,6 +239,8 @@ async function runPairwise(
 
     if (winnerTeamIds.size === 0) {
       draws += 1;
+      const aSeatCount = sched.seatContestantIds.filter((id) => id === cA.id).length;
+      drawCreditA += aSeatCount / seatCount;
     } else if (winnerTeamIds.has(cA.id)) {
       winsA += 1;
     } else if (winnerTeamIds.has(cB.id)) {
@@ -302,6 +281,15 @@ async function runPairwise(
       })
     );
   } else {
+    const singleCache = new WeakMap<TDVariantWeights, TDFunnelModel>();
+    const getHydrated = (w: TDVariantWeights): TDFunnelModel => {
+      let m = singleCache.get(w);
+      if (!m) {
+        m = hydrateTDModel(w);
+        singleCache.set(w, m);
+      }
+      return m;
+    };
     for (const m of scheduled) {
       const res = runHeadlessBenchmarkMatch({
         matchIndex: m.matchIndex,
@@ -310,14 +298,14 @@ async function runPairwise(
         playerAIBackends: m.playerAIBackends,
         seed: m.seed,
         modelOverridesBySeat: m.modelWeightsBySeat.map((w) =>
-          w ? hydrateTDModel(w) : undefined
+          w ? getHydrated(w) : undefined
         ),
       });
       recordResult(res);
     }
   }
 
-  const p = (winsA + 0.5 * draws) / Math.max(1, games);
+  const p = (winsA + drawCreditA) / Math.max(1, games);
   const ci95 = 1.96 * Math.sqrt(Math.max(0, (p * (1 - p)) / Math.max(1, games)));
 
   return {
@@ -338,12 +326,6 @@ async function runPairwise(
   };
 }
 
-function mergeReasons(target: Record<string, number>, src: Record<string, number>) {
-  for (const [k, v] of Object.entries(src)) {
-    target[k] = (target[k] ?? 0) + v;
-  }
-}
-
 async function main() {
   const argv = process.argv.slice(2);
   const cfgIdx = argv.indexOf('--config');
@@ -354,8 +336,13 @@ async function main() {
   const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as CompareJobConfig;
 
   const variant = cfg.variant;
-  const games = Math.max(1, Math.floor(cfg.games));
-  const workers = Math.max(1, Math.floor(cfg.workers || Math.min(8, Math.max(1, os.cpus().length - 1))));
+  const games = parsePositiveInt(String(cfg.games), 40, '--games');
+  const defaultWorkers = Math.min(8, Math.max(1, os.cpus().length - 1));
+  const workers = parsePositiveInt(
+    cfg.workers ? String(cfg.workers) : undefined,
+    defaultWorkers,
+    '--workers'
+  );
   const seed = Number.isFinite(cfg.seed) ? Math.floor(cfg.seed) : 202611;
 
   if (cfg.contestants.length < 2) {
@@ -398,7 +385,13 @@ async function main() {
     process.stdout.write(`__COMPARE_JSON__${JSON.stringify({ type, payload })}\n`);
   };
 
-  const pool = workers > 1 ? new CompareWorkerPool(workers) : null;
+  const pool =
+    workers > 1
+      ? new ScriptWorkerPool<BenchWorkerTask, BenchWorkerResponse>(
+          new URL('./bench-worker.ts', import.meta.url),
+          workers
+        )
+      : null;
   const matchups: MatchupComparisonResult[] = [];
   const overallReasons: Record<string, number> = {};
   const matrixMap = new Map<string, number>();

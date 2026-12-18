@@ -150,7 +150,8 @@
           "isDemand": false,
           "text": "Self-execute any top card other than Self Service on your board."
         }
-      ]
+      ],
+      "rulesNote": "RAW intended: 0 achievements >= 2 * 0 wins when all opponents also have 0 achievements."
     },
     {
       "id": "B102",

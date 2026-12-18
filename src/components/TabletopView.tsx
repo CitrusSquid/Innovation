@@ -76,6 +76,9 @@ interface TabletopViewProps {
   canUndo?: boolean;
   canRedo?: boolean;
   historyRevision?: number;
+  canToggleChronicleMode?: boolean;
+  chronicleMode?: 'full' | 'partial';
+  onToggleChronicleMode?: () => void;
   onUndo?: () => void;
   onRedo?: () => void;
   onToggleAiPause?: () => void;
@@ -376,24 +379,37 @@ const AIDecisionTraceList: React.FC<{
   );
 };
 
-function getIconLeaderColorClass(
-  view: PlayerView,
-  playerId: string,
-  icon: FunctionalIcon
-): string {
-  const activePlayers = view.players.filter((p) => !p.eliminated);
-  let maxVal = 0;
-  for (const p of activePlayers) {
-    const val = p.visibleIcons[icon];
-    if (val > maxVal) maxVal = val;
+function computeIconLeaderClassesByPlayer(
+  players: ReadonlyArray<PublicPlayerView>
+): Map<string, Partial<Record<FunctionalIcon, string>>> {
+  const activePlayers = players.filter((p) => !p.eliminated);
+  const result = new Map<string, Partial<Record<FunctionalIcon, string>>>();
+  for (const p of players) {
+    result.set(p.id, {});
   }
-  if (maxVal === 0) return 'text-t-text';
-  const countAtMax = activePlayers.filter((p) => p.visibleIcons[icon] === maxVal).length;
-  const mine = activePlayers.find((p) => p.id === playerId)?.visibleIcons[icon] ?? 0;
-  if (mine === maxVal) {
-    return countAtMax === 1 ? 'text-[#f6c945] font-bold' : 'text-[#c88a1e] font-semibold';
+
+  for (const icon of ALL_FUNCTIONAL_ICONS) {
+    let maxVal = 0;
+    let countAtMax = 0;
+    for (const p of activePlayers) {
+      const val = p.visibleIcons[icon];
+      if (val > maxVal) {
+        maxVal = val;
+        countAtMax = 1;
+      } else if (val > 0 && val === maxVal) {
+        countAtMax++;
+      }
+    }
+    if (maxVal === 0) continue;
+    const leaderClass =
+      countAtMax === 1 ? 'text-[#f6c945] font-bold' : 'text-[#c88a1e] font-semibold';
+    for (const p of activePlayers) {
+      if (p.visibleIcons[icon] === maxVal) {
+        result.get(p.id)![icon] = leaderClass;
+      }
+    }
   }
-  return 'text-t-text';
+  return result;
 }
 
 export const TabletopView: React.FC<TabletopViewProps> = ({
@@ -406,6 +422,9 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
   canUndo = false,
   canRedo = false,
   historyRevision = 0,
+  canToggleChronicleMode = false,
+  chronicleMode = 'full',
+  onToggleChronicleMode,
   onUndo,
   onRedo,
   onToggleAiPause,
@@ -606,6 +625,11 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
         (pendingMobileConfirm?.kind === 'dogma' ? pendingMobileConfirm.color : null)
       : null;
 
+  const iconLeaderClassesByPlayer = useMemo(
+    () => computeIconLeaderClassesByPlayer(view.players),
+    [view.players]
+  );
+
   const previewDogmaCard = useMemo(() => {
     if (!previewDogmaColor) return null;
     const cards = view.viewer.board[previewDogmaColor].cards;
@@ -733,15 +757,18 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
     }
   };
 
+  const mobileTabRef = useRef(mobileTab);
+  mobileTabRef.current = mobileTab;
+
   useLayoutEffect(() => {
     if (!isMobileCarousel) return;
     const el = mobileCarouselRef.current;
     if (!el) return;
-    const idx = getCarouselPaneIndex(mobileTab);
-    el.scrollLeft = idx * el.clientWidth;
-    // Only snap instantly when entering mobile carousel, changing mobile view mode, or resizing width
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isMobileCarousel, settings.mobileViewMode, viewportSize.width, mobileCarouselPanes.length]);
+    const idx = mobileCarouselPanes.findIndex((p) => p.id === mobileTabRef.current);
+    const playIdx = mobileCarouselPanes.findIndex((p) => p.id === 'play');
+    const safeIdx = idx >= 0 ? idx : Math.max(0, playIdx);
+    el.scrollLeft = safeIdx * el.clientWidth;
+  }, [isMobileCarousel, settings.mobileViewMode, viewportSize.width, mobileCarouselPanes]);
 
   useEffect(() => {
     return () => {
@@ -1160,7 +1187,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
             title={`${iconLabels[ic]}: ${counts[ic]}`}
             className={`relative inline-flex items-center ${
               isLandscapeLayout ? 'gap-1' : 'gap-[1px] sm:gap-0.5'
-            } ${getIconLeaderColorClass(view, playerId, ic)}`}
+            } ${iconLeaderClassesByPlayer.get(playerId)?.[ic] ?? 'text-t-text'}`}
           >
             {dogmaBoxClass && (
               <span
@@ -1253,6 +1280,16 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
               className="min-h-[26px] px-2 rounded border border-t-border/20 bg-t-table font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center shrink-0"
             >
               Decks
+            </button>
+          )}
+          {canToggleChronicleMode && (sidebarTab !== 'ai' || !showAiTab) && onToggleChronicleMode && (
+            <button
+              type="button"
+              onClick={onToggleChronicleMode}
+              title="Toggle between Full Chronicle (hidden cards/decks shown) and Partial Chronicle (public information only)"
+              className="min-h-[26px] px-2 rounded border border-t-border/20 bg-t-table font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center shrink-0"
+            >
+              {chronicleMode === 'full' ? 'Full Log' : 'Partial Log'}
             </button>
           )}
           {showAiTab && (
@@ -2402,6 +2439,7 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                             ) : (
                               <div
                                 ref={handScrollRef}
+                                data-no-drag-scroll="true"
                                 onPointerDown={onHandPointerDown}
                                 onPointerMove={onHandPointerMove}
                                 onPointerUp={onHandPointerUp}
@@ -2758,6 +2796,18 @@ export const TabletopView: React.FC<TabletopViewProps> = ({
                   {sidebarTab === 'ai' && showAiTab ? 'AI Decisions' : 'Chronicle'}
                 </h2>
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {canToggleChronicleMode &&
+                    (sidebarTab !== 'ai' || !showAiTab) &&
+                    onToggleChronicleMode && (
+                      <button
+                        type="button"
+                        onClick={onToggleChronicleMode}
+                        title="Toggle between Full Chronicle (hidden cards/decks shown) and Partial Chronicle (public information only)"
+                        className="min-h-[26px] px-2 rounded border border-t-border/20 bg-t-table font-mono-num text-[11px] text-t-text-soft hover:border-t-highlight cursor-pointer text-center shrink-0"
+                      >
+                        {chronicleMode === 'full' ? 'Full Log' : 'Partial Log'}
+                      </button>
+                    )}
                   {showAiTab && (
                     <button
                       type="button"

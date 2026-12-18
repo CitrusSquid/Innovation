@@ -233,7 +233,6 @@ export function createGame(
     setupSelections: {},
     pendingPrompts,
     activeDogma: null,
-    actionStats: { tuckedOrScoredCount: 0 },
     lastTurnActionsByPlayer: config.fastSimulation ? undefined : {},
     junkedStandardAges: [],
     highestAgeReachedByPlayer: config.fastSimulation
@@ -333,8 +332,13 @@ function advanceToNextTurn(state: GameState): void {
   if (state.phase === 'gameover') return;
   recordTurnSnapshot(state);
   let nextIdx = (state.currentPlayerIndex + 1) % state.players.length;
-  while (state.players[nextIdx].eliminated) {
+  let checked = 0;
+  while (state.players[nextIdx].eliminated && checked < state.players.length) {
     nextIdx = (nextIdx + 1) % state.players.length;
+    checked += 1;
+  }
+  if (state.players[nextIdx].eliminated) {
+    return;
   }
   state.currentPlayerIndex = nextIdx;
   state.turnNumber += 1;
@@ -362,20 +366,25 @@ export function setManualEndTurn(
   manual: boolean,
   manualForAI?: boolean
 ): GameState {
+  const prevManual = Boolean(rawState.manualEndTurn);
+  const prevManualForAI = rawState.manualEndTurnForAI;
+  const activeRaw = rawState.players[rawState.currentPlayerIndex];
+  const nextManualForAI = manualForAI !== undefined ? manualForAI : prevManualForAI;
+  const shouldHoldTurn = manual && (!activeRaw?.isAI || Boolean(nextManualForAI));
+  const needsAdvance =
+    !shouldHoldTurn &&
+    rawState.phase === 'playing' &&
+    rawState.pendingPrompts.length === 0 &&
+    rawState.actionsRemaining <= 0;
+  if (prevManual === manual && prevManualForAI === nextManualForAI && !needsAdvance) {
+    return rawState;
+  }
   const state = cloneGameState(rawState);
   state.manualEndTurn = manual;
   if (manualForAI !== undefined) {
     state.manualEndTurnForAI = manualForAI;
   }
-  const activePlayer = state.players[state.currentPlayerIndex];
-  const shouldHoldTurn =
-    manual && (!activePlayer?.isAI || Boolean(state.manualEndTurnForAI));
-  if (
-    !shouldHoldTurn &&
-    state.phase === 'playing' &&
-    state.pendingPrompts.length === 0 &&
-    state.actionsRemaining <= 0
-  ) {
+  if (needsAdvance) {
     advanceToNextTurn(state);
   }
   recordMatchReplayStep(state, {
@@ -416,14 +425,12 @@ function advanceTurnOrAction(state: GameState): void {
   const activePlayer = state.players[state.currentPlayerIndex];
   if (activePlayer?.eliminated) {
     state.actionsRemaining = 0;
-    state.actionStats = { tuckedOrScoredCount: 0 };
     state.revealedCardIds = [];
     advanceToNextTurn(state);
     return;
   }
 
   state.actionsRemaining = Math.max(0, state.actionsRemaining - 1);
-  state.actionStats = { tuckedOrScoredCount: 0 };
   state.revealedCardIds = [];
 
   if (state.actionsRemaining <= 0) {
@@ -448,8 +455,10 @@ function finalizeSetupIfReady(state: GameState): void {
     appendLog(state, player.id, `Melded starting card ${card.name} [${card.age}].`);
   }
 
-  // First player: card title first in alphabetical order
-  meldedByPlayer.sort((a, b) => a.cardName.localeCompare(b.cardName) || a.playerIndex - b.playerIndex);
+  // First player: card title first in deterministic ASCII order
+  meldedByPlayer.sort(
+    (a, b) => (a.cardName < b.cardName ? -1 : a.cardName > b.cardName ? 1 : 0) || a.playerIndex - b.playerIndex
+  );
   const first = meldedByPlayer[0];
   state.currentPlayerIndex = first.playerIndex;
   appendLog(
@@ -512,7 +521,7 @@ function advanceActiveDogma(state: GameState, initiatingPlayerId?: string): void
       stepCardName
     );
     flushStepLogsToSelfExecute(state, ctx, step);
-    if (outcome === 'gameover') {
+    if (outcome === 'gameover' || (state.phase as string) === 'gameover') {
       state.activeDogma = null;
       return;
     }
@@ -582,7 +591,15 @@ export function applyAction(
 ): GameState {
   const state = options?.mutateInPlace ? rawState : cloneGameState(rawState);
   const res = applyActionCore(state, action);
-  recordMatchReplayStep(res, { kind: 'action', action });
+  const clonedAction: TurnAction =
+    action.type === 'answer_prompt'
+      ? {
+          ...action,
+          ...(action.selectedCardIds ? { selectedCardIds: [...action.selectedCardIds] } : {}),
+          ...(action.orderedCardIds ? { orderedCardIds: [...action.orderedCardIds] } : {}),
+        }
+      : { ...action };
+  recordMatchReplayStep(res, { kind: 'action', action: clonedAction });
   if (res.phase === 'gameover') {
     recordTurnSnapshot(res);
   }
@@ -636,7 +653,7 @@ function applyActionCore(state: GameState, action: TurnAction): GameState {
         delete state.activeDogma.promptRespondentId;
       }
       flushStepLogsToSelfExecute(state, state.activeDogma, step);
-      if (outcome === 'gameover') {
+      if (outcome === 'gameover' || (state.phase as string) === 'gameover') {
         state.activeDogma = null;
         return state;
       }

@@ -231,7 +231,8 @@
           "isDemand": false,
           "text": "If all non-purple top cards on your board are value 6 or higher, claim the Universe achievement."
         }
-      ]
+      ],
+      "rulesNote": "FAQ/RAW: Vacuous truth applies — a lone Astronomy (0 non-purple top cards) claims Universe."
     },
     {
       "id": "B055",

@@ -267,6 +267,7 @@ const ScaledPreviewFrame: React.FC<ScaledPreviewFrameProps> = ({
     };
 
     updateSizes();
+    if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(updateSizes);
     ro.observe(hostEl);
     ro.observe(contentEl);

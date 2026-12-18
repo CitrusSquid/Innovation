@@ -53,6 +53,22 @@ const RomanFourIcon: React.FC<{ crossed: boolean }> = ({ crossed }) => (
   </svg>
 );
 
+function useThemeVersion(): number {
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const observer = new MutationObserver(() => {
+      setVersion((v) => v + 1);
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'class', 'style'],
+    });
+    return () => observer.disconnect();
+  }, []);
+  return version;
+}
+
 export const ScoreGraphView: React.FC<{
   variant: GameVariant;
   players: GraphPlayerInfo[];
@@ -64,6 +80,7 @@ export const ScoreGraphView: React.FC<{
   const [showAnnotations, setShowAnnotations] = useState(true);
   const [saving, setSaving] = useState(false);
   const [containerW, setContainerW] = useState(520);
+  const themeVersion = useThemeVersion();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const yAxisRef = useRef<HTMLCanvasElement | null>(null);
   const plotRef = useRef<HTMLCanvasElement | null>(null);
@@ -104,7 +121,7 @@ export const ScoreGraphView: React.FC<{
       showAnnotations,
       palette,
     });
-  }, [containerW, series, players, is2v2, chronology, showAnnotations]);
+  }, [containerW, series, players, is2v2, chronology, showAnnotations, themeVersion]);
 
   const handleSave = async () => {
     if (saving) return;
@@ -211,6 +228,7 @@ export const EvalGraphView: React.FC<{
   const [showAnnotations, setShowAnnotations] = useState(true);
   const [saving, setSaving] = useState(false);
   const [containerW, setContainerW] = useState(520);
+  const themeVersion = useThemeVersion();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const yAxisRef = useRef<HTMLCanvasElement | null>(null);
   const plotRef = useRef<HTMLCanvasElement | null>(null);
@@ -237,21 +255,35 @@ export const EvalGraphView: React.FC<{
     const yCanvas = yAxisRef.current;
     const pCanvas = plotRef.current;
     if (!yCanvas || !pCanvas) return;
-    const palette = getGraphThemePalette();
-    const chartH = containerW < 460 ? 250 : 300;
-    drawEvalYAxis(yCanvas, chartH, palette);
-    const dims = computePlotDimensions(maxTurn, Math.max(200, containerW - 44), chartH, 10);
-    drawEvalPlotCanvas(pCanvas, {
-      dims,
-      variant,
-      players,
-      truePoints: evalCache.truePoints,
-      perspectivePoints: showEye ? evalCache.perspectivePoints : undefined,
-      chronology,
-      showEye,
-      showAnnotations,
-      palette,
-    });
+    let rafId: number | null = null;
+    const draw = () => {
+      rafId = null;
+      const palette = getGraphThemePalette();
+      const chartH = containerW < 460 ? 250 : 300;
+      drawEvalYAxis(yCanvas, chartH, palette);
+      const dims = computePlotDimensions(maxTurn, Math.max(200, containerW - 44), chartH, 10);
+      drawEvalPlotCanvas(pCanvas, {
+        dims,
+        variant,
+        players,
+        truePoints: evalCache.truePoints,
+        perspectivePoints: showEye ? evalCache.perspectivePoints : undefined,
+        chronology,
+        showEye,
+        showAnnotations,
+        palette,
+      });
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(draw);
+    } else {
+      draw();
+    }
+    return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+    };
   }, [
     containerW,
     maxTurn,
@@ -262,6 +294,7 @@ export const EvalGraphView: React.FC<{
     chronology,
     showEye,
     showAnnotations,
+    themeVersion,
   ]);
 
   const handleToggleEye = () => {

@@ -135,21 +135,29 @@ interface TDNContext {
   slots: TDNPlayerSlot[];
 }
 
-function collectSeenDefIdsFromContext(ctx: TDNContext): Set<string> {
-  const seen = new Set<string>();
+const seenCardMarkerScratch = new Uint8Array(TD_CARD_COUNT);
+
+function markSeenDefIdsFromContext(ctx: TDNContext): Uint8Array {
+  seenCardMarkerScratch.fill(0);
+  const mark = (defId: string) => {
+    const cardIdx = CARD_INDEX_BY_DEF_ID.get(defId);
+    if (cardIdx !== undefined) {
+      seenCardMarkerScratch[cardIdx] = 1;
+    }
+  };
   for (const p of ctx.slots) {
     for (const c of ALL_COLORS) {
       for (const card of p.board[c].cards) {
-        seen.add(card.defId);
+        mark(card.defId);
       }
     }
   }
-  for (const card of ctx.viewerHand) seen.add(card.defId);
-  for (const card of ctx.viewerScorePile) seen.add(card.defId);
+  for (const card of ctx.viewerHand) mark(card.defId);
+  for (const card of ctx.viewerScorePile) mark(card.defId);
   for (const ach of ctx.viewerAchievements) {
-    if (ach.card) seen.add(ach.card.defId);
+    if (ach.card) mark(ach.card.defId);
   }
-  return seen;
+  return seenCardMarkerScratch;
 }
 
 function countReadyStandardAchFromAges(
@@ -170,7 +178,8 @@ function collectRotatedActiveSlots(
   variant: GameVariant
 ): TDNPlayerSlot[] {
   const viewerIdx = players.findIndex((p) => p.id === viewerId);
-  const self = viewerIdx >= 0 ? players[viewerIdx] : players[0];
+  const safeViewerIdx = viewerIdx >= 0 ? viewerIdx : 0;
+  const self = players[safeViewerIdx];
   if (!self) return [];
 
   if (variant === '1v1') {
@@ -181,7 +190,7 @@ function collectRotatedActiveSlots(
   if (variant === '1v1v1') {
     const ordered: TDNPlayerSlot[] = [self];
     for (let off = 1; off < players.length; off++) {
-      ordered.push(players[(viewerIdx + off) % players.length]);
+      ordered.push(players[(safeViewerIdx + off) % players.length]);
     }
     return ordered.slice(0, 3);
   }
@@ -190,7 +199,7 @@ function collectRotatedActiveSlots(
   const ally = players.find((p) => p.id !== self.id && p.teamId === self.teamId);
   const opps: TDNPlayerSlot[] = [];
   for (let off = 1; off < players.length; off++) {
-    const cand = players[(viewerIdx + off) % players.length];
+    const cand = players[(safeViewerIdx + off) % players.length];
     if (cand.teamId !== self.teamId) opps.push(cand);
   }
   const res: TDNPlayerSlot[] = [self];
@@ -312,6 +321,20 @@ function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): F
   const selfTopAge = selfSlot.highestTopAge;
   const selfTotalIcons = sumAllIcons(selfIcons);
 
+  // In 2v2, eliminated teammates and eliminated opponents retain previously claimed achievements for team totals.
+  const teamAch2v2 =
+    ctx.variant === '2v2'
+      ? ctx.slots
+          .filter((p) => p.teamId === selfSlot.teamId)
+          .reduce((s, p) => s + p.achievementCount, 0)
+      : selfAch;
+  const oppTeamAch2v2 =
+    ctx.variant === '2v2'
+      ? ctx.slots
+          .filter((p) => p.teamId !== selfSlot.teamId)
+          .reduce((s, p) => s + p.achievementCount, 0)
+      : 0;
+
   const opponents = ctx.slots.filter(
     (p) =>
       p.id !== ctx.viewerId &&
@@ -396,11 +419,10 @@ function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): F
 
   // --- Block C: 2v2 Team & Ally Synergy Features (13 features in 2v2 only) ---
   if (ctx.variant === '2v2') {
-    const allyAch = ally ? ally.achievementCount : 0;
     const allyIcons = ally ? ally.visibleIcons : null;
 
-    const teamAch = selfAch + allyAch;
-    const oppTeamAch = opponents.reduce((s, o) => s + o.achievementCount, 0);
+    const teamAch = teamAch2v2;
+    const oppTeamAch = oppTeamAch2v2;
 
     out[idx++] = clamp(teamAch / 4, 0, 1.5);
     out[idx++] = clamp(oppTeamAch / 4, 0, 1.5);
@@ -514,7 +536,7 @@ function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): F
   }
 
   // D3: Unseen Pool Probabilities across Ages 1..11 (55)
-  const seen = collectSeenDefIdsFromContext(ctx);
+  const seenMarks = markSeenDefIdsFromContext(ctx);
   const oppHandAgeCounts = new Float32Array(12);
   for (const opp of opponents) {
     for (const age of opp.handAges) {
@@ -530,7 +552,8 @@ function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): F
     let emptyColorMatchCount = 0;
 
     for (const def of allInAge) {
-      if (seen.has(def.id)) continue;
+      const cardIdx = CARD_INDEX_BY_DEF_ID.get(def.id);
+      if (cardIdx !== undefined && seenMarks[cardIdx] === 1) continue;
       unseenCount += 1;
       if (def.abilities.some((a) => a.isDemand)) demandCount += 1;
       if (selfSlot.board[def.color].cards.length === 0) {
@@ -563,17 +586,9 @@ function extractTDFeaturesFromContext(ctx: TDNContext, target?: Float32Array): F
   out[idx++] = ctx.viewerHand.some((c) => c.age >= 4) ? 1 : 0;
   out[idx++] = selfContestedReadyAch ? 1 : 0;
   out[idx++] =
-    (ctx.variant === '2v2' ? selfAch + (ally?.achievementCount ?? 0) : selfAch) >=
-    ctx.achievementTarget - 1
-      ? 1
-      : 0;
+    (ctx.variant === '2v2' ? teamAch2v2 : selfAch) >= ctx.achievementTarget - 1 ? 1 : 0;
   out[idx++] =
-    (ctx.variant === '2v2'
-      ? opponents.reduce((s, o) => s + o.achievementCount, 0)
-      : maxOppAch) >=
-    ctx.achievementTarget - 1
-      ? 1
-      : 0;
+    (ctx.variant === '2v2' ? oppTeamAch2v2 : maxOppAch) >= ctx.achievementTarget - 1 ? 1 : 0;
   out[idx++] = (ctx.deckCounts[11] ?? 0) <= 2 ? 1 : 0;
   out[idx++] = selfTeamScore > oppTeamScore ? 1 : 0;
 

@@ -87,6 +87,12 @@ export function cloneGameState(state: GameState): GameState {
             ...ad.subState,
             ...(ad.subState.chosenColors ? { chosenColors: [...ad.subState.chosenColors] } : {}),
             ...(ad.subState.tempCards ? { tempCards: [...ad.subState.tempCards] } : {}),
+            ...(ad.subState.postReturnCards
+              ? { postReturnCards: [...ad.subState.postReturnCards] }
+              : {}),
+            ...(ad.subState.postReturnLogs
+              ? { postReturnLogs: [...ad.subState.postReturnLogs] }
+              : {}),
           }
         : ad.subState,
     };
@@ -117,7 +123,6 @@ export function cloneGameState(state: GameState): GameState {
       setupSelections: state.phase === 'setup' ? { ...state.setupSelections } : state.setupSelections,
       pendingPrompts: state.pendingPrompts.length > 0 ? state.pendingPrompts.map(clonePromptFast) : [],
       activeDogma,
-      actionStats: { ...state.actionStats },
       ...(state.junkedStandardAges ? { junkedStandardAges: [...state.junkedStandardAges] } : {}),
       ...(state.repeatDrawEvents ? { repeatDrawEvents: [...state.repeatDrawEvents] } : {}),
       ...(state.selfExecuteEvents
@@ -188,7 +193,6 @@ export function cloneGameState(state: GameState): GameState {
     setupSelections: { ...state.setupSelections },
     pendingPrompts: state.pendingPrompts.map(clonePromptFast),
     activeDogma,
-    actionStats: { ...state.actionStats },
     ...(state.lastTurnActionsByPlayer
       ? {
           lastTurnActionsByPlayer: Object.fromEntries(
@@ -560,18 +564,31 @@ export function resolveScoreVictory(state: GameState): GameState {
   const { finalScores, finalAchievements } = buildFinalMetrics(state);
 
   const activePlayers = state.players.filter((p) => !p.eliminated);
+  const scoringPool = activePlayers.length > 0 ? activePlayers : state.players;
   if (state.variant === '2v2') {
-    const teamIds = Array.from(new Set(activePlayers.map((p) => p.teamId)));
+    const teamIds = Array.from(new Set(scoringPool.map((p) => p.teamId)));
     const teamStats = teamIds.map((teamId) => ({
       teamId,
-      score: activePlayers
+      score: scoringPool
         .filter((p) => p.teamId === teamId)
         .reduce((s, p) => s + finalScores[p.id], 0),
       achievements: computeTeamAchievements(state, teamId),
-      playerIds: activePlayers.filter((p) => p.teamId === teamId).map((p) => p.id),
+      playerIds: scoringPool.filter((p) => p.teamId === teamId).map((p) => p.id),
     }));
     teamStats.sort((a, b) => b.score - a.score || b.achievements - a.achievements);
     const best = teamStats[0];
+    if (!best) {
+      state.victory = {
+        winnerPlayerIds: [],
+        winnerTeamId: null,
+        reason: 'score_age12',
+        summary: 'Game ended on Age 12+ draw attempt in a tie.',
+        finalScores,
+        finalAchievements,
+      };
+      appendLog(state, 'system', state.victory.summary, 'Victory');
+      return state;
+    }
     const tied = teamStats.filter(
       (t) => t.score === best.score && t.achievements === best.achievements
     );
@@ -598,12 +615,24 @@ export function resolveScoreVictory(state: GameState): GameState {
     return state;
   }
 
-  const ranked = [...activePlayers].sort(
+  const ranked = [...scoringPool].sort(
     (a, b) =>
       finalScores[b.id] - finalScores[a.id] ||
       finalAchievements[b.id] - finalAchievements[a.id]
   );
   const top = ranked[0];
+  if (!top) {
+    state.victory = {
+      winnerPlayerIds: [],
+      winnerTeamId: null,
+      reason: 'score_age12',
+      summary: 'Game ended on Age 12+ draw attempt in a tie.',
+      finalScores,
+      finalAchievements,
+    };
+    appendLog(state, 'system', state.victory.summary, 'Victory');
+    return state;
+  }
   const tied = ranked.filter(
     (p) =>
       finalScores[p.id] === finalScores[top.id] &&
@@ -750,7 +779,6 @@ export function tuckCardInstance(
   const stack = player.board[card.color];
   stack.cards.unshift(card);
   player.board[card.color] = normalizeStackSplay(stack);
-  state.actionStats.tuckedOrScoredCount += 1;
   checkTopCardAgeMilestones(state, playerId);
 }
 
@@ -761,7 +789,6 @@ export function scoreCardInstance(
 ): void {
   const player = getPlayer(state, playerId);
   player.scorePile.push(card);
-  state.actionStats.tuckedOrScoredCount += 1;
 }
 
 export function returnCardInstance(state: GameState, card: CardInstance): void {
@@ -874,11 +901,19 @@ export function transferCard(
   } else {
     const color =
       from.color ??
-      (ALL_COLORS.find(
+      ALL_COLORS.find(
         (c) =>
           sourcePlayer.board[c].cards[sourcePlayer.board[c].cards.length - 1]?.instanceId ===
           cardInstanceId
-      ) as CardColor);
+      );
+    if (!color) {
+      throw new Error(`Card ${cardInstanceId} is not a top card on ${sourcePlayer.id}'s board.`);
+    }
+    const stack = sourcePlayer.board[color];
+    const top = stack.cards[stack.cards.length - 1];
+    if (!top || top.instanceId !== cardInstanceId) {
+      throw new Error(`Card ${cardInstanceId} is not the top ${color} card on ${sourcePlayer.id}'s board.`);
+    }
     card = removeTopCardFromBoard(sourcePlayer, color);
   }
 
@@ -948,9 +983,10 @@ export function junkStandardAchievementByAge(state: GameState, age: Age): CardIn
   if (idx === -1) return null;
   const card = state.standardAchievements.splice(idx, 1)[0];
   state.junk.push(card);
-  if (state.junkedStandardAges) {
-    state.junkedStandardAges.push(age);
+  if (!state.junkedStandardAges) {
+    state.junkedStandardAges = [];
   }
+  state.junkedStandardAges.push(age);
   return card;
 }
 
@@ -1065,6 +1101,12 @@ export function eliminatePlayer(state: GameState, playerId: string): void {
   }
   for (const ach of player.achievements) {
     if (ach.card) state.junk.push(ach.card);
+    if (ach.kind === 'standard' && ach.age !== undefined) {
+      if (!state.junkedStandardAges) {
+        state.junkedStandardAges = [];
+      }
+      state.junkedStandardAges.push(ach.age);
+    }
     if (ach.kind === 'special' && ach.specialId) {
       setSpecialAchievementStatus(state, ach.specialId, { status: 'junked' });
     }
@@ -1074,6 +1116,23 @@ export function eliminatePlayer(state: GameState, playerId: string): void {
   appendLog(state, playerId, `${player.name} was eliminated and all their cards were junked.`);
 
   const remaining = state.players.filter((p) => !p.eliminated);
+  if (remaining.length === 0) {
+    const { finalScores, finalAchievements } = buildFinalMetrics(state);
+    state.phase = 'gameover';
+    state.actionsRemaining = 0;
+    state.pendingPrompts = [];
+    state.activeDogma = null;
+    state.victory = {
+      winnerPlayerIds: [],
+      winnerTeamId: null,
+      reason: 'elimination',
+      summary: 'All players were eliminated; match ended in a draw.',
+      finalScores,
+      finalAchievements,
+    };
+    appendLog(state, playerId, state.victory.summary, 'Victory');
+    return;
+  }
   if (state.variant === '2v2') {
     const remainingTeams = Array.from(new Set(remaining.map((p) => p.teamId)));
     if (remainingTeams.length === 1) {
@@ -1081,6 +1140,8 @@ export function eliminatePlayer(state: GameState, playerId: string): void {
       const { finalScores, finalAchievements } = buildFinalMetrics(state);
       state.phase = 'gameover';
       state.actionsRemaining = 0;
+      state.pendingPrompts = [];
+      state.activeDogma = null;
       state.victory = {
         winnerPlayerIds: remaining.map((p) => p.id),
         winnerTeamId,
@@ -1089,12 +1150,15 @@ export function eliminatePlayer(state: GameState, playerId: string): void {
         finalScores,
         finalAchievements,
       };
+      appendLog(state, remaining[0]?.id ?? playerId, state.victory.summary, 'Victory');
     }
   } else if (remaining.length === 1) {
     const winner = remaining[0];
     const { finalScores, finalAchievements } = buildFinalMetrics(state);
     state.phase = 'gameover';
     state.actionsRemaining = 0;
+    state.pendingPrompts = [];
+    state.activeDogma = null;
     state.victory = {
       winnerPlayerIds: [winner.id],
       winnerTeamId: winner.teamId,
@@ -1103,6 +1167,7 @@ export function eliminatePlayer(state: GameState, playerId: string): void {
       finalScores,
       finalAchievements,
     };
+    appendLog(state, winner.id, state.victory.summary, 'Victory');
   }
 }
 
@@ -1164,6 +1229,60 @@ export function claimSpecialAchievement(
     'Achievement',
     options?.parentLogId
   );
+  checkImmediateAchievementVictory(state, playerId);
+  return true;
+}
+
+/**
+ * Checks whether `claimerPlayerId` (or their team in 2v2) immediately satisfies the achievement
+ * victory threshold upon claiming an achievement, ending the game on the spot per Innovation rules.
+ */
+export function checkImmediateAchievementVictory(
+  state: GameState,
+  claimerPlayerId: string
+): boolean {
+  if (state.phase === 'gameover') return true;
+  const claimer = getPlayer(state, claimerPlayerId);
+  if (claimer.eliminated) return false;
+
+  if (state.variant === '2v2') {
+    const teamCount = computeTeamAchievements(state, claimer.teamId);
+    if (teamCount < state.achievementTarget) return false;
+    const { finalScores, finalAchievements } = buildFinalMetrics(state);
+    const teamPlayerIds = state.players
+      .filter((p) => p.teamId === claimer.teamId && !p.eliminated)
+      .map((p) => p.id);
+    state.phase = 'gameover';
+    state.actionsRemaining = 0;
+    state.pendingPrompts = [];
+    state.activeDogma = null;
+    state.victory = {
+      winnerPlayerIds: teamPlayerIds,
+      winnerTeamId: claimer.teamId,
+      reason: 'achievements',
+      summary: `Team ${claimer.teamId} wins with ${teamCount} achievements!`,
+      finalScores,
+      finalAchievements,
+    };
+    appendLog(state, teamPlayerIds[0] ?? claimer.id, state.victory.summary, 'Victory');
+    return true;
+  }
+
+  if (claimer.achievements.length < state.achievementTarget) return false;
+  const { finalScores, finalAchievements } = buildFinalMetrics(state);
+  state.phase = 'gameover';
+  state.actionsRemaining = 0;
+  state.pendingPrompts = [];
+  state.activeDogma = null;
+  state.victory = {
+    winnerPlayerIds: [claimer.id],
+    winnerTeamId: claimer.teamId,
+    reason: 'achievements',
+    summary: `${claimer.name} wins with ${claimer.achievements.length} achievements!`,
+    finalScores,
+    finalAchievements,
+  };
+  appendLog(state, claimer.id, state.victory.summary, 'Victory');
   return true;
 }
 
@@ -1179,6 +1298,7 @@ export function checkSpecialAchievementsAtActionEnd(state: GameState): void {
 
   const available = [...state.availableSpecialAchievements];
   for (const specialId of available) {
+    if ((state.phase as string) === 'gameover') break;
     for (const player of order) {
       if (qualifiesForSpecialAchievement(player, specialId)) {
         claimSpecialAchievement(state, player.id, specialId);
@@ -1298,7 +1418,7 @@ export function triggerChainRuleIfNested(
       fullMessage: `Chain Rule triggered: achieved ${drawRes.card.name} [${drawRes.card.age}] as a Chain Achievement.`,
     }
   );
-  return false;
+  return checkImmediateAchievementVictory(state, playerId);
 }
 
 /**

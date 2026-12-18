@@ -132,7 +132,8 @@ export function tokenizeIconText(text: string): IconTextSegment[] {
  */
 export function formatIconText(
   text: string,
-  modeOrOfficial: IconNamesMode | boolean = 'descriptors'
+  modeOrOfficial: IconNamesMode | boolean = 'descriptors',
+  options?: { tokensOnly?: boolean }
 ): string {
   if (!text) return text;
   const useOfficial = modeOrOfficial === 'official' || modeOrOfficial === true;
@@ -143,8 +144,7 @@ export function formatIconText(
     return targetLabels[icon] ?? rawIcon;
   });
 
-  if (useOfficial && ICON_WORD_PATTERN.test(formatted)) {
-    ICON_WORD_PATTERN.lastIndex = 0;
+  if (useOfficial && !options?.tokensOnly) {
     formatted = formatted.replace(ICON_WORD_PATTERN, (match) => {
       const base = OFFICIAL_ICON_WORD_MAP[match.toLowerCase()];
       if (!base) return match;
@@ -156,8 +156,6 @@ export function formatIconText(
       }
       return base;
     });
-  } else {
-    ICON_WORD_PATTERN.lastIndex = 0;
   }
   return formatted;
 }

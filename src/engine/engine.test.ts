@@ -31,6 +31,7 @@ import {
   tuckCardInstance,
 } from './keywords';
 import { projectPlayerView } from './playerView';
+import { reconstructUndoHistoryFromMatchHistory } from './replay';
 import { getExposedSlots, getHighestTopCardAge, getVisibleIconCounts } from './splay';
 import { AVAILABLE_DATABASE_AGES, BASE_CARD_DATABASE, instantiateCard } from '../data/cards/catalog';
 import { deserializeGameState, serializeGameState } from './storage';
@@ -1647,6 +1648,189 @@ test('Log entries append [Total X points] when a score change happens and omit i
   const headerEntry = dogmaLogs[0];
   assert.doesNotMatch(headerEntry.message, /\[Total /);
 });
+
+test('Phase 1 engine/privacy/storage regressions: PlayerView strips hidden IDs & achievements, legacy coin migration on standardAchievements, and 0-survivor elimination', () => {
+  // 1. PlayerView leaks zero defIds in backs and strips viewer.achievements[].card when !revealHidden
+  const sPriv = createGame({
+    variant: '1v1',
+    playerNames: ['Alice', 'Bob'],
+    playerIsAI: [false, true],
+    seed: 3101,
+  });
+  const achCard = instantiateCard(BASE_CARD_DATABASE.find((c) => c.id === 'B037')!, 'secret_gp');
+  sPriv.players[0].achievements.push({
+    id: 'ach_std_B037_secret_gp',
+    kind: 'standard',
+    age: 4,
+    card: achCard,
+  });
+  const pv = projectPlayerView(sPriv, 'p1');
+  assert.equal(pv.viewer.achievements[0].card, undefined);
+  assert.ok(!pv.viewer.achievements[0].id.includes('B037'));
+  for (const b of pv.standardAchievementBacks) {
+    assert.ok(!b.instanceId.includes('B0'), `Leaked defId in standardAchievementBacks: ${b.instanceId}`);
+  }
+  for (const b of pv.players[1].handBacks) {
+    assert.ok(!b.instanceId.includes('B0'), `Leaked defId in opponent handBacks: ${b.instanceId}`);
+  }
+  const pvReveal = projectPlayerView(sPriv, 'p1', { revealHidden: true });
+  assert.equal(pvReveal.viewer.achievements[0].card?.defId, 'B037');
+
+  // 2. migrateLegacyCoinIcons upgrades state.standardAchievements CardInstances & backfills junkedStandardAges
+  const legacyObj = JSON.parse(serializeGameState(sPriv)) as Record<string, unknown>;
+  delete legacyObj.junkedStandardAges;
+  const stdAchs = legacyObj.standardAchievements as Array<Record<string, unknown>>;
+  stdAchs[0].featuredIcon = 'coin';
+  (stdAchs[0].icons as Record<string, string>).br = 'coin';
+  const hydrated = deserializeGameState(JSON.stringify(legacyObj));
+  assert.equal(hydrated.standardAchievements[0].featuredIcon, 'crown');
+  assert.equal(hydrated.standardAchievements[0].icons.br, 'crown');
+  assert.deepEqual(hydrated.junkedStandardAges, []);
+
+  // 3. Eliminating all remaining players terminates cleanly without hanging
+  const sAllElim = createGame({
+    variant: '1v1',
+    playerNames: ['P1', 'P2'],
+    playerIsAI: [true, true],
+    seed: 3102,
+  });
+  sAllElim.phase = 'playing';
+  sAllElim.pendingPrompts = [];
+  sAllElim.players[1].eliminated = true;
+  eliminatePlayer(sAllElim, 'p1');
+  assert.equal(sAllElim.phase, 'gameover');
+  assert.equal(sAllElim.pendingPrompts.length, 0);
+  assert.equal(sAllElim.activeDogma, null);
+});
+
+test('Phase 3: reconstructUndoHistoryFromMatchHistory backfills setup, prior turns, and gameover in full mode', () => {
+  let s = createGame({
+    variant: '1v1',
+    controlMode: 'vs_ai',
+    undoMode: 'off',
+    playerNames: ['Human', 'Bot'],
+    playerIsAI: [false, true],
+    seed: 4242,
+    manualEndTurn: false,
+  });
+
+  // Setup melds
+  s = applyAction(s, {
+    type: 'setup_meld',
+    playerId: 'p1',
+    cardInstanceId: s.players[0].hand[0].instanceId,
+  });
+  s = applyAction(s, {
+    type: 'setup_meld',
+    playerId: 'p2',
+    cardInstanceId: s.players[1].hand[0].instanceId,
+  });
+
+  // Play through Turn 1 (1 action) and Turn 2 (2 actions), then 1st action of Turn 3
+  assert.equal(s.turnNumber, 1);
+  const t1Actor = s.players[s.currentPlayerIndex].id;
+  s = applyAction(s, { type: 'draw', playerId: t1Actor });
+
+  assert.equal(s.turnNumber, 2);
+  const t2Actor = s.players[s.currentPlayerIndex].id;
+  s = applyAction(s, { type: 'draw', playerId: t2Actor });
+  s = applyAction(s, { type: 'draw', playerId: t2Actor });
+
+  assert.equal(s.turnNumber, 3);
+  const t3Actor = s.players[s.currentPlayerIndex].id;
+  s = applyAction(s, { type: 'draw', playerId: t3Actor });
+
+  // Backfill 'full' undo after playing with undo 'off'
+  // Checkpoints include setup_meld (p1) + every p1 human action (1 if p1 went first in T1+T3 => 3, or T2x2 => 3)
+  const expectedHumanTurnDraws = (t1Actor === 'p1' ? 1 : 0) + (t2Actor === 'p1' ? 2 : 0) + (t3Actor === 'p1' ? 1 : 0);
+  const fullBackfill = reconstructUndoHistoryFromMatchHistory(s, 'full');
+  assert.equal(fullBackfill.length, 1 + expectedHumanTurnDraws);
+  assert.equal(fullBackfill[0].phase, 'setup');
+  assert.ok(fullBackfill.every((chk) => chk.undoMode === 'full'));
+
+  // 'fair' mode clears stack on draw (hidden info), so only 0 checkpoints remain
+  const fairBackfill = reconstructUndoHistoryFromMatchHistory(s, 'fair');
+  assert.equal(fairBackfill.length, 0);
+
+  // Full mode keeps undo history even across gameover debug step
+  const ended = debugTriggerEndGame(s, 'p1', 'win');
+  const fullOnGameover = reconstructUndoHistoryFromMatchHistory(ended, 'full');
+  assert.equal(fullOnGameover.length, 2 + expectedHumanTurnDraws);
+  assert.equal(fullOnGameover[fullOnGameover.length - 1].phase, 'playing');
+
+  // Replaying restored checkpoint from setup with a different starting meld works cleanly
+  const altCard = fullBackfill[0].players[0].hand[1];
+  let replayedFromSetup = applyAction(fullBackfill[0], {
+    type: 'setup_meld',
+    playerId: 'p1',
+    cardInstanceId: altCard.instanceId,
+  });
+  replayedFromSetup = applyAction(replayedFromSetup, {
+    type: 'setup_meld',
+    playerId: 'p2',
+    cardInstanceId: replayedFromSetup.players[1].hand[0].instanceId,
+  });
+  assert.equal(replayedFromSetup.phase, 'playing');
+  assert.equal(replayedFromSetup.players[0].board[altCard.color].cards[0]?.defId, altCard.defId);
+});
+
+test('Phase 3: shouldInvalidateFairUndo detects opponent board and splay changes', () => {
+  const prev = createGame({
+    variant: '1v1',
+    controlMode: 'pass_and_play',
+    undoMode: 'fair',
+    playerNames: ['P1', 'P2'],
+    playerIsAI: [false, false],
+    seed: 5151,
+  });
+  prev.phase = 'playing';
+  prev.pendingPrompts = [];
+  prev.currentPlayerIndex = 0;
+
+  const oppCard = instantiateCard(BASE_CARD_DATABASE.find((c) => c.id === 'B001')!, 'opp_c1');
+  prev.players[1].board.red.cards.push(oppCard);
+
+  const act = { type: 'dogma' as const, playerId: 'p1', color: 'blue' as const };
+
+  // Unchanged opponent board -> not invalidated by board check
+  const sameOpp = JSON.parse(JSON.stringify(prev)) as GameState;
+  assert.equal(shouldInvalidateFairUndo(prev, sameOpp, act), false);
+
+  // Opponent splay changed -> invalidated
+  const oppSplayChanged = JSON.parse(JSON.stringify(prev)) as GameState;
+  oppSplayChanged.players[1].board.red.splay = 'left';
+  assert.equal(shouldInvalidateFairUndo(prev, oppSplayChanged, act), true);
+
+  // Opponent board card changed without hand/score/achievement changes -> invalidated
+  const oppCardRemoved = JSON.parse(JSON.stringify(prev)) as GameState;
+  oppCardRemoved.players[1].board.red.cards = [];
+  assert.equal(shouldInvalidateFairUndo(prev, oppCardRemoved, act), true);
+});
+
+test('Phase 4: compact storage serialization shrinks payload and round-trips identically with legacy full saves', () => {
+  let s = createGame({
+    variant: '1v1',
+    playerNames: ['P1', 'P2'],
+    playerIsAI: [true, true],
+    seed: 9876,
+  });
+  for (let i = 0; i < 6 && s.phase !== 'gameover'; i++) {
+    const actorId = s.pendingPrompts[0]?.playerId ?? s.players[s.currentPlayerIndex].id;
+    const view = projectPlayerView(s, actorId);
+    s = applyAction(s, chooseAIAction(view));
+  }
+
+  const fullJson = serializeGameState(s);
+  const compactJson = serializeGameState(s, { compact: true });
+  assert.ok(compactJson.length < fullJson.length * 0.55);
+
+  const hydratedCompact = deserializeGameState(compactJson);
+  const hydratedFull = deserializeGameState(fullJson);
+  assert.deepEqual(hydratedCompact.players, hydratedFull.players);
+  assert.deepEqual(hydratedCompact.decks, hydratedFull.decks);
+  assert.deepEqual(hydratedCompact.standardAchievements, hydratedFull.standardAchievements);
+});
+
 
 
 

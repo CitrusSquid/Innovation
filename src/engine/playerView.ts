@@ -1,3 +1,4 @@
+import { ALL_AGES, ALL_COLORS } from './constants';
 import { getAllSpecialAchievementStatuses } from './keywords';
 import { getHighestTopCardAge, getVisibleIconCounts } from './splay';
 import type {
@@ -32,13 +33,36 @@ function projectActionLog(
       ...(showAiDecisions && tdEval ? { tdEval } : {}),
     }));
 }
-import { ALL_AGES, ALL_COLORS } from './constants';
 
-function toBack(card: CardInstance): CardBack {
+function toBack(
+  card: CardInstance,
+  revealHidden: boolean,
+  anonymizedId: string
+): CardBack {
   return {
-    instanceId: card.instanceId,
+    instanceId: revealHidden ? card.instanceId : anonymizedId,
     age: card.age,
     set: card.set,
+  };
+}
+
+function redactHiddenCard(card: CardInstance, idx: number): CardInstance {
+  return {
+    instanceId: `hidden_card_${idx}`,
+    defId: `HIDDEN_${card.age}`,
+    age: card.age,
+    set: card.set,
+    name: `Card [${card.age}]`,
+    color: 'red',
+    icons: {
+      tl: 'hexagon',
+      bl: 'hexagon',
+      bc: 'hexagon',
+      br: 'hexagon',
+    },
+    featuredIcon: 'tower',
+    abilities: [],
+    isPlaceholder: true,
   };
 }
 
@@ -51,7 +75,9 @@ function toPublicPlayerView(player: PlayerState, revealHidden: boolean): PublicP
     teamId: player.teamId,
     eliminated: player.eliminated,
     handCount: player.hand.length,
-    handBacks: player.hand.map(toBack),
+    handBacks: player.hand.map((c, idx) =>
+      toBack(c, revealHidden, `back_hand_${player.id}_${idx}`)
+    ),
     board: {
       red: { ...player.board.red, cards: [...player.board.red.cards] },
       yellow: { ...player.board.yellow, cards: [...player.board.yellow.cards] },
@@ -63,10 +89,15 @@ function toPublicPlayerView(player: PlayerState, revealHidden: boolean): PublicP
     highestTopAge: getHighestTopCardAge(player.board),
     scoreCount: player.scorePile.length,
     scoreTotal: player.scorePile.reduce((sum, c) => sum + c.age, 0),
-    scoreBacks: player.scorePile.map(toBack),
+    scoreBacks: player.scorePile.map((c, idx) =>
+      toBack(c, revealHidden, `back_score_${player.id}_${idx}`)
+    ),
     achievementCount: player.achievements.length,
-    achievementBacks: player.achievements.map((ach) => ({
-      id: ach.id,
+    achievementBacks: player.achievements.map((ach, idx) => ({
+      id:
+        revealHidden || ach.kind === 'special'
+          ? ach.id
+          : `ach_back_${player.id}_${ach.kind}_${idx}`,
       kind: ach.kind,
       age: ach.age,
       specialId: ach.specialId,
@@ -138,6 +169,11 @@ export function projectPlayerView(
       for (const c of pendingPromptForViewer.options) visibleIds.add(c.instanceId);
     }
 
+    const hasRedactedTemp = Boolean(
+      !revealHidden &&
+        d.subState?.tempCards?.some((c) => !visibleIds.has(c.instanceId))
+    );
+
     activeDogmaForViewer = {
       activatingPlayerId: d.activatingPlayerId,
       sourceCardDefId: d.sourceCardDefId,
@@ -164,31 +200,36 @@ export function projectPlayerView(
         ? {
             subState: {
               ...d.subState,
+              ...(hasRedactedTemp ? { drawnCardLabel: undefined } : {}),
               ...(d.subState.chosenColors ? { chosenColors: [...d.subState.chosenColors] } : {}),
               ...(d.subState.tempCards
                 ? {
-                    tempCards: d.subState.tempCards.map((c) =>
-                      visibleIds.has(c.instanceId)
+                    tempCards: d.subState.tempCards.map((c, idx) =>
+                      revealHidden || visibleIds.has(c.instanceId)
                         ? { ...c }
-                        : {
-                            instanceId: c.instanceId,
-                            defId: `HIDDEN_${c.age}`,
-                            age: c.age,
-                            set: c.set,
-                            name: `Card [${c.age}]`,
-                            color: 'red',
-                            icons: {
-                              tl: 'hexagon',
-                              bl: 'hexagon',
-                              bc: 'hexagon',
-                              br: 'hexagon',
-                            },
-                            featuredIcon: 'tower',
-                            abilities: [],
-                            isPlaceholder: true,
-                          }
+                        : redactHiddenCard(c, idx)
                     ),
                   }
+                : {}),
+              ...(d.subState.postReturnCard
+                ? {
+                    postReturnCard:
+                      revealHidden || visibleIds.has(d.subState.postReturnCard.instanceId)
+                        ? { ...d.subState.postReturnCard }
+                        : redactHiddenCard(d.subState.postReturnCard, 900),
+                  }
+                : {}),
+              ...(d.subState.postReturnCards
+                ? {
+                    postReturnCards: d.subState.postReturnCards.map((c, idx) =>
+                      revealHidden || visibleIds.has(c.instanceId)
+                        ? { ...c }
+                        : redactHiddenCard(c, 1000 + idx)
+                    ),
+                  }
+                : {}),
+              ...(d.subState.postReturnLogs
+                ? { postReturnLogs: [...d.subState.postReturnLogs] }
                 : {}),
             },
           }
@@ -235,18 +276,28 @@ export function projectPlayerView(
       highestTopAge: getHighestTopCardAge(viewer.board),
       scorePile: maskViewerSecrets ? [] : viewer.scorePile.map((c) => ({ ...c })),
       scoreTotal: viewer.scorePile.reduce((sum, c) => sum + c.age, 0),
-      achievements: viewer.achievements.map((a) => ({ ...a })),
+      achievements: viewer.achievements.map((a, idx) =>
+        revealHidden
+          ? { ...a }
+          : {
+              id: a.kind === 'special' ? a.id : `ach_back_${viewer.id}_${a.kind}_${idx}`,
+              kind: a.kind,
+              ...(a.age !== undefined ? { age: a.age } : {}),
+              ...(a.specialId ? { specialId: a.specialId } : {}),
+              ...(a.viaCardName ? { viaCardName: a.viaCardName } : {}),
+            }
+      ),
     },
     players: state.players.map((p) => toPublicPlayerView(p, revealHidden)),
     deckCounts,
-    standardAchievementBacks: state.standardAchievements.map((c) => ({
-      ...toBack(c),
+    standardAchievementBacks: state.standardAchievements.map((c, idx) => ({
+      ...toBack(c, revealHidden, `back_std_${idx}`),
       source: 'standard',
     })),
     availableSpecialAchievements: [...state.availableSpecialAchievements],
     specialAchievementStatus: getAllSpecialAchievementStatuses(state),
     junkCount: state.junk.length,
-    junkBacks: state.junk.map(toBack),
+    junkBacks: state.junk.map((c, idx) => toBack(c, revealHidden, `back_junk_${idx}`)),
     junkedStandardAges: state.junkedStandardAges ? [...state.junkedStandardAges] : [],
     pendingPromptForViewer,
     activeDogmaForViewer,

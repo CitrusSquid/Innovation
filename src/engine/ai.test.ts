@@ -2,8 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { BASE_CARD_DATABASE, instantiateCard } from '../data/cards/catalog';
-import { assessSituation, chooseAIAction, computeSplayGainScore, scoreCardForMeld } from './ai';
-import { applyAction, createGame } from './engine';
+import {
+  assessSituation,
+  buildFairPlaySimState,
+  chooseAIAction,
+  computeSplayGainScore,
+  evaluateGameStateForPlayer,
+  scoreCardForMeld,
+  simulateDirectPromptState,
+} from './ai';
+import { applyAction, createGame, setManualEndTurn } from './engine';
 import { meldCardInstance, scoreCardInstance } from './keywords';
 import { projectPlayerView } from './playerView';
 import type { AIDecisionTrace, Age, CardInstance, GameState } from './types';
@@ -552,6 +560,62 @@ test('gunpowderThreat remains false in Age 1/2 when Age 4 achievement uses 1 car
     true,
     'gunpowderThreat should activate once an opponent reaches Age 3 with Gunpowder unseen'
   );
+});
+
+test('Phase 2 AI regressions: Coal 1-card stack, 2v2 eliminated ach, opening turn count, and manualEndTurn end_turn', () => {
+  // 1. Coal on 1-card red stack scores only 1 card in prompt simulation
+  const sCoal = makePlayingState(6201);
+  meldCardInstance(sCoal, 'p2', byId('B001', 'p2_r1')); // Only 1 card on red
+  const vCoal = projectPlayerView(sCoal, 'p2');
+  const coalPrompt = {
+    id: 'pr_coal',
+    kind: 'choose_color' as const,
+    playerId: 'p2',
+    title: 'Dogma (COAL)',
+    subtitle: 'Score two top cards of one color.',
+    options: ['red' as const],
+    allowSkip: true,
+  };
+  const coalSim = simulateDirectPromptState(
+    sCoal,
+    vCoal,
+    coalPrompt,
+    { type: 'answer_prompt', playerId: 'p2', promptId: 'pr_coal', selectedColor: 'red' },
+    assessSituation(vCoal)
+  );
+  assert.equal(coalSim.sim.players[1].scorePile.length, 1);
+
+  // 2. 2v2 Turn 1 FairPlay sim sets openingSingleActionTurnsRemaining=1 and counts eliminated ally ach
+  const g2 = createGame({ variant: '2v2', playerNames: ['A1', 'B1', 'A2', 'B2'], seed: 6202 });
+  let s2 = applyAction(g2, { type: 'setup_meld', playerId: 'p1', cardInstanceId: g2.players[0].hand[0].instanceId });
+  s2 = applyAction(s2, { type: 'setup_meld', playerId: 'p2', cardInstanceId: s2.players[1].hand[0].instanceId });
+  s2 = applyAction(s2, { type: 'setup_meld', playerId: 'p3', cardInstanceId: s2.players[2].hand[0].instanceId });
+  s2 = applyAction(s2, { type: 'setup_meld', playerId: 'p4', cardInstanceId: s2.players[3].hand[0].instanceId });
+  assert.equal(s2.turnNumber, 1);
+  const fp2 = buildFairPlaySimState(projectPlayerView(s2, s2.players[s2.currentPlayerIndex].id), 0);
+  assert.equal(fp2.openingSingleActionTurnsRemaining, 1);
+
+  s2.players[2].achievements = [
+    { id: 'e1', kind: 'standard', age: 1 },
+    { id: 'e2', kind: 'standard', age: 2 },
+    { id: 'e3', kind: 'standard', age: 3 },
+    { id: 'e4', kind: 'standard', age: 4 },
+  ];
+  s2.players[2].eliminated = true;
+  const situ2 = assessSituation(projectPlayerView(s2, 'p1'));
+  assert.ok(situ2.weights.pointsFocus > 1.3);
+  const scoreWithElimAlly = evaluateGameStateForPlayer(s2, 'p1', situ2);
+  s2.players[2].achievements = [];
+  const situ2Without = assessSituation(projectPlayerView(s2, 'p1'));
+  assert.ok(situ2.weights.pointsFocus > situ2Without.weights.pointsFocus);
+  const scoreWithoutElimAlly = evaluateGameStateForPlayer(s2, 'p1', situ2Without);
+  assert.ok(scoreWithElimAlly > scoreWithoutElimAlly);
+
+  // 3. manualEndTurn with 0 actions returns end_turn
+  let sEnd = setManualEndTurn(makePlayingState(6203), true, true);
+  sEnd.actionsRemaining = 0;
+  const act = chooseAIAction(projectPlayerView(sEnd, 'p2'));
+  assert.equal(act.type, 'end_turn');
 });
 
 

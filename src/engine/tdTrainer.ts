@@ -1,7 +1,6 @@
-import { ALL_COLORS } from './constants';
-import { assessSituation, chooseAIAction, evaluateGameStateForPlayer, SPLAY_RANK } from './ai';
+import { assessSituation, chooseAIAction, evaluateGameStateForPlayer, hasSelfMaterialProgress } from './ai';
 import { applyAction, createGame } from './engine';
-import { computeScoreTotal, computeTeamAchievements } from './keywords';
+import { cloneGameState, computeScoreTotal, computeTeamAchievements } from './keywords';
 import { projectPlayerView } from './playerView';
 import { extractTDFeaturesFromState, getTDInputSize, TD_FEATURE_VERSION } from './tdFeatures';
 import {
@@ -354,144 +353,6 @@ export function computeHeuristicDistillTarget(
   return probs;
 }
 
-interface ProgressSnapshot {
-  actorId: string;
-  actionType: TurnAction['type'];
-  stdCount: number;
-  specialCount: number;
-  junkCount: number;
-  selfHandLen: number;
-  selfHandIds: string[];
-  selfScoreLen: number;
-  selfAchLen: number;
-  selfBoardLengths: number[];
-  selfBoardSplays: number[];
-  selfBoardTopIds: Array<string | undefined>;
-  oppStats: Array<{
-    handLen: number;
-    scoreLen: number;
-    achLen: number;
-    eliminated: boolean;
-    boardLengths: number[];
-    boardSplays: number[];
-  }>;
-}
-
-function captureActionSnapshot(
-  state: GameState,
-  actorId: string,
-  actionType: TurnAction['type']
-): ProgressSnapshot | null {
-  const self = state.players.find((p) => p.id === actorId);
-  if (!self) return null;
-  const is2v2 = state.variant === '2v2';
-  const oppStats: ProgressSnapshot['oppStats'] = [];
-  for (const p of state.players) {
-    if (p.id === actorId) continue;
-    if (is2v2 && p.teamId === self.teamId) {
-      // Include teammate in diff tracking cleanly via same fields
-    }
-    oppStats.push({
-      handLen: p.hand.length,
-      scoreLen: p.scorePile.length,
-      achLen: p.achievements.length,
-      eliminated: p.eliminated,
-      boardLengths: ALL_COLORS.map((c) => p.board[c].cards.length),
-      boardSplays: ALL_COLORS.map((c) => SPLAY_RANK[p.board[c].splay]),
-    });
-  }
-  return {
-    actorId,
-    actionType,
-    stdCount: state.standardAchievements.length,
-    specialCount: state.availableSpecialAchievements.length,
-    junkCount: state.junk.length,
-    selfHandLen: self.hand.length,
-    selfHandIds: self.hand.map((c) => c.instanceId),
-    selfScoreLen: self.scorePile.length,
-    selfAchLen: self.achievements.length,
-    selfBoardLengths: ALL_COLORS.map((c) => self.board[c].cards.length),
-    selfBoardSplays: ALL_COLORS.map((c) => SPLAY_RANK[self.board[c].splay]),
-    selfBoardTopIds: ALL_COLORS.map((c) => {
-      const cards = self.board[c].cards;
-      return cards.length > 0 ? cards[cards.length - 1].instanceId : undefined;
-    }),
-    oppStats,
-  };
-}
-
-function hasSnapshotProgress(snap: ProgressSnapshot, after: GameState): boolean {
-  if (after.phase === 'gameover') return true;
-  if (
-    after.standardAchievements.length !== snap.stdCount ||
-    after.availableSpecialAchievements.length !== snap.specialCount ||
-    after.junk.length !== snap.junkCount
-  ) {
-    return true;
-  }
-  const self = after.players.find((p) => p.id === snap.actorId);
-  if (!self) return true;
-  if (
-    self.hand.length !== snap.selfHandLen ||
-    self.scorePile.length !== snap.selfScoreLen ||
-    self.achievements.length !== snap.selfAchLen
-  ) {
-    return true;
-  }
-  for (let i = 0; i < self.hand.length; i++) {
-    if (self.hand[i].instanceId !== snap.selfHandIds[i]) return true;
-  }
-  for (let cIdx = 0; cIdx < ALL_COLORS.length; cIdx++) {
-    const st = self.board[ALL_COLORS[cIdx]];
-    if (
-      st.cards.length !== snap.selfBoardLengths[cIdx] ||
-      SPLAY_RANK[st.splay] !== snap.selfBoardSplays[cIdx]
-    ) {
-      return true;
-    }
-    const topId = st.cards.length > 0 ? st.cards[st.cards.length - 1].instanceId : undefined;
-    if (topId !== snap.selfBoardTopIds[cIdx]) return true;
-  }
-
-  let oppIdx = 0;
-  for (const p of after.players) {
-    if (p.id === snap.actorId) continue;
-    const prev = snap.oppStats[oppIdx++];
-    if (!prev) continue;
-    if (after.variant === '2v2' && p.teamId === self.teamId) {
-      if (
-        p.hand.length !== prev.handLen ||
-        p.scorePile.length !== prev.scoreLen ||
-        p.achievements.length !== prev.achLen
-      ) {
-        return true;
-      }
-      for (let cIdx = 0; cIdx < ALL_COLORS.length; cIdx++) {
-        const st = p.board[ALL_COLORS[cIdx]];
-        if (st.cards.length !== prev.boardLengths[cIdx] || SPLAY_RANK[st.splay] !== prev.boardSplays[cIdx]) {
-          return true;
-        }
-      }
-      continue;
-    }
-    if (
-      p.eliminated !== prev.eliminated ||
-      p.hand.length < prev.handLen ||
-      p.scorePile.length < prev.scoreLen ||
-      p.achievements.length < prev.achLen
-    ) {
-      return true;
-    }
-    for (let cIdx = 0; cIdx < ALL_COLORS.length; cIdx++) {
-      const st = p.board[ALL_COLORS[cIdx]];
-      if (st.cards.length < prev.boardLengths[cIdx] || SPLAY_RANK[st.splay] < prev.boardSplays[cIdx]) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
 export interface EpisodeResult {
   variant: GameVariant;
   winnerIds: string[];
@@ -534,7 +395,7 @@ export function playFastTrainingEpisode(
 
   let steps = 0;
   let filteredNoOps = 0;
-  let pendingTurnActionSnap: ProgressSnapshot | null = null;
+  let pendingTurnBefore: { actorId: string; state: GameState } | null = null;
 
   while (state.phase !== 'gameover' && steps < maxActions) {
     steps += 1;
@@ -554,9 +415,9 @@ export function playFastTrainingEpisode(
       wasPromptFree &&
       action.type === 'dogma'
     ) {
-      pendingTurnActionSnap = captureActionSnapshot(state, actorId, action.type);
+      pendingTurnBefore = { actorId, state: cloneGameState(state) };
     } else if (wasPromptFree) {
-      pendingTurnActionSnap = null;
+      pendingTurnBefore = null;
     }
 
     applyAction(state, action, { mutateInPlace: true });
@@ -569,12 +430,12 @@ export function playFastTrainingEpisode(
       state.pendingPrompts.length === 0
     ) {
       let skipNoOp = false;
-      if (pendingTurnActionSnap) {
-        if (!hasSnapshotProgress(pendingTurnActionSnap, state)) {
+      if (pendingTurnBefore) {
+        if (!hasSelfMaterialProgress(pendingTurnBefore.state, state, pendingTurnBefore.actorId)) {
           skipNoOp = true;
           filteredNoOps += 1;
         }
-        pendingTurnActionSnap = null;
+        pendingTurnBefore = null;
       }
 
       const turnOwnerId = prevPlayerId ?? actorId;
@@ -1236,7 +1097,9 @@ export function evaluateTDVsTDArena(
   let challengerWins = 0;
   let opponentWins = 0;
   let draws = 0;
+  let drawWeightSum = 0;
   let totalTurns = 0;
+  const seatCount = challenger.variant === '1v1v1' ? 3 : challenger.variant === '2v2' ? 4 : 2;
 
   for (let g = 0; g < numGames; g++) {
     const { seed: gameSeed, challengerIds } = getSymmetricChallengerSeats(
@@ -1269,6 +1132,7 @@ export function evaluateTDVsTDArena(
     totalTurns += ep.turns;
     if (ep.winnerIds.length === 0) {
       draws += 1;
+      drawWeightSum += challengerIds.size / seatCount;
     } else if (ep.winnerIds.some((id) => challengerIds.has(id))) {
       challengerWins += 1;
     } else {
@@ -1276,7 +1140,7 @@ export function evaluateTDVsTDArena(
     }
   }
 
-  const p = numGames > 0 ? (challengerWins + 0.5 * draws) / numGames : 0.5;
+  const p = numGames > 0 ? (challengerWins + drawWeightSum) / numGames : 0.5;
   const ci95 = numGames > 0 ? 1.96 * Math.sqrt((p * (1 - p)) / numGames) : 0;
 
   return {
@@ -1291,7 +1155,7 @@ export function evaluateTDVsTDArena(
 }
 
 /**
- * Benchmarks TD model vs Heuristic AI using paired mirror seeds for low-variance comparison.
+ * Benchmarks TD model vs Heuristic AI using symmetric mirror seats for low-variance comparison.
  */
 export function evaluateTDVsHeuristicArena(
   model: TDFunnelModel,
@@ -1300,34 +1164,24 @@ export function evaluateTDVsHeuristicArena(
 ): ArenaStats {
   const ws = createTrainWorkspace(model);
   const featBuf = new Float32Array(getTDInputSize(model.variant));
+  const seatCount = model.variant === '1v1v1' ? 3 : model.variant === '2v2' ? 4 : 2;
 
   let tdWins = 0;
   let heuristicWins = 0;
   let draws = 0;
+  let drawWeightSum = 0;
   let totalTurns = 0;
 
   for (let g = 0; g < numGames; g++) {
-    const pairSeed = seed + Math.floor(g / 2) * 101;
-    const swap = g % 2 === 1;
-
-    const tdIds = new Set<string>();
-    if (model.variant === '1v1') {
-      tdIds.add(swap ? 'p2' : 'p1');
-    } else if (model.variant === '1v1v1') {
-      tdIds.add(swap ? 'p2' : 'p1');
-    } else {
-      if (swap) {
-        tdIds.add('p2');
-        tdIds.add('p4');
-      } else {
-        tdIds.add('p1');
-        tdIds.add('p3');
-      }
-    }
+    const { seed: gameSeed, challengerIds: tdIds } = getSymmetricChallengerSeats(
+      model.variant,
+      g,
+      seed
+    );
 
     const ep = playFastTrainingEpisode(
       model.variant,
-      pairSeed,
+      gameSeed,
       (state, actorId) => {
         const pv = projectPlayerView(state, actorId);
         if (tdIds.has(actorId)) {
@@ -1351,6 +1205,7 @@ export function evaluateTDVsHeuristicArena(
     totalTurns += ep.turns;
     if (ep.winnerIds.length === 0) {
       draws += 1;
+      drawWeightSum += tdIds.size / seatCount;
     } else if (ep.winnerIds.some((id) => tdIds.has(id))) {
       tdWins += 1;
     } else {
@@ -1358,7 +1213,7 @@ export function evaluateTDVsHeuristicArena(
     }
   }
 
-  const p = numGames > 0 ? (tdWins + 0.5 * draws) / numGames : 0.5;
+  const p = numGames > 0 ? (tdWins + drawWeightSum) / numGames : 0.5;
   const ci95 = numGames > 0 ? 1.96 * Math.sqrt((p * (1 - p)) / numGames) : 0;
   model.benchmarkWinRate = Math.round(p * 1000) / 1000;
 

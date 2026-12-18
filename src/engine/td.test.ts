@@ -30,7 +30,6 @@ import {
   forwardTDFunnel,
   getTDHiddenSizes,
   hydrateTDModel,
-  serializeTDModel,
   TD_DEFAULT_BATCH_SIZE,
   TD_HIDDEN_1,
   TD_HIDDEN_1_2V2,
@@ -38,6 +37,7 @@ import {
   trainTDPairsMiniBatch,
   updateEMATargetModel,
   updateEpisodeTrajectoryTDLambda,
+  updateTDFunnelTowardTarget,
   validateTDModelBundle,
 } from './tdNetwork';
 import { blendWithOpponentReply, chooseTDActionWithModel, evaluateOpponentCounterTD } from './tdPlanner';
@@ -910,7 +910,7 @@ test('getTDFeatureDescriptors covers all compact v5 slots per variant and auditT
 
 test('Batches 1-3: blendWithOpponentReply preserves forced losses, activeDogmaForViewer prevents Canning no-op loops, and Phase 2 training helpers behave cleanly', () => {
   assert.equal(blendWithOpponentReply(0.85, 0), 0.017);
-  assert.equal(blendWithOpponentReply(1.0, 0), 1.0);
+  assert.equal(blendWithOpponentReply(1.0, 0, 0.35, true), 1.0);
   assert.ok(Math.abs(blendWithOpponentReply(0.6, 0.4) - (0.6 * 0.65 + 0.4 * 0.35)) < 1e-6);
 
   // Cosine LR with warmup ramps up then anneals cleanly
@@ -1510,4 +1510,69 @@ test('evaluateFairPlayAssist obeys zero-hidden-info, returns up to 3 topMoves, a
   const p3 = evaluatePerspectiveAllPlayers(s3, model3);
   const sumPersp3 = p3['p1'] + p3['p2'] + p3['p3'];
   assert.ok(Math.abs(sumPersp3 - 1) < 1e-6, `Expected 1v1v1 perspective probs sum=1, got ${sumPersp3}`);
+});
+
+test('Phase 2 TD regressions: terminal blend guard, NaN softmax/Adam safety, 2v2 eliminated ach, and end_turn', () => {
+  // 1. Non-terminal MLP >= 0.999 must not override opponent forced counter <= 0.001
+  assert.ok(blendWithOpponentReply(0.9995, 0.0, 0.35, false) < 0.05);
+  assert.equal(blendWithOpponentReply(1.0, 0.0, 0.35, true), 1.0);
+
+  // 2. forwardTDFunnel softmax falls back to uniform (1/outputSize), never zeros, when logits NaN/overflow
+  const mNan = createRandomFunnelModel('1v1', 'tanh', 123);
+  const wsNan = createForwardWorkspace(mNan.outputSize, mNan.inputSize);
+  const fNan = new Float32Array(mNan.inputSize);
+  mNan.b3[0] = Number.POSITIVE_INFINITY;
+  const probs = forwardTDFunnel(mNan, fNan, wsNan);
+  assert.ok(Math.abs(probs[0] - 0.5) < 1e-6 && Math.abs(probs[1] - 0.5) < 1e-6);
+
+  // 3. updateTDFunnelTowardTarget skips Adam step and returns NaN on non-finite grads/inputs
+  const tws = createTrainWorkspace(mNan);
+  const w1Before = mNan.w1[0];
+  mNan.b3[0] = 0;
+  fNan[0] = Number.NaN;
+  const lossNaN = updateTDFunnelTowardTarget(
+    mNan,
+    fNan,
+    new Float32Array([1, 0]),
+    0.001,
+    tws
+  );
+  assert.ok(Number.isNaN(lossNaN));
+  assert.equal(mNan.w1[0], w1Before);
+
+  // 4. 2v2 eliminated teammate achievements remain counted in team achievement features
+  const g2v2 = createGame({
+    variant: '2v2',
+    playerNames: ['A1', 'B1', 'A2', 'B2'],
+    seed: 9191,
+  });
+  let s2v2 = applyAction(g2v2, { type: 'setup_meld', playerId: 'p1', cardInstanceId: g2v2.players[0].hand[0].instanceId });
+  s2v2 = applyAction(s2v2, { type: 'setup_meld', playerId: 'p2', cardInstanceId: s2v2.players[1].hand[0].instanceId });
+  s2v2 = applyAction(s2v2, { type: 'setup_meld', playerId: 'p3', cardInstanceId: s2v2.players[2].hand[0].instanceId });
+  s2v2 = applyAction(s2v2, { type: 'setup_meld', playerId: 'p4', cardInstanceId: s2v2.players[3].hand[0].instanceId });
+  s2v2.players[2].achievements = [
+    { id: 't1', kind: 'standard', age: 1 },
+    { id: 't2', kind: 'standard', age: 2 },
+    { id: 't3', kind: 'standard', age: 3 },
+  ];
+  s2v2.players[2].eliminated = true;
+  const desc2v2 = getTDFeatureDescriptors('2v2');
+  const teamAchIdx = desc2v2.findIndex((d) => d.name === 'team_ach_div4');
+  assert.ok(teamAchIdx >= 0);
+  const feat2v2 = extractTDFeaturesFromState(s2v2, 'p1');
+  assert.ok(feat2v2[teamAchIdx] > 0.5, 'Eliminated teammate achievements must count toward 2v2 team_ach_div4');
+
+  // 5. manualEndTurn with 0 actionsRemaining returns end_turn instead of illegal draw
+  const gMan = createGame({ variant: '1v1', playerNames: ['A', 'B'], seed: 9292 });
+  let sMan = applyAction(gMan, { type: 'setup_meld', playerId: 'p1', cardInstanceId: gMan.players[0].hand[0].instanceId });
+  sMan = applyAction(sMan, { type: 'setup_meld', playerId: 'p2', cardInstanceId: sMan.players[1].hand[0].instanceId });
+  sMan = setManualEndTurn(sMan, true, true);
+  const actId = sMan.players[sMan.currentPlayerIndex].id;
+  sMan = applyAction(sMan, { type: 'draw', playerId: actId });
+  assert.equal(sMan.actionsRemaining, 0);
+  const endAct = chooseTDActionWithModel(projectPlayerView(sMan, actId), getActiveTDModel('1v1'), undefined, {
+    drawSamples: 2,
+    dogmaSamples: 1,
+  });
+  assert.equal(endAct.type, 'end_turn');
 });

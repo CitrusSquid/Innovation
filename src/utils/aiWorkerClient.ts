@@ -55,9 +55,10 @@ export interface ArenaMatchRunner {
  */
 export function createArenaMatchRunner(): ArenaMatchRunner {
   let worker: Worker | null = spawnAIWorker();
+  let respawnsRemaining = 2;
   let cancelled = false;
   let nextId = 1;
-  const sentModels: Partial<Record<GameVariant, TDFunnelModel>> = {};
+  let sentModels: Partial<Record<GameVariant, TDFunnelModel>> = {};
   const inflight = new Map<
     number,
     {
@@ -88,8 +89,17 @@ export function createArenaMatchRunner(): ArenaMatchRunner {
     w.onerror = () => {
       const pending = Array.from(inflight.entries());
       inflight.clear();
+      sentModels = {};
       worker?.terminate();
       worker = null;
+      if (!cancelled && respawnsRemaining > 0) {
+        respawnsRemaining -= 1;
+        const replacement = spawnAIWorker();
+        if (replacement) {
+          worker = replacement;
+          attachWorker(replacement);
+        }
+      }
       for (const [, entry] of pending) {
         entry.reject(new Error('AI Worker failed'));
       }
@@ -108,18 +118,27 @@ export function createArenaMatchRunner(): ArenaMatchRunner {
         try {
           const model = options.modelOverride ?? getActiveTDModel(options.variant);
           let payloadOptions = options;
+          let sentNewModel = false;
           if (model && sentModels[options.variant] === model) {
             // Worker already cached this model instance; omit redundant cloning.
             const { modelOverride: _omitted, ...rest } = options;
             payloadOptions = rest;
           } else if (model) {
-            sentModels[options.variant] = model;
+            sentNewModel = true;
             payloadOptions = { ...options, modelOverride: model };
           }
           return await new Promise<BenchmarkMatchResult | null>((resolve, reject) => {
             inflight.set(id, { resolve, reject, onTurnProgress });
             const req: AIWorkerRequest = { type: 'run_match', id, options: payloadOptions };
-            worker!.postMessage(req);
+            try {
+              worker!.postMessage(req);
+              if (sentNewModel && model) {
+                sentModels[options.variant] = model;
+              }
+            } catch (postErr) {
+              inflight.delete(id);
+              reject(postErr);
+            }
           });
         } catch {
           if (cancelled) return null;
@@ -133,6 +152,7 @@ export function createArenaMatchRunner(): ArenaMatchRunner {
     },
     terminate() {
       cancelled = true;
+      sentModels = {};
       for (const [, entry] of inflight) {
         entry.resolve(null);
       }
@@ -146,6 +166,7 @@ export function createArenaMatchRunner(): ArenaMatchRunner {
 }
 
 let sharedGameplayWorker: Worker | null | undefined;
+let sharedRespawnsRemaining = 2;
 let sharedSentModels: Partial<Record<GameVariant, TDFunnelModel>> = {};
 let sharedNextId = 1;
 const sharedInflight = new Map<
@@ -180,7 +201,12 @@ function getSharedGameplayWorker(): Worker | null {
     sharedInflight.clear();
     sharedSentModels = {};
     w.terminate();
-    sharedGameplayWorker = null;
+    if (sharedRespawnsRemaining > 0) {
+      sharedRespawnsRemaining -= 1;
+      sharedGameplayWorker = undefined;
+    } else {
+      sharedGameplayWorker = null;
+    }
     for (const p of pending) p.reject(new Error('AI Worker failed'));
   };
   sharedGameplayWorker = w;
@@ -203,11 +229,8 @@ export async function chooseActionForBackendAsync(
   if (worker) {
     const id = sharedNextId++;
     try {
-      let modelToSend: TDFunnelModel | undefined;
-      if (activeModel && sharedSentModels[view.variant] !== activeModel) {
-        sharedSentModels[view.variant] = activeModel;
-        modelToSend = activeModel;
-      }
+      const modelToSend =
+        activeModel && sharedSentModels[view.variant] !== activeModel ? activeModel : undefined;
 
       const { action, trace } = await new Promise<{
         action: TurnAction;
@@ -222,7 +245,15 @@ export async function chooseActionForBackendAsync(
           trace: traceOut ? { ...traceOut, candidates: [] } : undefined,
           overrideModel: modelToSend,
         };
-        worker.postMessage(req);
+        try {
+          worker.postMessage(req);
+          if (modelToSend && activeModel) {
+            sharedSentModels[view.variant] = activeModel;
+          }
+        } catch (postErr) {
+          sharedInflight.delete(id);
+          reject(postErr);
+        }
       });
       if (traceOut && trace) {
         Object.assign(traceOut, trace);
@@ -252,9 +283,11 @@ export interface AssistEvaluator {
  */
 export function createAssistEvaluator(): AssistEvaluator {
   let worker: Worker | null = spawnAIWorker();
+  let respawnsRemaining = 2;
   let sentModels: Partial<Record<GameVariant, TDFunnelModel>> = {};
   let nextId = 1;
   let disposed = false;
+  let fallbackBusy = false;
 
   let inflight: {
     id: number;
@@ -271,18 +304,14 @@ export function createAssistEvaluator(): AssistEvaluator {
   } | null = null;
 
   const dispatchNext = () => {
-    if (disposed || inflight || !pending) return;
+    if (disposed || inflight || fallbackBusy || !pending) return;
     const job = pending;
     pending = null;
     const id = nextId++;
     const activeModel = getActiveTDModel(job.view.variant);
 
     if (worker) {
-      let modelToSend: TDFunnelModel | undefined;
-      if (sentModels[job.view.variant] !== activeModel) {
-        sentModels[job.view.variant] = activeModel;
-        modelToSend = activeModel;
-      }
+      const modelToSend = sentModels[job.view.variant] !== activeModel ? activeModel : undefined;
       inflight = { id, resolve: job.resolve, reject: job.reject };
       const req: AIWorkerRequest = {
         type: 'eval_assist',
@@ -294,6 +323,9 @@ export function createAssistEvaluator(): AssistEvaluator {
       };
       try {
         worker.postMessage(req);
+        if (modelToSend) {
+          sentModels[job.view.variant] = activeModel;
+        }
         return;
       } catch {
         inflight = null;
@@ -301,8 +333,10 @@ export function createAssistEvaluator(): AssistEvaluator {
     }
 
     // Main-thread async fallback
+    fallbackBusy = true;
     window.setTimeout(() => {
       if (disposed) {
+        fallbackBusy = false;
         job.resolve(null);
         return;
       }
@@ -315,6 +349,7 @@ export function createAssistEvaluator(): AssistEvaluator {
       } catch (err) {
         job.reject(err);
       } finally {
+        fallbackBusy = false;
         dispatchNext();
       }
     }, 0);
@@ -340,6 +375,14 @@ export function createAssistEvaluator(): AssistEvaluator {
       sentModels = {};
       w.terminate();
       worker = null;
+      if (!disposed && respawnsRemaining > 0) {
+        respawnsRemaining -= 1;
+        const replacement = spawnAIWorker();
+        if (replacement) {
+          worker = replacement;
+          attachWorker(replacement);
+        }
+      }
       if (current) {
         current.reject(new Error('Assist Worker failed'));
       }
@@ -402,14 +445,12 @@ export interface MatchEvalRunner {
 export function createMatchEvalRunner(): MatchEvalRunner {
   let worker: Worker | null = null;
   let activeRunId = 0;
-  let sentModels: Partial<Record<GameVariant, TDFunnelModel>> = {};
 
   const stopWorker = () => {
     activeRunId += 1;
     if (worker) {
       worker.terminate();
       worker = null;
-      sentModels = {};
     }
   };
 
@@ -422,11 +463,6 @@ export function createMatchEvalRunner(): MatchEvalRunner {
       const spawned = spawnAIWorker();
       if (spawned) {
         worker = spawned;
-        let modelToSend: TDFunnelModel | undefined;
-        if (sentModels[matchHistory.variant] !== model) {
-          sentModels[matchHistory.variant] = model;
-          modelToSend = model;
-        }
         spawned.onmessage = (event: MessageEvent<AIWorkerResponse>) => {
           if (runId !== activeRunId) return;
           const msg = event.data;
@@ -436,8 +472,10 @@ export function createMatchEvalRunner(): MatchEvalRunner {
           } else if (msg.type === 'eval_graph_point') {
             callbacks.onPoint(msg.index, msg.point);
           } else if (msg.type === 'eval_graph_done') {
+            stopWorker();
             callbacks.onDone();
           } else if (msg.type === 'error') {
+            stopWorker();
             callbacks.onError?.(new Error(msg.message));
           }
         };
@@ -451,9 +489,14 @@ export function createMatchEvalRunner(): MatchEvalRunner {
           id: runId,
           matchHistory,
           mode,
-          overrideModel: modelToSend,
+          overrideModel: model,
         };
-        spawned.postMessage(req);
+        try {
+          spawned.postMessage(req);
+        } catch (err) {
+          stopWorker();
+          callbacks.onError?.(err instanceof Error ? err : new Error(String(err)));
+        }
         return;
       }
 

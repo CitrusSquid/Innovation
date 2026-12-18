@@ -2,6 +2,7 @@ import type { Plugin } from 'vite';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { createRequire } from 'node:module';
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { TD_FEATURE_VERSION } from './src/engine/tdFeatures';
@@ -9,6 +10,16 @@ import { validateTDModelBundle, type TDModelBundle, type TDVariantWeights } from
 import type { GameVariant } from './src/engine/types';
 
 const ALL_VARIANTS: readonly GameVariant[] = ['1v1', '1v1v1', '2v2'];
+const ALLOWED_ACTIVATIONS = new Set(['tanh', 'leaky_relu']);
+const ALLOWED_BENCH_MODES = new Set(['matchup', 'gauntlet', 'round-robin']);
+const ALLOWED_BACKENDS = new Set([
+  'heuristic',
+  'td_very_easy',
+  'td_easy',
+  'td_medium',
+  'td_hard',
+  'td_expert',
+]);
 
 export interface VariantMetaInfo {
   activation: string;
@@ -106,11 +117,86 @@ function slugifyId(name: string): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 36);
   const stamp = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);
-  return `${base || 'td-model'}-${stamp}`;
+  const rand = Math.random().toString(36).slice(2, 6).padEnd(4, '0');
+  return `${base || 'td-model'}-${stamp}-${rand}`;
 }
 
 function isSafeModelId(id: string): boolean {
-  return /^[a-zA-Z0-9._-]+$/.test(id) && !id.includes('..');
+  return (
+    /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(id) &&
+    id !== '.' &&
+    id !== '..' &&
+    !id.includes('..')
+  );
+}
+
+function resolveSafeModelDir(modelsRoot: string, id: string): string | null {
+  if (!isSafeModelId(id)) return null;
+  const resolvedRoot = path.resolve(modelsRoot);
+  const resolvedDir = path.resolve(resolvedRoot, id);
+  if (!resolvedDir.startsWith(resolvedRoot + path.sep)) return null;
+  return resolvedDir;
+}
+
+function writeFileAtomicSync(targetPath: string, content: string): void {
+  const tmpPath = `${targetPath}.tmp.${process.pid}.${Date.now()}`;
+  fs.writeFileSync(tmpPath, content, 'utf-8');
+  fs.renameSync(tmpPath, targetPath);
+}
+
+function isLoopbackRequest(req: IncomingMessage): boolean {
+  const remote = req.socket?.remoteAddress ?? '';
+  const isLoopbackIp =
+    remote === '127.0.0.1' ||
+    remote === '::1' ||
+    remote === '::ffff:127.0.0.1' ||
+    remote === '';
+  if (!isLoopbackIp) return false;
+  const origin = req.headers.origin;
+  if (origin) {
+    try {
+      const parsed = new URL(origin);
+      if (
+        parsed.hostname !== 'localhost' &&
+        parsed.hostname !== '127.0.0.1' &&
+        parsed.hostname !== '[::1]' &&
+        parsed.hostname !== '::1'
+      ) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+function parseFiniteInt(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+  fieldName: string
+): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`Invalid numeric value for ${fieldName}.`);
+  }
+  return Math.max(min, Math.min(max, Math.floor(value)));
+}
+
+function parseFiniteFloat(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+  fieldName: string
+): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`Invalid numeric value for ${fieldName}.`);
+  }
+  return Math.max(min, Math.min(max, value));
 }
 
 function extractVariantMeta(vw: TDVariantWeights, fileBytes: number): VariantMetaInfo {
@@ -156,6 +242,78 @@ export function trainerStudioPlugin(): Plugin {
     );
   };
 
+  const variantMetaCache = new Map<string, { mtimeMs: number; size: number; info: VariantMetaInfo }>();
+
+  const readVariantMetaCached = async (
+    fPath: string,
+    v: GameVariant
+  ): Promise<VariantMetaInfo | null> => {
+    try {
+      const st = await fs.promises.stat(fPath);
+      if (!st.isFile()) return null;
+      const cached = variantMetaCache.get(fPath);
+      if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+        return cached.info;
+      }
+      const rawText = await fs.promises.readFile(fPath, 'utf-8');
+      const checked = validateTDModelBundle(JSON.parse(rawText));
+      if (checked.valid && checked.bundle?.variants[v]) {
+        const info = extractVariantMeta(checked.bundle.variants[v]!, st.size);
+        variantMetaCache.set(fPath, { mtimeMs: st.mtimeMs, size: st.size, info });
+        return info;
+      }
+    } catch {
+      // skip missing or corrupt file
+    }
+    return null;
+  };
+
+  const readModelMetaAsync = async (
+    modelDir: string,
+    fallbackName: string,
+    persistIfMissing = false
+  ): Promise<StoredModelMeta | null> => {
+    try {
+      const st = await fs.promises.stat(modelDir);
+      if (!st.isDirectory()) return null;
+    } catch {
+      return null;
+    }
+    const id = path.basename(modelDir);
+    const metaPath = path.join(modelDir, 'meta.json');
+    let existing: Partial<StoredModelMeta> = {};
+    let hasMetaFile = false;
+    try {
+      existing = JSON.parse(await fs.promises.readFile(metaPath, 'utf-8')) as Partial<StoredModelMeta>;
+      hasMetaFile = true;
+    } catch {
+      existing = {};
+    }
+
+    const variants: Partial<Record<GameVariant, VariantMetaInfo>> = {};
+    for (const v of ALL_VARIANTS) {
+      const fPath = path.join(modelDir, `tdWeights.${v}.json`);
+      const info = await readVariantMetaCached(fPath, v);
+      if (info) variants[v] = info;
+    }
+
+    const now = new Date().toISOString();
+    const meta: StoredModelMeta = {
+      id,
+      name: existing.name || fallbackName || id,
+      notes: existing.notes ?? '',
+      createdAt: existing.createdAt || now,
+      updatedAt: existing.updatedAt || now,
+      ...(existing.resumedFrom ? { resumedFrom: existing.resumedFrom } : {}),
+      ...(existing.lastTrainConfig ? { lastTrainConfig: existing.lastTrainConfig } : {}),
+      variants,
+    };
+    if (persistIfMissing && !hasMetaFile) {
+      writeFileAtomicSync(metaPath, JSON.stringify(meta, null, 2));
+    }
+    return meta;
+  };
+
   const refreshModelMetaFromDisk = (modelDir: string, fallbackName: string): StoredModelMeta | null => {
     if (!fs.existsSync(modelDir) || !fs.statSync(modelDir).isDirectory()) return null;
     const id = path.basename(modelDir);
@@ -174,10 +332,18 @@ export function trainerStudioPlugin(): Plugin {
       const fPath = path.join(modelDir, `tdWeights.${v}.json`);
       if (!fs.existsSync(fPath)) continue;
       try {
+        const st = fs.statSync(fPath);
+        const cached = variantMetaCache.get(fPath);
+        if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+          variants[v] = cached.info;
+          continue;
+        }
         const rawText = fs.readFileSync(fPath, 'utf-8');
         const checked = validateTDModelBundle(JSON.parse(rawText));
         if (checked.valid && checked.bundle?.variants[v]) {
-          variants[v] = extractVariantMeta(checked.bundle.variants[v]!, Buffer.byteLength(rawText));
+          const info = extractVariantMeta(checked.bundle.variants[v]!, st.size);
+          variantMetaCache.set(fPath, { mtimeMs: st.mtimeMs, size: st.size, info });
+          variants[v] = info;
         }
       } catch {
         // skip corrupt file
@@ -195,7 +361,7 @@ export function trainerStudioPlugin(): Plugin {
       ...(existing.lastTrainConfig ? { lastTrainConfig: existing.lastTrainConfig } : {}),
       variants,
     };
-    fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2), 'utf-8');
+    writeFileAtomicSync(metaPath, JSON.stringify(meta, null, 2));
     return meta;
   };
 
@@ -226,14 +392,14 @@ export function trainerStudioPlugin(): Plugin {
     }
   };
 
-  const listAllModels = (): { primaryModelId: string; models: StoredModelMeta[] } => {
+  const listAllModelsAsync = async (): Promise<{ primaryModelId: string; models: StoredModelMeta[] }> => {
     ensureBundledSeeded();
     const primaryModelId = getPrimaryModelId();
-    const entries = fs.readdirSync(modelsRoot, { withFileTypes: true });
+    const entries = await fs.promises.readdir(modelsRoot, { withFileTypes: true });
     const models: StoredModelMeta[] = [];
     for (const ent of entries) {
       if (!ent.isDirectory()) continue;
-      const meta = refreshModelMetaFromDisk(path.join(modelsRoot, ent.name), ent.name);
+      const meta = await readModelMetaAsync(path.join(modelsRoot, ent.name), ent.name);
       if (meta) models.push(meta);
     }
     models.sort((a, b) => {
@@ -244,39 +410,36 @@ export function trainerStudioPlugin(): Plugin {
     return { primaryModelId, models };
   };
 
-  const resolveTsxCommand = (): { cmd: string; prefixArgs: string[]; useShell: boolean } => {
+  const resolveTsxCommand = (): { cmd: string; prefixArgs: string[] } => {
     // Run tsx's JS CLI directly via the active Node binary with shell: false.
-    // This prevents Windows cmd.exe from splitting project paths that contain spaces
-    // or parentheses (e.g. "my-project (1)") when invoking .cmd shims.
-    const tsxPkgPath = path.join(rootDir, 'node_modules', 'tsx', 'package.json');
-    if (fs.existsSync(tsxPkgPath)) {
-      try {
-        const pkg = JSON.parse(fs.readFileSync(tsxPkgPath, 'utf-8')) as {
-          bin?: string | Record<string, string>;
-        };
-        const relBin = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.tsx;
-        if (relBin) {
-          const cliPath = path.resolve(path.dirname(tsxPkgPath), relBin);
-          if (fs.existsSync(cliPath)) {
-            return { cmd: process.execPath, prefixArgs: [cliPath], useShell: false };
-          }
+    // This prevents Windows cmd.exe from splitting project paths or allowing shell injection.
+    try {
+      const req = createRequire(import.meta.url);
+      const tsxPkgPath = req.resolve('tsx/package.json');
+      const pkg = JSON.parse(fs.readFileSync(tsxPkgPath, 'utf-8')) as {
+        bin?: string | Record<string, string>;
+      };
+      const relBin = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.tsx;
+      if (relBin) {
+        const cliPath = path.resolve(path.dirname(tsxPkgPath), relBin);
+        if (fs.existsSync(cliPath)) {
+          return { cmd: process.execPath, prefixArgs: [cliPath] };
         }
-      } catch {
-        // Fall through to direct cli.mjs check
       }
+    } catch {
+      // Fall through to direct cli.mjs check
     }
     const directCli = path.join(rootDir, 'node_modules', 'tsx', 'dist', 'cli.mjs');
     if (fs.existsSync(directCli)) {
-      return { cmd: process.execPath, prefixArgs: [directCli], useShell: false };
+      return { cmd: process.execPath, prefixArgs: [directCli] };
     }
     if (process.platform !== 'win32') {
       const localBin = path.join(rootDir, 'node_modules', '.bin', 'tsx');
       if (fs.existsSync(localBin)) {
-        return { cmd: localBin, prefixArgs: [], useShell: false };
+        return { cmd: localBin, prefixArgs: [] };
       }
-      return { cmd: 'npx', prefixArgs: ['tsx'], useShell: false };
     }
-    return { cmd: 'npx.cmd', prefixArgs: ['tsx'], useShell: true };
+    throw new Error('Could not locate tsx CLI in node_modules. Run npm install.');
   };
 
   let activeTrainChild: ChildProcess | null = null;
@@ -284,37 +447,74 @@ export function trainerStudioPlugin(): Plugin {
   let trainJob: TrainJobState | null = null;
 
   let activeBenchChild: ChildProcess | null = null;
+  let benchCancelRequested = false;
   let benchJob: BenchmarkJobState | null = null;
 
   const parseProgressLine = (variant: GameVariant, line: string): TrainMetricPoint | null => {
-    // Matches: [1v1] td-selfplay 100/2000 | loss=0.1234 (win=0.1100) | avgTurns=22.5 | vsHeur 18W-11L-1D (61.7%) | ...
-    const m = /\[(1v1v1|1v1|2v2)\]\s+(warmstart|td-selfplay)\s+(\d+)\/(\d+)\s+\|\s+loss=([\d.]+)\s+\(win=([\d.]+)\)\s+\|\s+avgTurns=([\d.]+)/.exec(
+    // Matches both multi-worker (with "(win=...)") and single-worker (without "(win=...)") progress lines.
+    const m = /\[(1v1v1|1v1|2v2)\]\s+(warmstart|td-selfplay)\s+(\d+)\/(\d+)\s+\|\s+loss=([\d.]+)(?:\s+\(win=([\d.]+)\))?\s+\|\s+avgTurns=([\d.]+)/.exec(
       line
     );
     if (!m) return null;
     const vsHeur = /vsHeur\s+\d+W-\d+L-\d+D\s+\(([\d.]+)%\)/.exec(line);
+    const loss = Number(m[5]);
+    const windowLoss = m[6] !== undefined ? Number(m[6]) : loss;
     return {
       variant: (m[1] as GameVariant) || variant,
       phase: m[2] as 'warmstart' | 'td-selfplay',
       done: Number(m[3]),
       total: Number(m[4]),
-      loss: Number(m[5]),
-      windowLoss: Number(m[6]),
+      loss,
+      windowLoss,
       avgTurns: Number(m[7]),
       ...(vsHeur ? { vsHeurRate: Number(vsHeur[1]) / 100 } : {}),
     };
   };
 
+  const cleanupChildren = () => {
+    if (activeTrainChild) {
+      trainCancelRequested = true;
+      try {
+        activeTrainChild.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+      activeTrainChild = null;
+    }
+    if (activeBenchChild) {
+      benchCancelRequested = true;
+      try {
+        activeBenchChild.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+      activeBenchChild = null;
+    }
+  };
+
   return {
     name: 'td-trainer-studio-dev-api',
     configureServer(server) {
+      server.httpServer?.once('close', cleanupChildren);
+
       server.middlewares.use(async (req, res, next) => {
         const rawUrl = req.url ?? '';
         if (!rawUrl.startsWith('/__trainer_api/')) {
           return next();
         }
+        if (!isLoopbackRequest(req)) {
+          return sendJson(res, 403, {
+            error: 'Trainer Studio API is restricted to localhost loopback requests.',
+          });
+        }
         const [pathname] = rawUrl.split('?');
         const method = (req.method ?? 'GET').toUpperCase();
+        if (method === 'POST') {
+          const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
+          if (!contentType.includes('application/json')) {
+            return sendJson(res, 415, { error: 'Content-Type must be application/json.' });
+          }
+        }
 
         try {
           if (pathname === '/__trainer_api/system' && method === 'GET') {
@@ -326,7 +526,7 @@ export function trainerStudioPlugin(): Plugin {
           }
 
           if (pathname === '/__trainer_api/models' && method === 'GET') {
-            return sendJson(res, 200, listAllModels());
+            return sendJson(res, 200, await listAllModelsAsync());
           }
 
           if (pathname === '/__trainer_api/models/import' && method === 'POST') {
@@ -336,13 +536,26 @@ export function trainerStudioPlugin(): Plugin {
               bundles?: Array<{ fileName?: string; content: string }>;
             }>(req);
 
-            if (!body.bundles || body.bundles.length === 0) {
+            if (!Array.isArray(body.bundles) || body.bundles.length === 0) {
               return sendJson(res, 400, { error: 'No weight JSON files provided.' });
             }
 
             const mergedVariants: Partial<Record<GameVariant, TDVariantWeights>> = {};
             for (const b of body.bundles) {
-              const checked = validateTDModelBundle(JSON.parse(b.content));
+              if (!b || typeof b.content !== 'string') {
+                return sendJson(res, 400, {
+                  error: `${b?.fileName || 'Bundle'}: Missing string JSON content.`,
+                });
+              }
+              let parsedBundle: unknown;
+              try {
+                parsedBundle = JSON.parse(b.content);
+              } catch {
+                return sendJson(res, 400, {
+                  error: `${b.fileName || 'Bundle'}: Invalid JSON syntax.`,
+                });
+              }
+              const checked = validateTDModelBundle(parsedBundle);
               if (!checked.valid || !checked.bundle) {
                 return sendJson(res, 400, {
                   error: `${b.fileName || 'Bundle'}: ${checked.error ?? 'Invalid bundle'}`,
@@ -358,7 +571,10 @@ export function trainerStudioPlugin(): Plugin {
 
             const modelName = (body.name || 'Imported Model').trim();
             const id = slugifyId(modelName);
-            const dir = path.join(modelsRoot, id);
+            const dir = resolveSafeModelDir(modelsRoot, id);
+            if (!dir) {
+              return sendJson(res, 400, { error: 'Generated invalid model ID.' });
+            }
             fs.mkdirSync(dir, { recursive: true });
 
             for (const v of variantKeys) {
@@ -367,10 +583,9 @@ export function trainerStudioPlugin(): Plugin {
                 featureVersion: TD_FEATURE_VERSION,
                 variants: { [v]: mergedVariants[v]! },
               };
-              fs.writeFileSync(
+              writeFileAtomicSync(
                 path.join(dir, `tdWeights.${v}.json`),
-                JSON.stringify(singleBundle),
-                'utf-8'
+                JSON.stringify(singleBundle)
               );
             }
 
@@ -383,9 +598,9 @@ export function trainerStudioPlugin(): Plugin {
               updatedAt: now,
               variants: {},
             };
-            fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify(meta, null, 2), 'utf-8');
+            writeFileAtomicSync(path.join(dir, 'meta.json'), JSON.stringify(meta, null, 2));
             const refreshed = refreshModelMetaFromDisk(dir, modelName);
-            return sendJson(res, 200, { model: refreshed, ...listAllModels() });
+            return sendJson(res, 200, { model: refreshed, ...(await listAllModelsAsync()) });
           }
 
           const modelActionMatch = /^\/__trainer_api\/models\/([^/]+)\/([a-z-]+)(?:\/(1v1v1|1v1|2v2))?$/.exec(
@@ -393,36 +608,48 @@ export function trainerStudioPlugin(): Plugin {
           );
           if (modelActionMatch) {
             const modelId = decodeURIComponent(modelActionMatch[1]);
-            if (!isSafeModelId(modelId)) {
+            const modelDir = resolveSafeModelDir(modelsRoot, modelId);
+            if (!modelDir) {
               return sendJson(res, 400, { error: 'Invalid model ID.' });
             }
             const action = modelActionMatch[2];
             const variantArg = modelActionMatch[3] as GameVariant | undefined;
-            const modelDir = path.join(modelsRoot, modelId);
 
             if (!fs.existsSync(modelDir)) {
               return sendJson(res, 404, { error: `Model "${modelId}" not found.` });
             }
 
             if (action === 'set-primary' && method === 'POST') {
-              let copiedCount = 0;
-              for (const v of ALL_VARIANTS) {
-                const src = path.join(modelDir, `tdWeights.${v}.json`);
-                if (fs.existsSync(src)) {
-                  fs.copyFileSync(src, path.join(dataRoot, `tdWeights.${v}.json`));
-                  copiedCount += 1;
-                }
-              }
-              if (copiedCount === 0) {
+              const body = await readJsonBody<{ allowPartial?: boolean }>(req);
+              const available = ALL_VARIANTS.filter((v) =>
+                fs.existsSync(path.join(modelDir, `tdWeights.${v}.json`))
+              );
+              const missing = ALL_VARIANTS.filter((v) => !available.includes(v));
+              if (available.length === 0) {
                 return sendJson(res, 400, {
                   error: 'Model has no valid variant weights to promote to primary.',
                 });
               }
+              if (missing.length > 0 && !body.allowPartial) {
+                return sendJson(res, 400, {
+                  error: `Model is missing variant(s): ${missing.join(', ')}. Promoting would mix variants with the previous Primary model. Pass allowPartial: true to promote anyway.`,
+                  missingVariants: missing,
+                  availableVariants: available,
+                });
+              }
+              for (const v of available) {
+                fs.copyFileSync(
+                  path.join(modelDir, `tdWeights.${v}.json`),
+                  path.join(dataRoot, `tdWeights.${v}.json`)
+                );
+              }
               setPrimaryModelId(modelId);
               return sendJson(res, 200, {
                 ok: true,
-                copiedVariants: copiedCount,
-                ...listAllModels(),
+                copiedVariants: available.length,
+                updatedVariants: available,
+                keptVariants: missing,
+                ...(await listAllModelsAsync()),
               });
             }
 
@@ -431,7 +658,10 @@ export function trainerStudioPlugin(): Plugin {
               const srcMeta = refreshModelMetaFromDisk(modelDir, modelId);
               const newName = (body.name || `${srcMeta?.name || modelId} Copy`).trim();
               const newId = slugifyId(newName);
-              const newDir = path.join(modelsRoot, newId);
+              const newDir = resolveSafeModelDir(modelsRoot, newId);
+              if (!newDir) {
+                return sendJson(res, 400, { error: 'Invalid clone ID.' });
+              }
               fs.mkdirSync(newDir, { recursive: true });
               for (const v of ALL_VARIANTS) {
                 const src = path.join(modelDir, `tdWeights.${v}.json`);
@@ -449,9 +679,9 @@ export function trainerStudioPlugin(): Plugin {
                 resumedFrom: modelId,
                 variants: {},
               };
-              fs.writeFileSync(path.join(newDir, 'meta.json'), JSON.stringify(meta, null, 2), 'utf-8');
+              writeFileAtomicSync(path.join(newDir, 'meta.json'), JSON.stringify(meta, null, 2));
               const refreshed = refreshModelMetaFromDisk(newDir, newName);
-              return sendJson(res, 200, { model: refreshed, ...listAllModels() });
+              return sendJson(res, 200, { model: refreshed, ...(await listAllModelsAsync()) });
             }
 
             if (action === 'rename' && method === 'POST') {
@@ -461,8 +691,8 @@ export function trainerStudioPlugin(): Plugin {
               if (body.name?.trim()) meta.name = body.name.trim();
               if (body.notes !== undefined) meta.notes = body.notes.trim();
               meta.updatedAt = new Date().toISOString();
-              fs.writeFileSync(path.join(modelDir, 'meta.json'), JSON.stringify(meta, null, 2), 'utf-8');
-              return sendJson(res, 200, { model: meta, ...listAllModels() });
+              writeFileAtomicSync(path.join(modelDir, 'meta.json'), JSON.stringify(meta, null, 2));
+              return sendJson(res, 200, { model: meta, ...(await listAllModelsAsync()) });
             }
 
             if (action === 'export' && method === 'GET' && variantArg) {
@@ -476,7 +706,7 @@ export function trainerStudioPlugin(): Plugin {
                 'Content-Disposition',
                 `attachment; filename="${modelId}.tdWeights.${variantArg}.json"`
               );
-              res.end(fs.readFileSync(fPath, 'utf-8'));
+              res.end(await fs.promises.readFile(fPath, 'utf-8'));
               return;
             }
           }
@@ -484,7 +714,8 @@ export function trainerStudioPlugin(): Plugin {
           const deleteMatch = /^\/__trainer_api\/models\/([^/]+)$/.exec(pathname);
           if (deleteMatch && method === 'DELETE') {
             const modelId = decodeURIComponent(deleteMatch[1]);
-            if (!isSafeModelId(modelId)) {
+            const modelDir = resolveSafeModelDir(modelsRoot, modelId);
+            if (!modelDir) {
               return sendJson(res, 400, { error: 'Invalid model ID.' });
             }
             if (modelId === getPrimaryModelId()) {
@@ -492,12 +723,11 @@ export function trainerStudioPlugin(): Plugin {
                 error: 'Cannot delete the active Primary model. Select another Primary model first.',
               });
             }
-            const modelDir = path.join(modelsRoot, modelId);
             if (!fs.existsSync(modelDir)) {
               return sendJson(res, 404, { error: 'Model not found.' });
             }
             fs.rmSync(modelDir, { recursive: true, force: true });
-            return sendJson(res, 200, listAllModels());
+            return sendJson(res, 200, await listAllModelsAsync());
           }
 
           // Start TD training into a brand new model folder (never deleting previous weights!)
@@ -526,49 +756,108 @@ export function trainerStudioPlugin(): Plugin {
               evalOnly?: boolean;
             }>(req);
 
-            if (body.resumeModelId && !isSafeModelId(body.resumeModelId)) {
-              return sendJson(res, 400, { error: 'Invalid resume model ID.' });
+            let resumeDir: string | null = null;
+            if (body.resumeModelId) {
+              resumeDir = resolveSafeModelDir(modelsRoot, body.resumeModelId);
+              if (!resumeDir) {
+                return sendJson(res, 400, { error: 'Invalid resume model ID.' });
+              }
+              if (!fs.existsSync(resumeDir)) {
+                return sendJson(res, 404, { error: `Resume model "${body.resumeModelId}" not found.` });
+              }
+            }
+
+            if (
+              body.variant !== undefined &&
+              body.variant !== 'all' &&
+              !ALL_VARIANTS.includes(body.variant)
+            ) {
+              return sendJson(res, 400, { error: 'Invalid variant specified.' });
+            }
+            const activation = body.activation ?? 'tanh';
+            if (!ALLOWED_ACTIVATIONS.has(activation)) {
+              return sendJson(res, 400, { error: 'Invalid activation function.' });
+            }
+
+            let warmstartGames: number;
+            let tdGames: number;
+            let lambdaVal: number;
+            let alphaVal: number;
+            let warmstartAlphaVal: number;
+            let batchSize: number;
+            let distillWeight: number;
+            let evalGames: number;
+            let workers: number;
+            let seed: number;
+            let logEvery: number;
+            try {
+              warmstartGames = parseFiniteInt(body.warmstartGames, 5000, 0, 1_000_000, 'warmstartGames');
+              tdGames = parseFiniteInt(body.games, 2000, 0, 1_000_000, 'games');
+              lambdaVal = parseFiniteFloat(body.lambda, 0.7, 0, 1, 'lambda');
+              alphaVal = parseFiniteFloat(body.alpha, 0.0003, 0, 1, 'alpha');
+              warmstartAlphaVal = parseFiniteFloat(body.warmstartAlpha, 0.0008, 0, 1, 'warmstartAlpha');
+              batchSize = parseFiniteInt(body.batchSize, 32, 1, 4096, 'batchSize');
+              distillWeight = parseFiniteFloat(body.distillWeight, 0.55, 0, 1, 'distillWeight');
+              evalGames = parseFiniteInt(body.evalGames, 40, 0, 10_000, 'evalGames');
+              workers = parseFiniteInt(
+                body.workers,
+                Math.min(4, Math.max(1, os.cpus().length)),
+                1,
+                Math.max(1, os.cpus().length * 2),
+                'workers'
+              );
+              seed = parseFiniteInt(body.seed, 202611, -2_000_000_000, 2_000_000_000, 'seed');
+              logEvery = parseFiniteInt(body.logEvery, 100, 1, 100_000, 'logEvery');
+            } catch (err) {
+              return sendJson(res, 400, {
+                error: err instanceof Error ? err.message : 'Invalid training parameter.',
+              });
             }
 
             ensureBundledSeeded();
             const variants: GameVariant[] =
               !body.variant || body.variant === 'all' ? ['1v1', '1v1v1', '2v2'] : [body.variant];
 
+            const evalOnly = Boolean(body.evalOnly);
             const modelName = (body.modelName || `TD Run (${variants.join(',')})`).trim();
-            const modelId = slugifyId(modelName);
-            const targetDir = path.join(modelsRoot, modelId);
-            fs.mkdirSync(targetDir, { recursive: true });
-
-            // If resuming from an existing model, pre-copy any un-trained variants so the new model keeps complete coverage
-            const resumeDir = body.resumeModelId ? path.join(modelsRoot, body.resumeModelId) : null;
-            if (resumeDir && fs.existsSync(resumeDir)) {
-              for (const v of ALL_VARIANTS) {
-                const srcFile = path.join(resumeDir, `tdWeights.${v}.json`);
-                if (fs.existsSync(srcFile)) {
-                  fs.copyFileSync(srcFile, path.join(targetDir, `tdWeights.${v}.json`));
-                }
-              }
+            const modelId = evalOnly ? (body.resumeModelId || 'eval-only') : slugifyId(modelName);
+            const targetDir = evalOnly ? null : resolveSafeModelDir(modelsRoot, modelId);
+            if (!evalOnly && !targetDir) {
+              return sendJson(res, 400, { error: 'Generated invalid model ID.' });
             }
+            const evalLogDir = evalOnly ? os.tmpdir() : targetDir!;
 
             const now = new Date().toISOString();
-            const initialMeta: StoredModelMeta = {
-              id: modelId,
-              name: modelName,
-              notes: (body.notes ?? '').trim(),
-              createdAt: now,
-              updatedAt: now,
-              ...(body.resumeModelId ? { resumedFrom: body.resumeModelId } : {}),
-              lastTrainConfig: body,
-              variants: {},
-            };
-            fs.writeFileSync(
-              path.join(targetDir, 'meta.json'),
-              JSON.stringify(initialMeta, null, 2),
-              'utf-8'
-            );
+            if (targetDir) {
+              fs.mkdirSync(targetDir, { recursive: true });
+              // If resuming from an existing model, pre-copy any un-trained variants so the new model keeps complete coverage
+              if (resumeDir) {
+                for (const v of ALL_VARIANTS) {
+                  const srcFile = path.join(resumeDir, `tdWeights.${v}.json`);
+                  if (fs.existsSync(srcFile)) {
+                    fs.copyFileSync(srcFile, path.join(targetDir, `tdWeights.${v}.json`));
+                  }
+                }
+              }
+
+              const initialMeta: StoredModelMeta = {
+                id: modelId,
+                name: modelName,
+                notes: (body.notes ?? '').trim(),
+                createdAt: now,
+                updatedAt: now,
+                ...(body.resumeModelId ? { resumedFrom: body.resumeModelId } : {}),
+                lastTrainConfig: body,
+                variants: {},
+              };
+              writeFileAtomicSync(
+                path.join(targetDir, 'meta.json'),
+                JSON.stringify(initialMeta, null, 2)
+              );
+            }
 
             trainCancelRequested = false;
-            trainJob = {
+            const job: TrainJobState = {
               id: `train_${Date.now()}`,
               running: true,
               modelId,
@@ -580,7 +869,9 @@ export function trainerStudioPlugin(): Plugin {
               exitCode: null,
               error: null,
               logs: [
-                `Starting training into new model "${modelName}" (${modelId})`,
+                evalOnly
+                  ? `Starting eval-only run on "${body.resumeModelId || 'bundled weights'}"`
+                  : `Starting training into new model "${modelName}" (${modelId})`,
                 body.resumeModelId
                   ? `Resuming from existing model "${body.resumeModelId}" (existing weights preserved untouched)`
                   : 'Initializing fresh funnel weights (existing weights untouched)',
@@ -588,47 +879,50 @@ export function trainerStudioPlugin(): Plugin {
               metrics: [],
               latestProgress: null,
             };
+            trainJob = job;
 
-            const { cmd, prefixArgs, useShell } = resolveTsxCommand();
+            const { cmd, prefixArgs } = resolveTsxCommand();
             const runSequence = async () => {
               try {
                 for (let i = 0; i < variants.length; i++) {
                   if (trainCancelRequested) break;
                   const v = variants[i];
-                  if (trainJob) trainJob.currentVariant = v;
+                  job.currentVariant = v;
 
-                  const outPath = path.join(targetDir, `tdWeights.${v}.json`);
+                  const outPath = targetDir
+                    ? path.join(targetDir, `tdWeights.${v}.json`)
+                    : path.join(evalLogDir, `tdWeights.eval.${v}.json`);
                   const args = [
                     ...prefixArgs,
                     path.join(rootDir, 'scripts', 'train-td.ts'),
                     '--variant',
                     v,
                     '--activation',
-                    body.activation ?? 'tanh',
+                    activation,
                     '--warmstart-games',
-                    String(Math.max(0, Math.floor(body.warmstartGames ?? 5000))),
+                    String(warmstartGames),
                     '--games',
-                    String(Math.max(0, Math.floor(body.games ?? 2000))),
+                    String(tdGames),
                     '--lambda',
-                    String(body.lambda ?? 0.7),
+                    String(lambdaVal),
                     '--alpha',
-                    String(body.alpha ?? 0.0003),
+                    String(alphaVal),
                     '--warmstart-alpha',
-                    String(body.warmstartAlpha ?? 0.0008),
+                    String(warmstartAlphaVal),
                     '--batch-size',
-                    String(Math.max(1, Math.floor(body.batchSize ?? 32))),
+                    String(batchSize),
                     '--distill',
-                    String(body.distillWeight ?? 0.55),
+                    String(distillWeight),
                     '--eval-games',
-                    String(Math.max(0, Math.floor(body.evalGames ?? 40))),
+                    String(evalGames),
                     '--workers',
-                    String(Math.max(1, Math.floor(body.workers ?? Math.min(4, os.cpus().length)))),
+                    String(workers),
                     '--seed',
-                    String(Math.floor((body.seed ?? 202611) + i * 10000)),
+                    String(seed + i * 10000),
                     '--log-every',
-                    String(Math.max(1, Math.floor(body.logEvery ?? 100))),
+                    String(logEvery),
                     '--log-file',
-                    path.join(targetDir, 'tdTraining.log'),
+                    path.join(evalLogDir, evalOnly ? `tdEval-${Date.now()}.log` : 'tdTraining.log'),
                     '--out',
                     outPath,
                   ];
@@ -636,7 +930,7 @@ export function trainerStudioPlugin(): Plugin {
                   if (resumeDir && fs.existsSync(path.join(resumeDir, `tdWeights.${v}.json`))) {
                     args.push('--resume', path.join(resumeDir, `tdWeights.${v}.json`));
                   }
-                  if (body.evalOnly) {
+                  if (evalOnly) {
                     args.push('--eval-only');
                   }
 
@@ -645,92 +939,98 @@ export function trainerStudioPlugin(): Plugin {
                     const finish = (exitCode: number) => {
                       if (settled) return;
                       settled = true;
-                      activeTrainChild = null;
+                      if (activeTrainChild === child) {
+                        activeTrainChild = null;
+                      }
                       resolve(exitCode);
                     };
 
                     const child = spawn(cmd, args, {
                       cwd: rootDir,
-                      shell: useShell,
+                      shell: false,
                       stdio: ['ignore', 'pipe', 'pipe'],
                     });
                     activeTrainChild = child;
 
-                    let buf = '';
-                    const handleText = (chunk: Buffer) => {
-                      buf += chunk.toString('utf-8');
-                      const lines = buf.split(/\r?\n/);
-                      buf = lines.pop() ?? '';
-                      for (const line of lines) {
-                        const trimmed = line.trim();
-                        if (!trimmed || !trainJob) continue;
-                        trainJob.logs.push(trimmed);
-                        if (trainJob.logs.length > 500) {
-                          trainJob.logs.splice(0, trainJob.logs.length - 500);
-                        }
-                        const pt = parseProgressLine(v, trimmed);
-                        if (pt) {
-                          trainJob.latestProgress = pt;
-                          trainJob.metrics.push(pt);
-                          if (trainJob.metrics.length > 600) {
-                            trainJob.metrics.splice(0, trainJob.metrics.length - 600);
-                          }
+                    let stdoutBuf = '';
+                    let stderrBuf = '';
+                    const processLine = (trimmed: string) => {
+                      if (!trimmed) return;
+                      job.logs.push(trimmed);
+                      if (job.logs.length > 500) {
+                        job.logs.splice(0, job.logs.length - 500);
+                      }
+                      const pt = parseProgressLine(v, trimmed);
+                      if (pt) {
+                        job.latestProgress = pt;
+                        job.metrics.push(pt);
+                        if (job.metrics.length > 600) {
+                          job.metrics.splice(0, job.metrics.length - 600);
                         }
                       }
                     };
-
-                    child.stdout?.on('data', handleText);
-                    child.stderr?.on('data', handleText);
-                    child.on('error', (err) => {
-                      if (trainJob) {
-                        trainJob.logs.push(`Failed to launch trainer: ${err.message}`);
+                    const handleStream = (isErr: boolean) => (chunk: Buffer) => {
+                      const text = chunk.toString('utf-8');
+                      if (isErr) {
+                        stderrBuf += text;
+                        const lines = stderrBuf.split(/\r?\n/);
+                        stderrBuf = lines.pop() ?? '';
+                        for (const line of lines) processLine(line.trim());
+                      } else {
+                        stdoutBuf += text;
+                        const lines = stdoutBuf.split(/\r?\n/);
+                        stdoutBuf = lines.pop() ?? '';
+                        for (const line of lines) processLine(line.trim());
                       }
+                    };
+
+                    child.stdout?.on('data', handleStream(false));
+                    child.stderr?.on('data', handleStream(true));
+                    child.on('error', (err) => {
+                      job.logs.push(`Failed to launch trainer: ${err.message}`);
                       finish(1);
                     });
                     child.on('close', (exitCode) => {
-                      if (buf.trim() && trainJob) {
-                        trainJob.logs.push(buf.trim());
-                      }
+                      if (stdoutBuf.trim()) processLine(stdoutBuf.trim());
+                      if (stderrBuf.trim()) processLine(stderrBuf.trim());
                       finish(exitCode ?? 1);
                     });
                   });
 
                   if (code !== 0) {
-                    if (trainJob) {
-                      trainJob.exitCode = code;
-                      trainJob.error = trainCancelRequested
-                        ? 'Training cancelled by user.'
-                        : `Trainer exited with code ${code} on variant ${v}.`;
-                    }
+                    job.exitCode = code;
+                    job.error = trainCancelRequested
+                      ? 'Training cancelled by user.'
+                      : `Trainer exited with code ${code} on variant ${v}.`;
                     break;
                   }
 
-                  refreshModelMetaFromDisk(targetDir, modelName);
+                  if (targetDir) {
+                    refreshModelMetaFromDisk(targetDir, modelName);
+                  }
                 }
 
-                if (trainJob) {
+                if (targetDir) {
                   refreshModelMetaFromDisk(targetDir, modelName);
-                  if (trainJob.exitCode === null) {
-                    trainJob.exitCode = trainCancelRequested ? 130 : 0;
-                  }
-                  if (trainCancelRequested && !trainJob.error) {
-                    trainJob.error = 'Training cancelled by user.';
-                  }
-                  trainJob.running = false;
-                  trainJob.finishedAt = new Date().toISOString();
                 }
+                if (job.exitCode === null) {
+                  job.exitCode = trainCancelRequested ? 130 : 0;
+                }
+                if (trainCancelRequested && !job.error) {
+                  job.error = 'Training cancelled by user.';
+                }
+                job.running = false;
+                job.finishedAt = new Date().toISOString();
               } catch (err) {
-                if (trainJob) {
-                  trainJob.running = false;
-                  trainJob.finishedAt = new Date().toISOString();
-                  trainJob.exitCode = 1;
-                  trainJob.error = err instanceof Error ? err.message : String(err);
-                }
+                job.running = false;
+                job.finishedAt = new Date().toISOString();
+                job.exitCode = 1;
+                job.error = err instanceof Error ? err.message : String(err);
               }
             };
 
             void runSequence();
-            return sendJson(res, 200, trainJob);
+            return sendJson(res, 200, job);
           }
 
           if (pathname === '/__trainer_api/train/status' && method === 'GET') {
@@ -764,46 +1064,78 @@ export function trainerStudioPlugin(): Plugin {
               }>;
             }>(req);
 
-            if (!body.contestants || body.contestants.length < 2) {
+            const mode = body.mode || 'matchup';
+            if (!ALLOWED_BENCH_MODES.has(mode)) {
+              return sendJson(res, 400, { error: 'Invalid benchmark mode.' });
+            }
+            const variant = body.variant || '1v1';
+            if (!ALL_VARIANTS.includes(variant)) {
+              return sendJson(res, 400, { error: 'Invalid benchmark variant.' });
+            }
+            if (!Array.isArray(body.contestants) || body.contestants.length < 2) {
               return sendJson(res, 400, { error: 'Select at least 2 contestants to compare.' });
             }
 
-            const resolvedContestants = body.contestants.map((c) => {
+            let games: number;
+            let seed: number;
+            let workers: number;
+            try {
+              games = parseFiniteInt(body.games, 40, 2, 100_000, 'games');
+              seed = parseFiniteInt(body.seed, 202611, -2_000_000_000, 2_000_000_000, 'seed');
+              workers = parseFiniteInt(
+                body.workers,
+                Math.min(8, Math.max(1, os.cpus().length - 1 || 1)),
+                1,
+                Math.max(1, os.cpus().length * 2),
+                'workers'
+              );
+            } catch (err) {
+              return sendJson(res, 400, {
+                error: err instanceof Error ? err.message : 'Invalid benchmark parameter.',
+              });
+            }
+
+            const resolvedContestants = [];
+            for (const c of body.contestants) {
+              if (!c || typeof c.id !== 'string' || typeof c.label !== 'string' || !ALLOWED_BACKENDS.has(c.backend)) {
+                return sendJson(res, 400, { error: 'Invalid contestant configuration.' });
+              }
               let weightsPath: string | undefined;
               if (c.backend !== 'heuristic' && c.modelId) {
-                weightsPath = path.join(modelsRoot, c.modelId, `tdWeights.${body.variant}.json`);
+                const cDir = resolveSafeModelDir(modelsRoot, c.modelId);
+                if (!cDir) {
+                  return sendJson(res, 400, { error: `Invalid contestant model ID: ${c.modelId}` });
+                }
+                weightsPath = path.join(cDir, `tdWeights.${variant}.json`);
               }
-              return {
+              resolvedContestants.push({
                 id: c.id,
                 label: c.label,
                 backend: c.backend,
                 ...(weightsPath ? { weightsPath } : {}),
-              };
-            });
+              });
+            }
 
             fs.mkdirSync(modelsRoot, { recursive: true });
             const jobCfgPath = path.join(modelsRoot, '.last-benchmark-job.json');
-            fs.writeFileSync(
+            writeFileAtomicSync(
               jobCfgPath,
               JSON.stringify(
                 {
-                  mode: body.mode || 'matchup',
-                  variant: body.variant || '1v1',
-                  games: Math.max(2, Math.floor(body.games || 40)),
-                  seed: Math.floor(body.seed ?? 202611),
-                  workers: Math.max(
-                    1,
-                    Math.floor(body.workers ?? Math.min(8, Math.max(1, os.cpus().length - 1 || 1)))
-                  ),
+                  mode,
+                  variant,
+                  games,
+                  seed,
+                  workers,
                   contestants: resolvedContestants,
                 },
                 null,
                 2
-              ),
-              'utf-8'
+              )
             );
 
-            benchJob = {
+            benchCancelRequested = false;
+            const job: BenchmarkJobState = {
               id: `bench_${Date.now()}`,
               running: true,
               startedAt: new Date().toISOString(),
@@ -812,16 +1144,17 @@ export function trainerStudioPlugin(): Plugin {
               error: null,
               progress: {
                 doneGames: 0,
-                totalGames: Math.max(2, Math.floor(body.games || 40)),
+                totalGames: games,
                 pairIndex: 1,
                 totalPairs: 1,
                 pairLabel: 'Starting...',
               },
-              logs: [`Running ${body.mode} benchmark (${body.variant}, ${body.games} games/pair)`],
+              logs: [`Running ${mode} benchmark (${variant}, ${games} games/pair)`],
               result: null,
             };
+            benchJob = job;
 
-            const { cmd, prefixArgs, useShell } = resolveTsxCommand();
+            const { cmd, prefixArgs } = resolveTsxCommand();
             const child = spawn(
               cmd,
               [
@@ -832,64 +1165,78 @@ export function trainerStudioPlugin(): Plugin {
               ],
               {
                 cwd: rootDir,
-                shell: useShell,
+                shell: false,
                 stdio: ['ignore', 'pipe', 'pipe'],
               }
             );
             activeBenchChild = child;
 
-            let buf = '';
-            const handleChunk = (chunk: Buffer) => {
-              buf += chunk.toString('utf-8');
-              const lines = buf.split(/\r?\n/);
-              buf = lines.pop() ?? '';
-              for (const line of lines) {
-                if (!benchJob) continue;
-                if (line.startsWith('__COMPARE_JSON__')) {
-                  try {
-                    const msg = JSON.parse(line.slice('__COMPARE_JSON__'.length)) as {
-                      type: string;
-                      payload: unknown;
-                    };
-                    if (msg.type === 'progress') {
-                      benchJob.progress = msg.payload as BenchmarkJobState['progress'];
-                    } else if (msg.type === 'result') {
-                      benchJob.result = msg.payload;
-                    }
-                  } catch {
-                    // ignore malformed line
+            let stdoutBuf = '';
+            let stderrBuf = '';
+            const processLine = (line: string) => {
+              if (line.startsWith('__COMPARE_JSON__')) {
+                try {
+                  const msg = JSON.parse(line.slice('__COMPARE_JSON__'.length)) as {
+                    type: string;
+                    payload: unknown;
+                  };
+                  if (msg.type === 'progress') {
+                    job.progress = msg.payload as BenchmarkJobState['progress'];
+                  } else if (msg.type === 'result') {
+                    job.result = msg.payload;
                   }
-                } else if (line.trim()) {
-                  benchJob.logs.push(line.trim());
+                } catch {
+                  // ignore malformed line
+                }
+              } else if (line.trim()) {
+                job.logs.push(line.trim());
+                if (job.logs.length > 500) {
+                  job.logs.splice(0, job.logs.length - 500);
                 }
               }
             };
+            const handleChunk = (isErr: boolean) => (chunk: Buffer) => {
+              const text = chunk.toString('utf-8');
+              if (isErr) {
+                stderrBuf += text;
+                const lines = stderrBuf.split(/\r?\n/);
+                stderrBuf = lines.pop() ?? '';
+                for (const line of lines) processLine(line);
+              } else {
+                stdoutBuf += text;
+                const lines = stdoutBuf.split(/\r?\n/);
+                stdoutBuf = lines.pop() ?? '';
+                for (const line of lines) processLine(line);
+              }
+            };
 
-            child.stdout?.on('data', handleChunk);
-            child.stderr?.on('data', handleChunk);
+            child.stdout?.on('data', handleChunk(false));
+            child.stderr?.on('data', handleChunk(true));
             child.on('error', (err) => {
-              activeBenchChild = null;
-              if (!benchJob) return;
-              benchJob.logs.push(`Failed to launch benchmark: ${err.message}`);
-              benchJob.running = false;
-              benchJob.finishedAt = new Date().toISOString();
-              benchJob.exitCode = 1;
-              benchJob.error = err.message;
+              if (activeBenchChild === child) activeBenchChild = null;
+              job.logs.push(`Failed to launch benchmark: ${err.message}`);
+              job.running = false;
+              job.finishedAt = new Date().toISOString();
+              job.exitCode = 1;
+              job.error = err.message;
             });
             child.on('close', (code) => {
-              activeBenchChild = null;
-              if (!benchJob) return;
-              benchJob.running = false;
-              benchJob.finishedAt = new Date().toISOString();
-              benchJob.exitCode = code ?? 1;
-              if (code !== 0 && !benchJob.error) {
-                benchJob.error =
-                  benchJob.logs[benchJob.logs.length - 1] ||
+              if (stdoutBuf.trim()) processLine(stdoutBuf);
+              if (stderrBuf.trim()) processLine(stderrBuf);
+              if (activeBenchChild === child) activeBenchChild = null;
+              job.running = false;
+              job.finishedAt = new Date().toISOString();
+              job.exitCode = code ?? (benchCancelRequested ? 130 : 1);
+              if (benchCancelRequested) {
+                job.error = 'Benchmark cancelled by user.';
+              } else if (code !== 0 && !job.error) {
+                job.error =
+                  job.logs[job.logs.length - 1] ||
                   `Benchmark exited with code ${code ?? 1}.`;
               }
             });
 
-            return sendJson(res, 200, benchJob);
+            return sendJson(res, 200, job);
           }
 
           if (pathname === '/__trainer_api/benchmark/status' && method === 'GET') {
@@ -897,10 +1244,10 @@ export function trainerStudioPlugin(): Plugin {
           }
 
           if (pathname === '/__trainer_api/benchmark/stop' && method === 'POST') {
+            benchCancelRequested = true;
             if (activeBenchChild) {
               activeBenchChild.kill('SIGTERM');
-            }
-            if (benchJob) {
+            } else if (benchJob?.running) {
               benchJob.running = false;
               benchJob.finishedAt = new Date().toISOString();
               benchJob.error = 'Benchmark cancelled by user.';

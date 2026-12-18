@@ -42,6 +42,32 @@ export interface GraphAnnotationItem {
   label: string;
 }
 
+function drawRoundRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const maybeRoundRect = (ctx as CanvasRenderingContext2D & { roundRect?: unknown }).roundRect;
+  if (typeof maybeRoundRect === 'function') {
+    ctx.roundRect(x, y, w, h, r);
+    return;
+  }
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.arcTo(x + w, y, x + w, y + radius, radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.arcTo(x + w, y + h, x + w - radius, y + h, radius);
+  ctx.lineTo(x + radius, y + h);
+  ctx.arcTo(x, y + h, x, y + h - radius, radius);
+  ctx.lineTo(x, y + radius);
+  ctx.arcTo(x, y, x + radius, y, radius);
+  ctx.closePath();
+}
+
 const ROMAN_AGES = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'];
 const PLOT_PAD_TOP = 44;
 const PLOT_PAD_BOTTOM = 38;
@@ -204,7 +230,7 @@ export function computePlotDimensions(
   };
 }
 
-function computeXTickStep(maxTurn: number, pxPerTurn: number): number {
+function computeXTickStep(pxPerTurn: number): number {
   const candidates = [1, 2, 5, 10, 20, 25, 50, 100];
   for (const step of candidates) {
     if (step * pxPerTurn >= 42) return step;
@@ -342,7 +368,7 @@ function drawRoundedPill(
   const x = cx - w / 2;
   const y = cy - h / 2;
   ctx.beginPath();
-  ctx.roundRect(x, y, w, h, 4);
+  drawRoundRectPath(ctx, x, y, w, h, 4);
   ctx.fillStyle = fill;
   ctx.fill();
   ctx.lineWidth = 1;
@@ -368,7 +394,7 @@ function drawXAxisTurns(
   ctx.lineTo(dims.padLeft + dims.plotW, baseY);
   ctx.stroke();
 
-  const step = computeXTickStep(dims.maxTurn, dims.pxPerTurn);
+  const step = computeXTickStep(dims.pxPerTurn);
   ctx.font = '10px "JetBrains Mono", monospace';
   ctx.fillStyle = palette.textSub;
   ctx.textAlign = 'center';
@@ -519,11 +545,14 @@ export function drawScoreYAxis(
   canvas.height = height * dpr;
   canvas.style.width = `${width}px`;
   canvas.style.height = `${height}px`;
-  const ctx = canvas.getContext('2d')!;
+  const { yMax, step } = computeNiceScoreScale(maxScore);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return { width, yMax, step };
+  }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
-  const { yMax, step } = computeNiceScoreScale(maxScore);
   const padTop = PLOT_PAD_TOP;
   const padBottom = PLOT_PAD_BOTTOM;
   const plotH = Math.max(100, height - padTop - padBottom);
@@ -577,7 +606,8 @@ export function drawScorePlotCanvas(
   canvas.height = dims.height * dpr;
   canvas.style.width = `${dims.width}px`;
   canvas.style.height = `${dims.height}px`;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, dims.width, dims.height);
 
@@ -675,7 +705,8 @@ export function drawEvalYAxis(
   canvas.height = height * dpr;
   canvas.style.width = `${width}px`;
   canvas.style.height = `${height}px`;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
@@ -731,7 +762,8 @@ export function drawEvalPlotCanvas(
   canvas.height = dims.height * dpr;
   canvas.style.width = `${dims.width}px`;
   canvas.style.height = `${dims.height}px`;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, dims.width, dims.height);
 
@@ -1122,7 +1154,10 @@ export async function exportFullScoreGraphPng(params: {
   const scale = 2;
   offscreen.width = fullW * scale;
   offscreen.height = fullH * scale;
-  const ctx = offscreen.getContext('2d')!;
+  const ctx = offscreen.getContext('2d');
+  if (!ctx) {
+    throw new Error('2D canvas context unavailable');
+  }
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
   ctx.fillStyle = palette.bg;
@@ -1185,7 +1220,10 @@ export async function exportFullEvalGraphPng(params: {
   const scale = 2;
   offscreen.width = fullW * scale;
   offscreen.height = fullH * scale;
-  const ctx = offscreen.getContext('2d')!;
+  const ctx = offscreen.getContext('2d');
+  if (!ctx) {
+    throw new Error('2D canvas context unavailable');
+  }
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
   ctx.fillStyle = palette.bg;

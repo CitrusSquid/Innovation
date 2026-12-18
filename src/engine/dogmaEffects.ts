@@ -1,7 +1,25 @@
 import { ALL_COLORS } from './constants';
-import { resolvePromptAges3to5, startDogmaStepAges3to5 } from './dogmaAges3to5';
-import { resolvePromptAges6to8, startDogmaStepAges6to8 } from './dogmaAges6to8';
-import { resolvePromptAges9to11, startDogmaStepAges9to11 } from './dogmaAges9to11';
+import {
+  finishB032AlchemyReturnNotice,
+  finishB053PhysicsReturnNotice,
+  resolvePromptAges3to5,
+  startDogmaStepAges3to5,
+} from './dogmaAges3to5';
+import {
+  advanceMassMediaReturn,
+  finishElectricityAfterReturn,
+  finishSkyscrapersAfterReturn,
+  finishVaccinationAfterReturn,
+  resolvePromptAges6to8,
+  startDogmaStepAges6to8,
+} from './dogmaAges6to8';
+import {
+  finishEscapismAfterReturn,
+  finishReclamationAfterReturn,
+  finishSolarSailingAfterReturn,
+  resolvePromptAges9to11,
+  startDogmaStepAges9to11,
+} from './dogmaAges9to11';
 import {
   buildViewerMessagesForParticipants,
   formatCardListFull,
@@ -21,10 +39,10 @@ import {
   transferCardFromHandToZone,
   tryClaimSpecialAchievementFromDogma,
   validateChooseCardsSelection,
+  wasDemandTransferred,
   type DogmaStepOutcome,
 } from './dogmaHelpers';
 import {
-  appendLog,
   drawCardFromAge,
   exchangeCards,
   getOpponents,
@@ -318,7 +336,7 @@ export function startDogmaStep(
         return continueOarsDemandLoop(state, ctx, execPlayer, ability);
       }
       // Ability 2: If no cards were transferred due to this demand, draw a [1].
-      if (ctx.demandTransferredByAbility?.[1]) {
+      if (wasDemandTransferred(ctx, 1)) {
         logStep(state, ctx, execPlayer.id, isDemand, 'Skipped [1] draw (a card was transferred by Oars demand).');
         return 'completed';
       }
@@ -455,7 +473,7 @@ export function startDogmaStep(
         'Had 3 Red cards on board',
         `Has ${redCount} Red card(s) (needs exactly 3 for Monument).`
       );
-      return 'completed';
+      return (state.phase as string) === 'gameover' ? 'gameover' : 'completed';
     }
 
     // (1) CLOTHING [Green] B007
@@ -897,7 +915,7 @@ export function startDogmaStep(
           withFive.length > 1 ? ', tied' : ''
         }).`
       );
-      return 'completed';
+      return (state.phase as string) === 'gameover' ? 'gameover' : 'completed';
     }
 
     // (2) ROAD BUILDING [Red] B017
@@ -1094,7 +1112,7 @@ export function startDogmaStep(
         });
         return 'awaiting_prompt';
       }
-      if (!ctx.demandTransferredByAbility?.[1]) {
+      if (!wasDemandTransferred(ctx, 1)) {
         logStep(state, ctx, execPlayer.id, isDemand, 'Skipped [1] draw & score (no card transferred on demand).');
         return 'completed';
       }
@@ -1313,14 +1331,53 @@ export function resolveDogmaPromptAnswer(
   const prevSubState = ctx.subState;
   ctx.subState = null;
 
+  // Centralized prompt answer validation across all prompt kinds
+  const selectedIds = action.selectedCardIds ?? [];
+  if (prompt.kind === 'choose_cards') {
+    validateChooseCardsSelection(prompt, selectedIds);
+  } else if (prompt.kind === 'choose_option') {
+    if (
+      !action.selectedOptionId ||
+      !prompt.options.some((o) => o.id === action.selectedOptionId)
+    ) {
+      throw new Error(`Invalid option selection: ${action.selectedOptionId ?? 'none'}`);
+    }
+  } else if (prompt.kind === 'choose_value') {
+    if (
+      action.selectedValue === undefined ||
+      !prompt.options.includes(action.selectedValue)
+    ) {
+      throw new Error(`Invalid value selection: ${action.selectedValue ?? 'none'}`);
+    }
+  } else if (prompt.kind === 'choose_color') {
+    if (action.selectedColor) {
+      if (!prompt.options.includes(action.selectedColor)) {
+        throw new Error(`Invalid color selection: ${action.selectedColor}`);
+      }
+    } else if (!prompt.allowSkip) {
+      throw new Error('Must select a color.');
+    }
+  } else if (prompt.kind === 'choose_yes_no') {
+    if (typeof action.confirmed !== 'boolean') {
+      throw new Error('Must confirm or decline.');
+    }
+  } else if (prompt.kind === 'choose_order') {
+    const ids = action.orderedCardIds ?? [];
+    const validIds = new Set(prompt.cards.map((c) => c.instanceId));
+    if (
+      ids.length !== prompt.cards.length ||
+      new Set(ids).size !== prompt.cards.length ||
+      !ids.every((id) => validIds.has(id))
+    ) {
+      throw new Error('Invalid card order provided.');
+    }
+  }
+
   // Generic splay prompt handler (only when no custom card-specific subState phase owns it)
   if (prompt.kind === 'choose_color' && prompt.splayDirection && !prevSubState) {
     const dirLabel = prompt.splayDirection;
     const isSharing = execPlayer.id !== ctx.activatingPlayerId && !isDemand;
     if (action.selectedColor) {
-      if (!prompt.options.includes(action.selectedColor)) {
-        throw new Error(`Invalid color selection: ${action.selectedColor}`);
-      }
       const changed = splayPlayerColor(
         state,
         execPlayer.id,
@@ -1336,12 +1393,6 @@ export function resolveDogmaPromptAnswer(
       throw new Error('Must select a color.');
     }
     return 'completed';
-  }
-
-  // Validate choose_cards selections cleanly
-  const selectedIds = action.selectedCardIds ?? [];
-  if (prompt.kind === 'choose_cards') {
-    validateChooseCardsSelection(prompt, selectedIds);
   }
 
   // Multi-card meld/tuck/return order prompt continuation
@@ -1367,18 +1418,121 @@ export function resolveDogmaPromptAnswer(
     if (prompt.kind !== 'choose_order') {
       throw new Error('Expected choose_order prompt.');
     }
-    return resolveMultiReturnOrderPrompt(
+    const returnPlayer = getPlayer(state, prompt.playerId);
+    const retOutcome = resolveMultiReturnOrderPrompt(
       state,
       ctx,
       prompt,
       action,
-      execPlayer,
+      returnPlayer,
       isDemand,
       prevSubState?.tempCards ?? [],
       stepCardName,
-      ability,
-      prevSubState?.postReturnAction
+      prevSubState ?? undefined
     );
+    if (retOutcome !== 'completed' || !prevSubState?.postReturnAction) {
+      return retOutcome;
+    }
+    switch (prevSubState.postReturnAction) {
+      case 'satellites_splay_purple':
+        return promptSplayColor(state, ctx, execPlayer, isDemand, ability, 'up', stepCardName, ['purple']);
+      case 'escapism_draw_3':
+        return prevSubState.postReturnCard
+          ? finishEscapismAfterReturn(
+              state,
+              ctx,
+              execPlayer,
+              isDemand,
+              prevSubState.postReturnCard,
+              prevSubState.postReturnNumber ?? 0
+            )
+          : 'completed';
+      case 'vaccination_draw_6':
+        return finishVaccinationAfterReturn(
+          state,
+          ctx,
+          execPlayer,
+          prevSubState.postReturnNumber ?? 1,
+          prevSubState.postReturnCount ?? 0
+        );
+      case 'electricity_draw_8':
+        return finishElectricityAfterReturn(
+          state,
+          ctx,
+          execPlayer,
+          isDemand,
+          prevSubState.postReturnCount ?? 0
+        );
+      case 'skyscrapers_after_return':
+        return prevSubState.postReturnCard && prevSubState.postReturnColor
+          ? finishSkyscrapersAfterReturn(
+              state,
+              ctx,
+              execPlayer,
+              prevSubState.postReturnCard,
+              prevSubState.postReturnColor,
+              prevSubState.postReturnText ?? 'none',
+              prevSubState.postReturnCount ?? 0
+            )
+          : 'completed';
+      case 'mass_media_next_player':
+        return advanceMassMediaReturn(
+          state,
+          ctx,
+          execPlayer,
+          isDemand,
+          (prevSubState.postReturnNumber ?? 1) as Age,
+          prevSubState.postReturnLogs ?? [],
+          prevSubState.postReturnCard,
+          prevSubState.postReturnCards ?? []
+        );
+      case 'reclamation_after_return':
+        return finishReclamationAfterReturn(
+          state,
+          ctx,
+          execPlayer,
+          isDemand,
+          prevSubState.postReturnColor ?? 'red',
+          prevSubState.postReturnNumber ?? 0,
+          prevSubState.postReturnCount ?? 0,
+          prevSubState.postReturnText ?? '',
+          prevSubState.postReturnLogs ?? [],
+          Boolean(prevSubState.postReturnFlag)
+        );
+      case 'solar_sailing_after_return':
+        return prevSubState.postReturnCard && prevSubState.postReturnColor
+          ? finishSolarSailingAfterReturn(
+              state,
+              ctx,
+              execPlayer,
+              isDemand,
+              prevSubState.postReturnCard,
+              prevSubState.postReturnColor,
+              prevSubState.postReturnCount ?? 0,
+              Boolean(prevSubState.postReturnFlag)
+            )
+          : 'completed';
+      case 'alchemy_notice':
+        return finishB032AlchemyReturnNotice(
+          state,
+          ctx,
+          execPlayer,
+          isDemand,
+          prevSubState.postReturnCards ?? [],
+          prevSubState.postReturnCount ?? 0,
+          prevSubState.postReturnText ?? ''
+        );
+      case 'physics_notice':
+        return finishB053PhysicsReturnNotice(
+          state,
+          ctx,
+          execPlayer,
+          isDemand,
+          prevSubState.postReturnCards ?? [],
+          prevSubState.postReturnCount ?? 0,
+          prevSubState.postReturnText ?? ''
+        );
+    }
   }
 
   switch (phase) {
@@ -1683,6 +1837,7 @@ export function resolveDogmaPromptAnswer(
         );
         return 'completed';
       }
+      logStep(state, ctx, execPlayer.id, isDemand, `Tucked ${card.name} [${card.age}].`);
       ctx.subState = { phase: 'code_of_laws_splay', tuckedColor: card.color };
       state.pendingPrompts.push({
         id: makePromptId(state, ctx, 'laws_splay', execPlayer.id),

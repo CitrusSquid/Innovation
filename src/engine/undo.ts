@@ -1,3 +1,4 @@
+import { ALL_COLORS } from './constants';
 import type { GameState, GameVariant, TurnAction, UndoMode } from './types';
 
 export function getSeatTeamId(variant: GameVariant, seatIndex: number): string {
@@ -105,6 +106,14 @@ export function shouldInvalidateFairUndo(
       prevP.eliminated !== nextP.eliminated
     ) {
       return true;
+    }
+    for (const color of ALL_COLORS) {
+      if (
+        !sameCardInstanceList(prevP.board[color].cards, nextP.board[color].cards) ||
+        prevP.board[color].splay !== nextP.board[color].splay
+      ) {
+        return true;
+      }
     }
   }
 

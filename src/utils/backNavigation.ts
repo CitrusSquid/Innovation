@@ -78,7 +78,6 @@ export class BackNavigationController {
   private exitArmed = false;
   private preferForwardRestore = false;
   private pendingSyncTarget: number | null = null;
-  private pendingSyncMode: 'back' | 'forward' | null = null;
   private pendingSyncTimer: ReturnType<typeof setTimeout> | null = null;
   private popFallbackTimer: ReturnType<typeof setTimeout> | null = null;
   private exitTimer: ReturnType<typeof setTimeout> | null = null;
@@ -305,7 +304,6 @@ export class BackNavigationController {
       if (shouldUseForwardGo) {
         const delta = desiredDepth - this.currentDepth;
         this.pendingSyncTarget = desiredDepth;
-        this.pendingSyncMode = 'forward';
         this.currentDepth = desiredDepth;
         this.schedulePendingSyncTimeout(desiredDepth, 'forward');
         this.history.go(delta);
@@ -316,7 +314,6 @@ export class BackNavigationController {
       this.preferForwardRestore = false;
       const delta = desiredDepth - this.currentDepth;
       this.pendingSyncTarget = desiredDepth;
-      this.pendingSyncMode = 'back';
       this.currentDepth = desiredDepth;
       this.schedulePendingSyncTimeout(desiredDepth, 'back');
       this.history.go(delta);
@@ -408,7 +405,6 @@ export class BackNavigationController {
       this.pendingSyncTimer = null;
       if (this.destroyed || this.pendingSyncTarget !== targetDepth) return;
       this.pendingSyncTarget = null;
-      this.pendingSyncMode = null;
       // Avoid looping history.go() if the environment ignored the navigation call.
       const state = this.history.getState();
       const actualDepth = this.isOwnState(state) ? Math.floor(state.depth) : 0;
@@ -423,7 +419,6 @@ export class BackNavigationController {
 
   private clearPendingSync(): void {
     this.pendingSyncTarget = null;
-    this.pendingSyncMode = null;
     this.clearPendingSyncTimer();
   }
 

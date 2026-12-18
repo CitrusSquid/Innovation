@@ -1,14 +1,8 @@
 import { buildFairPlaySimState, resolveStateThroughPrompts, assessSituation } from './ai';
-import {
-  debugSwapHumanAndAI,
-  debugTakeAnyCard,
-  debugTakeOverPlayer,
-  debugTriggerEndGame,
-  debugUpdateMatchSeats,
-} from './debug';
-import { applyAction, createGame, setManualEndTurn } from './engine';
+import { createGame } from './engine';
 import { cloneGameState } from './keywords';
 import { projectPlayerView } from './playerView';
+import { applyMatchHistoryStep } from './replay';
 import { extractTDFeatures, extractTDFeaturesFromState, getTDInputSize } from './tdFeatures';
 import {
   createForwardWorkspace,
@@ -500,32 +494,7 @@ export function replayMatchTurnStates(history: MatchHistory): ReplayedTurnSnapsh
   };
 
   for (const step of history.steps) {
-    if (step.kind === 'action') {
-      let act = step.action;
-      if (act.type === 'answer_prompt' && state.pendingPrompts[0]) {
-        const top = state.pendingPrompts[0];
-        if (
-          top.playerId === act.playerId &&
-          top.id !== act.promptId &&
-          top.id.replace(/_\d+$/, '') === act.promptId.replace(/_\d+$/, '')
-        ) {
-          act = { ...act, promptId: top.id };
-        }
-      }
-      state = applyAction(state, act);
-    } else if (step.kind === 'set_manual_end_turn') {
-      state = setManualEndTurn(state, step.manual, step.manualForAI);
-    } else if (step.kind === 'debug_take_card') {
-      state = debugTakeAnyCard(state, step.playerId, step.defId).nextState;
-    } else if (step.kind === 'debug_end_game') {
-      state = debugTriggerEndGame(state, step.playerId, step.outcome);
-    } else if (step.kind === 'debug_take_over') {
-      state = debugTakeOverPlayer(state, step.playerId);
-    } else if (step.kind === 'debug_swap_player') {
-      state = debugSwapHumanAndAI(state, step.humanPlayerId, step.aiPlayerId);
-    } else if (step.kind === 'debug_update_seats') {
-      state = debugUpdateMatchSeats(state, step.seats);
-    }
+    state = applyMatchHistoryStep(state, step);
 
     maybeRecordTurnStart(state);
     if (state.phase === 'gameover') {
@@ -534,6 +503,7 @@ export function replayMatchTurnStates(history: MatchHistory): ReplayedTurnSnapsh
         activePlayerId: state.players[state.currentPlayerIndex]?.id ?? '',
         state: cloneGameState(state),
       });
+      break;
     }
   }
 

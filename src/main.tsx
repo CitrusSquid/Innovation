@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { loadSettings } from './engine/settings';
+import { hydrateCustomTDWeightsFromStorage } from './engine/tdWeights';
 import { applyColorSchemeToDocument } from './engine/themes';
 import './index.css';
 
@@ -15,6 +16,7 @@ if (
 }
 
 applyColorSchemeToDocument(loadSettings().colorScheme);
+void hydrateCustomTDWeightsFromStorage();
 
 if (typeof window !== 'undefined') {
   const isSecurePwaOrigin =

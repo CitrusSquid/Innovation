@@ -259,35 +259,6 @@ export function flushStepLogsToSelfExecute(
   ctx.stepLogCursor = state.log.length;
 }
 
-export function recordRepeatDrawStep(
-  state: GameState,
-  params: {
-    actorId: string;
-    actorName: string;
-    sourceCardDefId: string;
-    sourceCardName: string;
-    stepNumber: number;
-    card: CardInstance;
-    repeats: boolean;
-    badge: string;
-    outcomeText: string;
-  }
-): void {
-  if (state.fastSimulation) return;
-  if (!state.repeatDrawEvents) {
-    state.repeatDrawEvents = [];
-  }
-  const idx = state.repeatDrawEvents.length;
-  const actionLabel = getCurrentActionLabel(state);
-  state.repeatDrawEvents.push({
-    id: `rdraw_${state.turnNumber}_${idx}_${params.card.instanceId}`,
-    seq: allocatePopupSeq(state),
-    turn: state.turnNumber,
-    ...(actionLabel ? { actionLabel } : {}),
-    ...params,
-  });
-}
-
 export function recordChange(
   ctx: DogmaExecutionContext,
   execPlayerId: string,
@@ -336,6 +307,7 @@ export function transferCardFromHandToZone(
 }
 
 export function recordDemandTransfer(ctx: DogmaExecutionContext, abilityIndex: number): void {
+  if ((ctx.selfExecuteDepth ?? 0) > 0) return;
   if (!ctx.demandTransferredByAbility) {
     ctx.demandTransferredByAbility = {};
   }
@@ -343,10 +315,21 @@ export function recordDemandTransfer(ctx: DogmaExecutionContext, abilityIndex: n
 }
 
 export function recordDemandReturn(ctx: DogmaExecutionContext, abilityIndex: number): void {
+  if ((ctx.selfExecuteDepth ?? 0) > 0) return;
   if (!ctx.demandReturnedByAbility) {
     ctx.demandReturnedByAbility = {};
   }
   ctx.demandReturnedByAbility[abilityIndex] = true;
+}
+
+export function wasDemandTransferred(ctx: DogmaExecutionContext, abilityIndex: number): boolean {
+  if ((ctx.selfExecuteDepth ?? 0) > 0) return false;
+  return Boolean(ctx.demandTransferredByAbility?.[abilityIndex]);
+}
+
+export function wasDemandReturned(ctx: DogmaExecutionContext, abilityIndex: number): boolean {
+  if ((ctx.selfExecuteDepth ?? 0) > 0) return false;
+  return Boolean(ctx.demandReturnedByAbility?.[abilityIndex]);
 }
 
 export function recordPlayerReturn(ctx: DogmaExecutionContext, playerId: string, count: number): void {
@@ -459,7 +442,7 @@ export function promptSplayColor(
   }
   const isOptional = /\bmay\b/i.test(ability.text);
   const isSharing = execPlayer.id !== ctx.activatingPlayerId && !isDemand;
-  if (!isOptional && eligibleColors.length === 1) {
+  if (!isOptional && eligibleColors.length === 1 && !subState) {
     const changed = splayPlayerColor(
       state,
       execPlayer.id,
@@ -702,7 +685,11 @@ export function resolveMultiOrderPrompt(
 ): DogmaStepOutcome {
   const orderedIds = action.orderedCardIds ?? [];
   const cardMap = new Map(prompt.cards.map((c) => [c.instanceId, c]));
-  if (orderedIds.length !== prompt.cards.length || !orderedIds.every((id) => cardMap.has(id))) {
+  if (
+    orderedIds.length !== prompt.cards.length ||
+    new Set(orderedIds).size !== prompt.cards.length ||
+    !orderedIds.every((id) => cardMap.has(id))
+  ) {
     throw new Error('Invalid card order provided.');
   }
   const names: string[] = [];
@@ -726,6 +713,45 @@ export function resolveMultiOrderPrompt(
   return 'completed';
 }
 
+export interface MultiReturnOptions {
+  summaryPrefix?: string;
+  fullSummaryPrefix?: string;
+  postReturnAction?: DogmaSubState['postReturnAction'];
+  publicHideNames?: boolean;
+  notifyAutoReturn?: boolean;
+  postReturnCard?: DogmaSubState['postReturnCard'];
+  postReturnCards?: DogmaSubState['postReturnCards'];
+  postReturnColor?: DogmaSubState['postReturnColor'];
+  postReturnNumber?: DogmaSubState['postReturnNumber'];
+  postReturnCount?: DogmaSubState['postReturnCount'];
+  postReturnText?: DogmaSubState['postReturnText'];
+  postReturnTargetId?: DogmaSubState['postReturnTargetId'];
+  postReturnLogs?: DogmaSubState['postReturnLogs'];
+  postReturnFlag?: DogmaSubState['postReturnFlag'];
+  chosenValue?: DogmaSubState['chosenValue'];
+}
+
+function buildPostReturnSubStateFields(
+  options?: MultiReturnOptions
+): Partial<DogmaSubState> {
+  if (!options) return {};
+  return {
+    ...(options.postReturnAction ? { postReturnAction: options.postReturnAction } : {}),
+    ...(options.publicHideNames ? { publicHideNames: options.publicHideNames } : {}),
+    ...(options.notifyAutoReturn ? { notifyAutoReturn: options.notifyAutoReturn } : {}),
+    ...(options.postReturnCard ? { postReturnCard: options.postReturnCard } : {}),
+    ...(options.postReturnCards ? { postReturnCards: [...options.postReturnCards] } : {}),
+    ...(options.postReturnColor ? { postReturnColor: options.postReturnColor } : {}),
+    ...(options.postReturnNumber !== undefined ? { postReturnNumber: options.postReturnNumber } : {}),
+    ...(options.postReturnCount !== undefined ? { postReturnCount: options.postReturnCount } : {}),
+    ...(options.postReturnText !== undefined ? { postReturnText: options.postReturnText } : {}),
+    ...(options.postReturnTargetId !== undefined ? { postReturnTargetId: options.postReturnTargetId } : {}),
+    ...(options.postReturnLogs ? { postReturnLogs: [...options.postReturnLogs] } : {}),
+    ...(options.postReturnFlag !== undefined ? { postReturnFlag: options.postReturnFlag } : {}),
+    ...(options.chosenValue !== undefined ? { chosenValue: options.chosenValue } : {}),
+  };
+}
+
 /**
  * Returns multiple already-removed cards to their Age decks. If >= 2 share an age,
  * pushes a `choose_order` prompt so the player decides the bottom-of-deck order.
@@ -737,14 +763,7 @@ export function applyMultiReturnWithOrderCheck(
   isDemand: boolean,
   cardsToReturn: CardInstance[],
   cardLabel: string,
-  options?: {
-    summaryPrefix?: string;
-    fullSummaryPrefix?: string;
-    postReturnAction?: DogmaSubState['postReturnAction'];
-    ability?: CardAbility;
-    publicHideNames?: boolean;
-    notifyAutoReturn?: boolean;
-  }
+  options?: MultiReturnOptions
 ): DogmaStepOutcome {
   if (cardsToReturn.length === 0) {
     if (options?.summaryPrefix) {
@@ -753,9 +772,6 @@ export function applyMultiReturnWithOrderCheck(
           ? { fullMessage: `${options.fullSummaryPrefix} Returned 0 cards.` }
           : {}),
       });
-    }
-    if (options?.postReturnAction === 'satellites_splay_purple' && options.ability) {
-      return promptSplayColor(state, ctx, execPlayer, isDemand, options.ability, 'up', cardLabel, ['purple']);
     }
     return 'completed';
   }
@@ -830,11 +846,11 @@ export function applyMultiReturnWithOrderCheck(
         ctx,
         execPlayer.id,
         isDemand,
-        `Returned ${publicList} from hand.`,
+        `Returned ${publicList}.`,
         {
           viewerMessages: buildViewerMessagesForParticipants(
             [execPlayer.id],
-            `Returned ${fullList} from hand.`
+            `Returned ${fullList}.`
           ),
         }
       );
@@ -848,7 +864,7 @@ export function applyMultiReturnWithOrderCheck(
       phase: 'multi_return_order',
       chosenValue: firstMultiAge,
       tempCards: tailCards,
-      ...(options?.postReturnAction ? { postReturnAction: options.postReturnAction } : {}),
+      ...buildPostReturnSubStateFields(options),
     };
     state.pendingPrompts.push({
       id: makePromptId(state, ctx, `order_ret_${firstMultiAge}`, execPlayer.id),
@@ -864,10 +880,6 @@ export function applyMultiReturnWithOrderCheck(
     return 'awaiting_prompt';
   }
 
-  if (options?.postReturnAction === 'satellites_splay_purple' && options.ability) {
-    return promptSplayColor(state, ctx, execPlayer, isDemand, options.ability, 'up', cardLabel, ['purple']);
-  }
-
   return 'completed';
 }
 
@@ -880,12 +892,15 @@ export function resolveMultiReturnOrderPrompt(
   isDemand: boolean,
   tailCards: CardInstance[],
   cardLabel: string,
-  ability: CardAbility,
-  postReturnAction?: DogmaSubState['postReturnAction']
+  prevSubState?: DogmaSubState
 ): DogmaStepOutcome {
   const orderedIds = action.orderedCardIds ?? [];
   const cardMap = new Map(prompt.cards.map((c) => [c.instanceId, c]));
-  if (orderedIds.length !== prompt.cards.length || !orderedIds.every((id) => cardMap.has(id))) {
+  if (
+    orderedIds.length !== prompt.cards.length ||
+    new Set(orderedIds).size !== prompt.cards.length ||
+    !orderedIds.every((id) => cardMap.has(id))
+  ) {
     throw new Error('Invalid card order provided.');
   }
   const orderedCards: CardInstance[] = [];
@@ -895,18 +910,36 @@ export function resolveMultiReturnOrderPrompt(
     orderedCards.push(c);
   }
   recordChange(ctx, execPlayer.id, isDemand, orderedCards.length > 0);
-  const publicHideNames = cardLabel === 'RAILROAD' || cardLabel === 'SATELLITES';
+  const publicHideNames = Boolean(prevSubState?.publicHideNames);
   const publicNames = publicHideNames
     ? formatAgeListPublic(orderedCards)
     : formatCardListPublic(state, orderedCards);
+  const fullNames = formatCardListFull(orderedCards);
   logStep(state, ctx, execPlayer.id, isDemand, `Returned in order: ${publicNames}.`, {
-    fullMessage: `Returned in order: ${formatCardListFull(orderedCards)}.`,
+    fullMessage: `Returned in order: ${fullNames}.`,
   });
-  if (tailCards.length > 0 || postReturnAction) {
+  if (tailCards.length > 0) {
     return applyMultiReturnWithOrderCheck(state, ctx, execPlayer, isDemand, tailCards, cardLabel, {
-      postReturnAction,
-      ability,
+      postReturnAction: prevSubState?.postReturnAction,
       publicHideNames,
+      notifyAutoReturn: prevSubState?.notifyAutoReturn,
+      postReturnCard: prevSubState?.postReturnCard,
+      postReturnCards: prevSubState?.postReturnCards,
+      postReturnColor: prevSubState?.postReturnColor,
+      postReturnNumber: prevSubState?.postReturnNumber,
+      postReturnCount: prevSubState?.postReturnCount,
+      postReturnText: prevSubState?.postReturnText,
+      postReturnTargetId: prevSubState?.postReturnTargetId,
+      postReturnLogs: prevSubState?.postReturnLogs,
+      postReturnFlag: prevSubState?.postReturnFlag,
+    });
+  }
+  if (prevSubState?.notifyAutoReturn && !prevSubState?.postReturnAction) {
+    recordActionInfo(state, ctx, execPlayer.id, isDemand, `Returned ${publicNames}.`, {
+      viewerMessages: buildViewerMessagesForParticipants(
+        [execPlayer.id],
+        `Returned ${fullNames}.`
+      ),
     });
   }
   return 'completed';
@@ -1010,13 +1043,15 @@ export function tryClaimSpecialAchievementFromDogma(
       viaCardName: cardName,
     });
     recordChange(ctx, execPlayer.id, isDemand, claimed);
-    logStep(
-      state,
-      ctx,
-      execPlayer.id,
-      isDemand,
-      `${metReason} — claimed Special Achievement: ${achName}!`
-    );
+    if ((state.phase as string) !== 'gameover') {
+      logStep(
+        state,
+        ctx,
+        execPlayer.id,
+        isDemand,
+        `${metReason} — claimed Special Achievement: ${achName}!`
+      );
+    }
     return claimed;
   }
 

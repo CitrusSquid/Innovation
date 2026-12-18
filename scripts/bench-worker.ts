@@ -1,5 +1,9 @@
 import { parentPort } from 'node:worker_threads';
-import { hydrateTDModel, type TDVariantWeights } from '../src/engine/tdNetwork';
+import {
+  hydrateTDModel,
+  type TDFunnelModel,
+  type TDVariantWeights,
+} from '../src/engine/tdNetwork';
 import {
   runHeadlessBenchmarkMatch,
   type BenchmarkMatchResult,
@@ -26,9 +30,24 @@ export interface BenchWorkerResponse {
   results: BenchmarkMatchResult[];
 }
 
+const hydratedModelCache = new Map<string, TDFunnelModel>();
+
+function getOrHydrateModel(weights: TDVariantWeights): TDFunnelModel {
+  const key = `${weights.variant}|${weights.activation}|${weights.trainedAt}|${weights.warmstartGames}|${weights.trainedGames}|${weights.w1[0] ?? 0}|${weights.w2[0] ?? 0}|${weights.w3[0] ?? 0}|${weights.b3[0] ?? 0}`;
+  let cached = hydratedModelCache.get(key);
+  if (!cached) {
+    if (hydratedModelCache.size > 24) {
+      hydratedModelCache.clear();
+    }
+    cached = hydrateTDModel(weights);
+    hydratedModelCache.set(key, cached);
+  }
+  return cached;
+}
+
 if (parentPort) {
   parentPort.on('message', (req: BenchWorkerTask) => {
-    const modelOverride = req.modelWeights ? hydrateTDModel(req.modelWeights) : undefined;
+    const modelOverride = req.modelWeights ? getOrHydrateModel(req.modelWeights) : undefined;
     const results = req.matches.map((m) =>
       runHeadlessBenchmarkMatch({
         matchIndex: m.matchIndex,
@@ -38,7 +57,7 @@ if (parentPort) {
         seed: m.seed,
         modelOverride,
         modelOverridesBySeat: m.modelWeightsBySeat?.map((w) =>
-          w ? hydrateTDModel(w) : undefined
+          w ? getOrHydrateModel(w) : undefined
         ),
         captureFinalState: m.captureFinalState,
       })

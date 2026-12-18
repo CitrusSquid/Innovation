@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
 import { ALL_COLORS, ALL_FUNCTIONAL_ICONS, ICON_LABELS } from '../src/engine/constants';
 import { computeScoreTotal } from '../src/engine/keywords';
 import { getVisibleIconCounts } from '../src/engine/splay';
-import { serializeTDModel, validateTDModelBundle, type TDVariantWeights } from '../src/engine/tdNetwork';
+import { hydrateTDModel, serializeTDModel, validateTDModelBundle, type TDVariantWeights } from '../src/engine/tdNetwork';
+import { getSymmetricChallengerSeats } from '../src/engine/tdTrainer';
 import {
   formatVictoryDetailLabel,
   runHeadlessBenchmarkMatch,
@@ -19,6 +19,8 @@ import {
 } from '../src/engine/tdWeights';
 import type { GameVariant } from '../src/engine/types';
 import type { BenchWorkerResponse, BenchWorkerTask } from './bench-worker';
+import { mergeReasons, parseFiniteFloat, parseNonNegativeInt, parsePositiveInt } from './lib/cliUtils';
+import { ScriptWorkerPool } from './lib/workerPool';
 
 type BenchmarkMode = 'matchup' | 'gauntlet' | 'round-robin';
 
@@ -128,20 +130,15 @@ function parseCliArgs(argv: string[]) {
     throw new Error(`Invalid --variant "${variantRaw}". Use 1v1, 1v1v1, or 2v2.`);
   }
 
-  const games = Math.max(1, Number(getVal('--games') ?? 40));
+  const games = parsePositiveInt(getVal('--games'), 40, '--games');
   const defaultWorkers = Math.min(8, Math.max(1, os.cpus().length - 1 || 1));
-  const workers = Math.max(1, Number(getVal('--workers') ?? defaultWorkers));
-  const seed = Number(getVal('--seed') ?? 202611);
+  const workers = parsePositiveInt(getVal('--workers'), defaultWorkers, '--workers');
+  const seed = Math.floor(parseFiniteFloat(getVal('--seed'), 202611, '--seed'));
   const weightsPath = getVal('--weights');
 
-  const snapshotEveryRaw = Number(getVal('--snapshot-every') ?? 0);
-  const snapshotEvery = Number.isFinite(snapshotEveryRaw) && snapshotEveryRaw > 0 ? Math.floor(snapshotEveryRaw) : 0;
+  const snapshotEvery = parseNonNegativeInt(getVal('--snapshot-every'), 0, '--snapshot-every');
   const snapshotDir = path.resolve(getVal('--snapshot-dir') ?? 'benchmark-snapshots');
-  const snapshotMaxRaw = getVal('--snapshot-max');
-  const snapshotMax =
-    snapshotMaxRaw !== undefined && Number.isFinite(Number(snapshotMaxRaw))
-      ? Math.max(0, Math.floor(Number(snapshotMaxRaw)))
-      : 1000;
+  const snapshotMax = parseNonNegativeInt(getVal('--snapshot-max'), 1000, '--snapshot-max');
 
   const ai1 = parseAIToken(getVal('--ai1') ?? getVal('--challenger') ?? 'td_expert');
   const ai2 = parseAIToken(getVal('--ai2') ?? 'heuristic');
@@ -175,47 +172,6 @@ function parseCliArgs(argv: string[]) {
     opponentsList,
     aisList,
   };
-}
-
-class BenchWorkerPool {
-  private workers: Worker[] = [];
-  private nextId = 1;
-  private inflight = new Map<
-    number,
-    { resolve: (r: BenchWorkerResponse) => void; reject: (err: unknown) => void }
-  >();
-
-  constructor(size: number) {
-    const workerUrl = new URL('./bench-worker.ts', import.meta.url);
-    const execArgv = process.execArgv.filter((a) => !a.startsWith('--eval'));
-    for (let i = 0; i < size; i++) {
-      const w = new Worker(workerUrl, { execArgv });
-      w.on('message', (msg: BenchWorkerResponse) => {
-        const cb = this.inflight.get(msg.id);
-        if (cb) {
-          this.inflight.delete(msg.id);
-          cb.resolve(msg);
-        }
-      });
-      w.on('error', (err) => {
-        for (const cb of this.inflight.values()) cb.reject(err);
-        this.inflight.clear();
-      });
-      this.workers.push(w);
-    }
-  }
-
-  run(workerIndex: number, req: Omit<BenchWorkerTask, 'id'>): Promise<BenchWorkerResponse> {
-    const id = this.nextId++;
-    return new Promise((resolve, reject) => {
-      this.inflight.set(id, { resolve, reject });
-      this.workers[workerIndex % this.workers.length].postMessage({ ...req, id });
-    });
-  }
-
-  async close(): Promise<void> {
-    await Promise.all(this.workers.map((w) => w.terminate()));
-  }
 }
 
 function loadWeightsForVariant(
@@ -474,7 +430,7 @@ class SnapshotManager {
   </div>
   ${playersHtml}
 </div>
-<script type="application/json" id="match-snapshot-metadata">${JSON.stringify(metadata)}</script>
+<script type="application/json" id="match-snapshot-metadata">${JSON.stringify(metadata).replace(/<\/script/gi, '<\\/script')}</script>
 </body>
 </html>`;
 
@@ -505,8 +461,10 @@ function buildSeatLineup(
   aiA: CanonicalAIBackend,
   aiB: CanonicalAIBackend,
   aiC: CanonicalAIBackend | undefined,
-  gameIdx: number
+  gameIdx: number,
+  seedBase: number
 ): {
+  seed: number;
   names: string[];
   backends: CanonicalAIBackend[];
   aSeats: Set<string>;
@@ -516,10 +474,12 @@ function buildSeatLineup(
   const labelA = getAIDifficultyProfile(aiA).shortLabel;
   const labelB = getAIDifficultyProfile(aiB).shortLabel;
   if (variant === '1v1') {
+    const pairSeed = seedBase + Math.floor(gameIdx / 2) * 101;
     const swap = gameIdx % 2 === 1;
     const backends: CanonicalAIBackend[] = swap ? [aiB, aiA] : [aiA, aiB];
     const names = swap ? [`${labelB} (P1)`, `${labelA} (P2)`] : [`${labelA} (P1)`, `${labelB} (P2)`];
     return {
+      seed: pairSeed,
       names,
       backends,
       aSeats: new Set([swap ? 'p2' : 'p1']),
@@ -528,6 +488,7 @@ function buildSeatLineup(
     };
   }
   if (variant === '2v2') {
+    const pairSeed = seedBase + Math.floor(gameIdx / 2) * 101;
     const swap = gameIdx % 2 === 1;
     const backends: CanonicalAIBackend[] = swap
       ? [aiB, aiA, aiB, aiA]
@@ -536,6 +497,7 @@ function buildSeatLineup(
       ? [`${labelB} 1`, `${labelA} 1`, `${labelB} 2`, `${labelA} 2`]
       : [`${labelA} 1`, `${labelB} 1`, `${labelA} 2`, `${labelB} 2`];
     return {
+      seed: pairSeed,
       names,
       backends,
       aSeats: new Set(swap ? ['p2', 'p4'] : ['p1', 'p3']),
@@ -543,8 +505,25 @@ function buildSeatLineup(
       cSeats: new Set(),
     };
   }
-  // 1v1v1: rotate starter across 3 seats
-  const third = aiC ?? aiB;
+  if (aiC === undefined || aiC === aiB) {
+    const { seed: blockSeed, challengerIds } = getSymmetricChallengerSeats('1v1v1', gameIdx, seedBase);
+    const seatIds = ['p1', 'p2', 'p3'];
+    const backends = seatIds.map((pid) => (challengerIds.has(pid) ? aiA : aiB));
+    const names = seatIds.map((pid, idx) =>
+      `${challengerIds.has(pid) ? labelA : labelB} (S${idx + 1})`
+    );
+    const bSeats = new Set(seatIds.filter((pid) => !challengerIds.has(pid)));
+    return {
+      seed: blockSeed,
+      names,
+      backends,
+      aSeats: challengerIds,
+      bSeats,
+      cSeats: new Set(),
+    };
+  }
+  // 1v1v1 with 3 distinct AIs: rotate starter across 3 seats
+  const third = aiC;
   const labelC = getAIDifficultyProfile(third).shortLabel;
   const baseBackends: CanonicalAIBackend[] = [aiA, aiB, third];
   const baseLabels = [labelA, labelB, labelC];
@@ -561,6 +540,7 @@ function buildSeatLineup(
   ];
   const seatId = (origIdx: number) => `p${((origIdx - rot + 3) % 3) + 1}`;
   return {
+    seed: seedBase + Math.floor(gameIdx / 3) * 101,
     names,
     backends,
     aSeats: new Set([seatId(0)]),
@@ -578,7 +558,7 @@ function formatDurationShort(ms: number): string {
 }
 
 async function runMatchup(opts: {
-  pool: BenchWorkerPool | null;
+  pool: ScriptWorkerPool<BenchWorkerTask, BenchWorkerResponse> | null;
   workers: number;
   mode: BenchmarkMode;
   variant: GameVariant;
@@ -610,21 +590,21 @@ async function runMatchup(opts: {
     snapshotManager,
   } = opts;
 
+  const isDistinctThreeWay = variant === '1v1v1' && aiC !== undefined && aiC !== aiB;
   const pairLabel = `${getAIDifficultyProfile(aiA).label} vs ${getAIDifficultyProfile(aiB).label}${
-    aiC ? ` vs ${getAIDifficultyProfile(aiC).label}` : ''
+    isDistinctThreeWay ? ` vs ${getAIDifficultyProfile(aiC!).label}` : ''
   }`;
   const isTTY = Boolean(process.stdout.isTTY);
   const startedAt = Date.now();
+  const seatCount = variant === '1v1v1' ? 3 : variant === '2v2' ? 4 : 2;
 
   const scheduled = Array.from({ length: games }, (_, g) => {
-    const pairCycle = variant === '1v1v1' ? 3 : 2;
-    const pairSeed = seedBase + Math.floor(g / pairCycle) * 101;
-    const lineup = buildSeatLineup(variant, aiA, aiB, aiC, g);
+    const lineup = buildSeatLineup(variant, aiA, aiB, aiC, g, seedBase);
     const globalGameIdx = globalGameOffset + g + 1;
     return {
       matchIndex: g + 1,
       globalGameIdx,
-      seed: pairSeed,
+      seed: lineup.seed,
       playerNames: lineup.names,
       playerAIBackends: lineup.backends,
       captureFinalState:
@@ -638,6 +618,7 @@ async function runMatchup(opts: {
   let winsB = 0;
   let winsC = 0;
   let draws = 0;
+  let drawCreditA = 0;
   let totalTurns = 0;
   const reasons: Record<string, number> = {};
   let nextMilestonePct = 25;
@@ -654,6 +635,7 @@ async function runMatchup(opts: {
 
     if (res.winnerPlayerIds.length === 0) {
       draws += 1;
+      drawCreditA += lineup.aSeats.size / seatCount;
     } else if (res.winnerPlayerIds.some((id) => lineup.aSeats.has(id))) {
       winsA += 1;
     } else if (res.winnerPlayerIds.some((id) => lineup.bSeats.has(id))) {
@@ -672,7 +654,7 @@ async function runMatchup(opts: {
     }
 
     const pct = Math.round((completed / games) * 100);
-    const liveWinRate = ((winsA + 0.5 * draws) / completed) * 100;
+    const liveWinRate = ((winsA + drawCreditA) / completed) * 100;
     const liveAvgTurns = totalTurns / completed;
     if (isTTY) {
       process.stdout.write(
@@ -725,6 +707,7 @@ async function runMatchup(opts: {
       })
     );
   } else {
+    const singleModelOverride = modelWeights ? hydrateTDModel(modelWeights) : undefined;
     for (const m of scheduled) {
       const res = runHeadlessBenchmarkMatch({
         matchIndex: m.matchIndex,
@@ -732,6 +715,7 @@ async function runMatchup(opts: {
         playerNames: m.playerNames,
         playerAIBackends: m.playerAIBackends,
         seed: m.seed,
+        modelOverride: singleModelOverride,
         captureFinalState: m.captureFinalState,
       });
       recordResult(res);
@@ -742,7 +726,7 @@ async function runMatchup(opts: {
     process.stdout.write('\r\x1b[K');
   }
 
-  const p = (winsA + 0.5 * draws) / games;
+  const p = (winsA + drawCreditA) / games;
   const ci95 = 1.96 * Math.sqrt(Math.max(0, (p * (1 - p)) / games));
 
   return {
@@ -766,12 +750,6 @@ function formatReasons(reasons: Record<string, number>): string {
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .map(([k, v]) => `${k}=${v}`)
     .join(', ');
-}
-
-function mergeReasons(target: Record<string, number>, src: Record<string, number>) {
-  for (const [k, v] of Object.entries(src)) {
-    target[k] = (target[k] ?? 0) + v;
-  }
 }
 
 function printVictoryReasonsSummary(reasons: Record<string, number>, totalGames: number) {
@@ -807,7 +785,13 @@ async function main() {
   ]);
   const needsTD = Array.from(usedAIs).some((a) => getAIDifficultyProfile(a).isTD);
   const modelWeights = loadWeightsForVariant(args.variant, args.weightsPath, needsTD);
-  const pool = args.workers > 1 ? new BenchWorkerPool(args.workers) : null;
+  const pool =
+    args.workers > 1
+      ? new ScriptWorkerPool<BenchWorkerTask, BenchWorkerResponse>(
+          new URL('./bench-worker.ts', import.meta.url),
+          args.workers
+        )
+      : null;
   const snapshotManager = new SnapshotManager(
     args.snapshotDir,
     args.snapshotEvery,

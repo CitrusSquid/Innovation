@@ -1,4 +1,4 @@
-import { BASE_CARD_DATABASE, instantiateCard } from '../data/cards/catalog';
+import { BASE_CARD_DATABASE, CARD_DEF_BY_ID, instantiateCard } from '../data/cards/catalog';
 import { ALL_AGES, ALL_COLORS } from './constants';
 import {
   appendLog,
@@ -9,7 +9,10 @@ import {
   recordTurnSnapshot,
 } from './keywords';
 import { normalizeStackSplay } from './splay';
+import { resolveUndoMode } from './undo';
 import type { AIBackend, CardDefinition, GameState } from './types';
+
+let debugCopySeq = 0;
 
 export interface DebugCardLocation {
   def: CardDefinition;
@@ -43,6 +46,14 @@ export function listAllCardsWithLocations(state: GameState, viewerId: string): D
     for (const c of p.scorePile) {
       locationByDefId.set(c.defId, { label: `${ownerTag} Score`, canMove: true });
     }
+    for (const ach of p.achievements) {
+      if (ach.card) {
+        locationByDefId.set(ach.card.defId, {
+          label: `${ownerTag} Achievement`,
+          canMove: true,
+        });
+      }
+    }
     for (const color of ALL_COLORS) {
       const stack = p.board[color];
       stack.cards.forEach((c, idx) => {
@@ -72,7 +83,7 @@ export function debugTakeAnyCard(
 ): { nextState: GameState; mode: 'moved' | 'copied' } {
   const state = cloneGameState(rawState);
   const targetPlayer = getPlayer(state, targetPlayerId);
-  const def = BASE_CARD_DATABASE.find((c) => c.id === defId);
+  const def = CARD_DEF_BY_ID.get(defId);
   if (!def) {
     throw new Error(`Unknown card defId: ${defId}`);
   }
@@ -117,7 +128,11 @@ export function debugTakeAnyCard(
 
   let mode: 'moved' | 'copied' = 'moved';
   if (!extracted) {
-    extracted = instantiateCard(def, `dbg_${state.turnNumber}_${targetPlayer.hand.length}_${defId}`);
+    debugCopySeq += 1;
+    extracted = instantiateCard(
+      def,
+      `dbg_${state.turnNumber}_${debugCopySeq}_${targetPlayer.hand.length}_${defId}`
+    );
     mode = 'copied';
   }
 
@@ -229,6 +244,13 @@ export function debugTakeOverPlayer(rawState: GameState, targetPlayerId: string)
   delete target.aiBackend;
   const humanCount = state.players.filter((p) => !p.isAI).length;
   state.controlMode = humanCount > 1 ? 'pass_and_play' : 'vs_ai';
+  if (state.undoMode) {
+    state.undoMode = resolveUndoMode(
+      state.undoMode,
+      state.variant,
+      state.players.map((p) => p.isAI)
+    );
+  }
   recordMatchReplayStep(state, { kind: 'debug_take_over', playerId: targetPlayerId });
   appendLog(state, targetPlayerId, `Took over control of ${target.name}.`, 'Debug');
   return state;
@@ -305,7 +327,17 @@ export function debugUpdateMatchSeats(
   }
   const humanCount = state.players.filter((p) => !p.isAI).length;
   state.controlMode = humanCount > 1 ? 'pass_and_play' : 'vs_ai';
-  recordMatchReplayStep(state, { kind: 'debug_update_seats', seats });
+  if (state.undoMode) {
+    state.undoMode = resolveUndoMode(
+      state.undoMode,
+      state.variant,
+      state.players.map((p) => p.isAI)
+    );
+  }
+  recordMatchReplayStep(state, {
+    kind: 'debug_update_seats',
+    seats: seats.map((s) => ({ ...s })),
+  });
   appendLog(state, state.players[0].id, 'Updated match setup seats.', 'Debug');
   return state;
 }

@@ -2,7 +2,6 @@ import { AGE_NAMES, ALL_COLORS, formatIconText, SPECIAL_ACHIEVEMENTS } from './c
 import type { ChronicleDirection, IconNamesMode, ShowOpponentMovesMode } from './settings';
 import type {
   ActionLogEntry,
-  Age,
   CardColor,
   CardInstance,
   CardOrderMode,
@@ -381,11 +380,11 @@ export function formatMatchChronicleText(params: {
       }
       for (const { entry, subEntries } of pg.entries) {
         const tag = entry.actionTag ? `[${entry.actionTag}] ` : '';
-        const msg = formatIconText(entry.message.replace(/\n+/g, ' '), textIconMode);
+        const msg = formatIconText(entry.message.replace(/\n+/g, ' '), textIconMode, { tokensOnly: true });
         lines.push(`  ${tag}${msg}`);
         for (const sub of subEntries) {
           const subTag = sub.actionTag ? `[${sub.actionTag}] ` : '';
-          const subMsg = formatIconText(sub.message.replace(/\n+/g, ' '), textIconMode);
+          const subMsg = formatIconText(sub.message.replace(/\n+/g, ' '), textIconMode, { tokensOnly: true });
           lines.push(`    - ${subTag}${subMsg}`);
         }
       }

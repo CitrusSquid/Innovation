@@ -7,7 +7,6 @@ import {
   applyMultiReturnWithOrderCheck,
   applyMultiZoneWithOrderCheck,
   buildViewerMessagesForParticipants,
-  clearBoardColor,
   countColorsWithIcon,
   drawMultiple,
   formatAgeListPublic,
@@ -27,10 +26,10 @@ import {
   recordDemandReturn,
   recordPlayerReturn,
   removeScoreCardsByAge,
+  wasDemandReturned,
   type DogmaStepOutcome,
 } from './dogmaHelpers';
 import {
-  computeScoreTotal,
   drawCardFromAge,
   exchangeCards,
   getJunkedSpecialAchievements,
@@ -67,7 +66,6 @@ import type {
   CardInstance,
   DogmaExecutionContext,
   GameState,
-  NoticeCardEntry,
   PlayerState,
   SpecialAchievementId,
   TurnAction,
@@ -204,26 +202,101 @@ function resolveSanitationAttackerSide(
   return 'awaiting_prompt';
 }
 
-function executeSkyscrapersOnTarget(
+export function finishElectricityAfterReturn(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  execPlayer: PlayerState,
+  isDemand: boolean,
+  count: number
+): DogmaStepOutcome {
+  const res = drawMultiple(state, execPlayer.id, count, 8, 'hand');
+  if (res.gameEnded) return 'gameover';
+  const fullMsg = `Returned ${count} non-factory top card(s) and drew ${
+    res.drawn.length > 0 ? `${res.drawn.length} (${formatCardListFull(res.drawn)})` : '0 [8]'
+  }.`;
+  logStepWithNotice(
+    state,
+    ctx,
+    execPlayer.id,
+    isDemand,
+    `Returned ${count} non-factory top card(s) and drew ${res.drawn.length} [8].`,
+    {
+      fullMessage: fullMsg,
+      viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], fullMsg),
+      cards: res.drawn.map((c) => privateNoticeCard(c, [execPlayer.id])),
+    }
+  );
+  return 'completed';
+}
+
+export function advanceMassMediaReturn(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  stepExecPlayer: PlayerState,
+  isDemand: boolean,
+  val: Age,
+  remainingPlayerIds: string[],
+  retHandCard: CardInstance | undefined,
+  removedSoFar: CardInstance[]
+): DogmaStepOutcome {
+  const removedCards = [...removedSoFar];
+  while (remainingPlayerIds.length > 0) {
+    const pid = remainingPlayerIds[0];
+    const restIds = remainingPlayerIds.slice(1);
+    const p = state.players.find((pl) => pl.id === pid);
+    if (!p || p.eliminated) {
+      remainingPlayerIds = restIds;
+      continue;
+    }
+    const removed = removeScoreCardsByAge(p, val);
+    if (removed.length === 0) {
+      remainingPlayerIds = restIds;
+      continue;
+    }
+    removedCards.push(...removed);
+    if (removed.length >= 2) {
+      const retOutcome = applyMultiReturnWithOrderCheck(state, ctx, p, isDemand, removed, 'MASS MEDIA', {
+        postReturnAction: 'mass_media_next_player',
+        postReturnNumber: val,
+        postReturnLogs: restIds,
+        postReturnCard: retHandCard,
+        postReturnCards: removedCards,
+        publicHideNames: true,
+      });
+      if (retOutcome !== 'completed') return retOutcome;
+    } else {
+      returnCardInstance(state, removed[0]);
+    }
+    remainingPlayerIds = restIds;
+  }
+
+  recordChange(ctx, stepExecPlayer.id, isDemand, removedCards.length > 0);
+  const publicMsg = `${retHandCard ? `Returned [${retHandCard.age}], c` : 'C'}hose [${val}] and returned ${removedCards.length} card(s) of that value from all score piles.`;
+  const fullMsg = `${retHandCard ? `Returned ${retHandCard.name} [${retHandCard.age}], c` : 'C'}hose [${val}] and returned ${removedCards.length} card(s)${
+    removedCards.length > 0 ? ` (${formatCardListFull(removedCards)})` : ''
+  } from all score piles.`;
+  logStepWithNotice(state, ctx, stepExecPlayer.id, isDemand, publicMsg, {
+    fullMessage: fullMsg,
+    viewerMessages: retHandCard
+      ? buildViewerMessagesForParticipants(
+          [stepExecPlayer.id],
+          `Returned ${retHandCard.name} [${retHandCard.age}], chose [${val}] and returned ${removedCards.length} card(s) of that value from all score piles.`
+        )
+      : undefined,
+  });
+  return 'completed';
+}
+
+export function finishSkyscrapersAfterReturn(
   state: GameState,
   ctx: DogmaExecutionContext,
   victim: PlayerState,
-  target: CardInstance
+  target: CardInstance,
+  color: CardColor,
+  scoredName: string,
+  returnedCount: number
 ): DogmaStepOutcome {
   const actPlayer = getPlayer(state, ctx.activatingPlayerId);
-  transferCard(
-    state,
-    { zone: 'board', playerId: victim.id, color: target.color },
-    { zone: 'board', playerId: actPlayer.id },
-    target.instanceId
-  );
-  let scoredName = 'none';
-  if (victim.board[target.color].cards.length > 0) {
-    const sc = removeTopCardFromBoard(victim, target.color);
-    scoreCardInstance(state, victim.id, sc);
-    scoredName = `${sc.name} [${sc.age}]`;
-  }
-  const returnedCount = clearBoardColor(state, victim, target.color);
   let tookSkyscrapers = false;
   let skyCard: CardInstance | null = null;
   for (const p of state.players) {
@@ -246,7 +319,7 @@ function executeSkyscrapersOnTarget(
     ctx,
     victim.id,
     true,
-    `Transferred ${target.name} to ${actPlayer.name}'s board; scored ${scoredName}; returned ${returnedCount} ${target.color} card(s)${
+    `Transferred ${target.name} to ${actPlayer.name}'s board; scored ${scoredName}; returned ${returnedCount} ${color} card(s)${
       tookSkyscrapers ? `; transferred Skyscrapers to ${actPlayer.name}'s hand` : ''
     }.`,
     {
@@ -257,6 +330,46 @@ function executeSkyscrapersOnTarget(
     }
   );
   return 'completed';
+}
+
+function executeSkyscrapersOnTarget(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  victim: PlayerState,
+  target: CardInstance
+): DogmaStepOutcome {
+  const actPlayer = getPlayer(state, ctx.activatingPlayerId);
+  transferCard(
+    state,
+    { zone: 'board', playerId: victim.id, color: target.color },
+    { zone: 'board', playerId: actPlayer.id },
+    target.instanceId
+  );
+  let scoredName = 'none';
+  if (victim.board[target.color].cards.length > 0) {
+    const sc = removeTopCardFromBoard(victim, target.color);
+    scoreCardInstance(state, victim.id, sc);
+    scoredName = `${sc.name} [${sc.age}]`;
+  }
+  const toReturn = [...victim.board[target.color].cards];
+  victim.board[target.color] = { color: target.color, cards: [], splay: 'none' };
+  const retOutcome = applyMultiReturnWithOrderCheck(state, ctx, victim, true, toReturn, 'SKYSCRAPERS', {
+    postReturnAction: 'skyscrapers_after_return',
+    postReturnCard: target,
+    postReturnColor: target.color,
+    postReturnText: scoredName,
+    postReturnCount: toReturn.length,
+  });
+  if (retOutcome !== 'completed') return retOutcome;
+  return finishSkyscrapersAfterReturn(
+    state,
+    ctx,
+    victim,
+    target,
+    target.color,
+    scoredName,
+    toReturn.length
+  );
 }
 
 function advanceRocketryStep(
@@ -343,6 +456,30 @@ function drawAndMeldAgeWithNotice(
   return 'completed';
 }
 
+export function finishVaccinationAfterReturn(
+  state: GameState,
+  ctx: DogmaExecutionContext,
+  victim: PlayerState,
+  val: number,
+  removedCount: number
+): DogmaStepOutcome {
+  const drawRes = drawCardFromAge(state, victim.id, 6, 'meld');
+  if (drawRes.gameEnded) return 'gameover';
+  logStepWithNotice(
+    state,
+    ctx,
+    victim.id,
+    true,
+    `Returned ${removedCount} score card(s) of value [${val}] and drew & melded ${
+      drawRes.card ? `${drawRes.card.name} [${drawRes.card.age}]` : '[6]'
+    }.`,
+    {
+      cards: drawRes.card ? [publicNoticeCard(drawRes.card)] : undefined,
+    }
+  );
+  return 'completed';
+}
+
 function finishVaccinationReturn(
   state: GameState,
   ctx: DogmaExecutionContext,
@@ -351,23 +488,15 @@ function finishVaccinationReturn(
   abilityIndex: number
 ): DogmaStepOutcome {
   const removed = removeScoreCardsByAge(victim, val);
-  for (const c of removed) returnCardInstance(state, c);
   recordDemandReturn(ctx, abilityIndex);
-  const drawRes = drawCardFromAge(state, victim.id, 6, 'meld');
-  if (drawRes.gameEnded) return 'gameover';
-  logStepWithNotice(
-    state,
-    ctx,
-    victim.id,
-    true,
-    `Returned ${removed.length} score card(s) of value [${val}] and drew & melded ${
-      drawRes.card ? `${drawRes.card.name} [${drawRes.card.age}]` : '[6]'
-    }.`,
-    {
-      cards: drawRes.card ? [publicNoticeCard(drawRes.card)] : undefined,
-    }
-  );
-  return 'completed';
+  const retOutcome = applyMultiReturnWithOrderCheck(state, ctx, victim, true, removed, 'VACCINATION', {
+    postReturnAction: 'vaccination_draw_6',
+    postReturnNumber: val,
+    postReturnCount: removed.length,
+    publicHideNames: true,
+  });
+  if (retOutcome !== 'completed') return retOutcome;
+  return finishVaccinationAfterReturn(state, ctx, victim, val, removed.length);
 }
 
 function finishEmancipationTransfer(
@@ -679,7 +808,7 @@ export function startDogmaStepAges6to8(
         });
         return 'awaiting_prompt';
       }
-      if (!ctx.demandReturnedByAbility?.[1]) {
+      if (!wasDemandReturned(ctx, 1)) {
         logStep(state, ctx, execPlayer.id, isDemand, 'Skipped [7] draw & meld (nothing returned on demand).');
         return 'completed';
       }
@@ -994,7 +1123,7 @@ export function startDogmaStepAges6to8(
         id: makePromptId(state, ctx, 'sanit_j', execPlayer.id),
         kind: 'choose_value',
         playerId: execPlayer.id,
-        title: `${tagPrefix} (SANITATION): Junk an Achievement`,
+        title: `${tagPrefix} (SANITATION): Junk a Deck`,
         subtitle: ability.text,
         options: [7, 8],
       });
@@ -1027,33 +1156,17 @@ export function startDogmaStepAges6to8(
         recordActionFailure(state, ctx, execPlayer.id, isDemand, 'No top card without {{factory}} to return.');
         return 'completed';
       }
-      const names: string[] = [];
-      const returnedCards: CardInstance[] = [];
+      const removed: CardInstance[] = [];
       for (const c of noFactoryTops) {
-        const rem = removeTopCardFromBoard(execPlayer, c.color);
-        returnCardInstance(state, rem);
-        names.push(`${rem.name} [${rem.age}]`);
-        returnedCards.push(rem);
+        removed.push(removeTopCardFromBoard(execPlayer, c.color));
       }
       recordChange(ctx, execPlayer.id, isDemand, true);
-      const res = drawMultiple(state, execPlayer.id, noFactoryTops.length, 8, 'hand');
-      if (res.gameEnded) return 'gameover';
-      const fullMsg = `Returned ${names.join(', ')} and drew ${
-        res.drawn.length > 0 ? `${res.drawn.length} (${formatCardListFull(res.drawn)})` : '0 [8]'
-      }.`;
-      logStepWithNotice(
-        state,
-        ctx,
-        execPlayer.id,
-        isDemand,
-        `Returned ${names.join(', ')} and drew ${res.drawn.length} [8].`,
-        {
-          fullMessage: fullMsg,
-          viewerMessages: buildViewerMessagesForParticipants([execPlayer.id], fullMsg),
-          cards: res.drawn.map((c) => privateNoticeCard(c, [execPlayer.id])),
-        }
-      );
-      return 'completed';
+      const retOutcome = applyMultiReturnWithOrderCheck(state, ctx, execPlayer, isDemand, removed, 'ELECTRICITY', {
+        postReturnAction: 'electricity_draw_8',
+        postReturnCount: removed.length,
+      });
+      if (retOutcome !== 'completed') return retOutcome;
+      return finishElectricityAfterReturn(state, ctx, execPlayer, isDemand, removed.length);
     }
 
     // (7) EVOLUTION [Blue] B072
@@ -1073,7 +1186,7 @@ export function startDogmaStepAges6to8(
           },
           {
             id: 'draw_plus_1',
-            label: `Draw a [${Math.min(11, maxS + 1)}]`,
+            label: `Draw a [${Math.max(1, maxS + 1)}]`,
           },
           { id: 'decline', label: 'Do nothing' },
         ],
@@ -1586,25 +1699,15 @@ export function resolvePromptAges6to8(
       const toReturn = stepExecPlayer.hand.filter((c) => c.instanceId !== keepId);
       for (const c of toReturn) {
         removeCardFromHand(stepExecPlayer, c.instanceId);
-        returnCardInstance(state, c);
       }
-      const fullMsg = `Kept ${keptCard ? `${keptCard.name} [${keptCard.age}]` : '1 card'} in hand and returned ${
-        toReturn.length > 0 ? formatCardListFull(toReturn) : '0 card(s)'
-      }.`;
-      logStepWithNotice(
-        state,
-        ctx,
-        stepExecPlayer.id,
-        true,
-        `Kept 1 card in hand and returned ${toReturn.length} card(s)${
-          toReturn.length > 0 ? ` (${formatAgeListPublic(toReturn)})` : ''
-        }.`,
-        {
-          fullMessage: fullMsg,
-          viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], fullMsg),
-        }
-      );
-      return 'completed';
+      const pubPrefix = 'Kept 1 card in hand.';
+      const fullPrefix = `Kept ${keptCard ? `${keptCard.name} [${keptCard.age}]` : '1 card'} in hand.`;
+      return applyMultiReturnWithOrderCheck(state, ctx, stepExecPlayer, true, toReturn, 'REFRIGERATION', {
+        summaryPrefix: pubPrefix,
+        fullSummaryPrefix: fullPrefix,
+        publicHideNames: true,
+        notifyAutoReturn: true,
+      });
     }
 
     case 'refrigeration_score': {
@@ -1784,6 +1887,7 @@ export function resolvePromptAges6to8(
         {
           fullMessage: fullMsg,
           viewerMessages: buildViewerMessagesForParticipants([stepExecPlayer.id], fullMsg),
+          cards: scoredCard ? [privateNoticeCard(scoredCard, [stepExecPlayer.id])] : undefined,
         }
       );
       return 'completed';
@@ -1931,31 +2035,18 @@ export function resolvePromptAges6to8(
         throw new Error('Must choose a valid value.');
       }
       const val = action.selectedValue;
-      const removedCards: CardInstance[] = [];
-      for (const p of state.players) {
-        if (p.eliminated) continue;
-        const removed = removeScoreCardsByAge(p, val);
-        for (const c of removed) {
-          returnCardInstance(state, c);
-          removedCards.push(c);
-        }
-      }
-      recordChange(ctx, stepExecPlayer.id, isDemand, removedCards.length > 0);
       const retHandCard = prevSubState?.tempCards?.[0];
-      const publicMsg = `${retHandCard ? `Returned [${retHandCard.age}], c` : 'C'}hose [${val}] and returned ${removedCards.length} card(s) of that value from all score piles.`;
-      const fullMsg = `${retHandCard ? `Returned ${retHandCard.name} [${retHandCard.age}], c` : 'C'}hose [${val}] and returned ${removedCards.length} card(s)${
-        removedCards.length > 0 ? ` (${formatCardListFull(removedCards)})` : ''
-      } from all score piles.`;
-      logStepWithNotice(state, ctx, stepExecPlayer.id, isDemand, publicMsg, {
-        fullMessage: fullMsg,
-        viewerMessages: retHandCard
-          ? buildViewerMessagesForParticipants(
-              [stepExecPlayer.id],
-              `Returned ${retHandCard.name} [${retHandCard.age}], chose [${val}] and returned ${removedCards.length} card(s) of that value from all score piles.`
-            )
-          : undefined,
-      });
-      return 'completed';
+      const activeIds = state.players.filter((p) => !p.eliminated).map((p) => p.id);
+      return advanceMassMediaReturn(
+        state,
+        ctx,
+        stepExecPlayer,
+        isDemand,
+        val,
+        activeIds,
+        retHandCard,
+        []
+      );
     }
 
     case 'quantum_return': {
@@ -2047,7 +2138,7 @@ export function resolvePromptAges6to8(
       if (chosenColors.includes(c.color)) {
         removeCardFromHand(stepExecPlayer, c.instanceId);
         meldCardInstance(state, stepExecPlayer.id, c);
-        splayPlayerColor(
+        const splayed = splayPlayerColor(
           state,
           stepExecPlayer.id,
           c.color,
@@ -2060,17 +2151,21 @@ export function resolvePromptAges6to8(
           ctx,
           stepExecPlayer.id,
           isDemand,
-          `Chose ${chosenColors.join(' & ')}; drew & revealed ${c.name} (${c.color}) — matched! Melded & splayed ${c.color} up.`,
+          `Chose ${chosenColors.join(' & ')}; drew & revealed ${c.name} (${c.color}) — matched! Melded${
+            splayed ? ` & splayed ${c.color} up` : ''
+          }.`,
           { cards: [publicNoticeCard(c)] }
         );
       } else {
-        unsplayPlayerColor(state, stepExecPlayer.id, c.color);
+        const unsplayed = unsplayPlayerColor(state, stepExecPlayer.id, c.color);
         logStepWithNotice(
           state,
           ctx,
           stepExecPlayer.id,
           isDemand,
-          `Chose ${chosenColors.join(' & ')}; drew & revealed ${c.name} (${c.color}) — missed! Unsplayed ${c.color}.`,
+          `Chose ${chosenColors.join(' & ')}; drew & revealed ${c.name} (${c.color}) — missed!${
+            unsplayed ? ` Unsplayed ${c.color}.` : ` (${c.color} not splayed).`
+          }`,
           { cards: [publicNoticeCard(c)] }
         );
       }

@@ -1,6 +1,5 @@
 const CACHE_NAME = 'innovation-4e-v1.13';
 const PRECACHE_URLS = [
-  './',
   './index.html',
   './manifest.webmanifest',
   './icons/icon-192.png',
@@ -54,19 +53,15 @@ self.addEventListener('fetch', (event) => {
         .then((response) => {
           if (response && response.status === 200) {
             const copyForIndex = response.clone();
-            const copyForRoot = response.clone();
-            caches.open(CACHE_NAME).then((cache) =>
-              Promise.all([
-                cache.put('./index.html', copyForIndex),
-                cache.put('./', copyForRoot),
-              ])
+            event.waitUntil(
+              caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copyForIndex))
             );
           }
           return response;
         })
         .catch(async () => {
           const cache = await caches.open(CACHE_NAME);
-          return (await cache.match('./index.html')) || (await cache.match('./'));
+          return cache.match('./index.html');
         })
     );
     return;

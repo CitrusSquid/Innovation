@@ -237,6 +237,18 @@ export interface DogmaStep {
   selfExecuteEventId?: string;
 }
 
+export type PostReturnAction =
+  | 'satellites_splay_purple'
+  | 'escapism_draw_3'
+  | 'vaccination_draw_6'
+  | 'electricity_draw_8'
+  | 'skyscrapers_after_return'
+  | 'mass_media_next_player'
+  | 'reclamation_after_return'
+  | 'solar_sailing_after_return'
+  | 'alchemy_notice'
+  | 'physics_notice';
+
 export interface DogmaSubState {
   phase: string;
   meldedCount?: number;
@@ -250,7 +262,18 @@ export interface DogmaSubState {
   remainingCount?: number;
   tempCards?: CardInstance[];
   targetAge?: Age;
-  postReturnAction?: 'satellites_splay_purple';
+  postReturnAction?: PostReturnAction;
+  publicHideNames?: boolean;
+  notifyAutoReturn?: boolean;
+  postReturnCard?: CardInstance;
+  postReturnCards?: CardInstance[];
+  postReturnColor?: CardColor;
+  postReturnNumber?: number;
+  postReturnCount?: number;
+  postReturnText?: string;
+  postReturnTargetId?: string;
+  postReturnLogs?: string[];
+  postReturnFlag?: boolean;
 }
 
 export interface DogmaExecutionContext {
@@ -493,10 +516,6 @@ export interface GameState {
   setupSelections: Record<string, string>;
   pendingPrompts: PendingPrompt[];
   activeDogma: DogmaExecutionContext | null;
-  /** Used for "this action" / "this effect" special checks */
-  actionStats: {
-    tuckedOrScoredCount: number;
-  };
   lastTurnActionsByPlayer?: Record<string, OpponentMoveHighlight[]>;
   junkedStandardAges?: Age[];
   highestAgeReachedByPlayer?: Record<string, number>;

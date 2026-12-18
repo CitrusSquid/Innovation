@@ -247,9 +247,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (!open) {
       setShowColorSchemeMenu(false);
+      setShowTakeCardPicker(false);
       setShowTakeOverPicker(false);
       setShowSwapPlayerPicker(false);
       setShowMatchSetupModal(false);
+      setCardSearch('');
+      setCardAgeFilter('all');
     }
   }, [open]);
 
@@ -549,7 +552,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
 
                 <SegmentedRow<ChronicleDirection>
-                  label="Chronical Direction"
+                  label="Chronicle Direction"
                   value={settings.chronicleDirection}
                   wideButtons
                   options={[

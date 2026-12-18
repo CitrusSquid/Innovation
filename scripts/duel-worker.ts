@@ -1,4 +1,6 @@
+import { createRequire } from 'node:module';
 import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { parentPort } from 'node:worker_threads';
@@ -7,6 +9,7 @@ import { projectPlayerView } from '../src/engine/playerView';
 import { formatVictoryDetailLabel } from '../src/engine/tdBenchmark';
 import { getTDInputSize } from '../src/engine/tdFeatures';
 import { createForwardWorkspace } from '../src/engine/tdNetwork';
+import { getSymmetricChallengerSeats } from '../src/engine/tdTrainer';
 import {
   chooseActionForBackend,
   type CanonicalAIBackend,
@@ -35,6 +38,7 @@ export type DuelWorkerTask = DuelWorkerRunTask | DuelWorkerShutdownTask;
 export interface DuelMatchResult {
   gameIndex: number;
   winner: 'new' | 'old' | 'draw';
+  drawCredit: number;
   turns: number;
   reasonLabel: string;
 }
@@ -53,10 +57,22 @@ function makeSeededRng(seed: number): () => number {
   };
 }
 
+function resolveTsxCliPath(): string {
+  try {
+    const req = createRequire(import.meta.url);
+    return req.resolve('tsx/cli');
+  } catch {
+    const fallback = path.resolve('node_modules/tsx/dist/cli.mjs');
+    if (fs.existsSync(fallback)) return fallback;
+    throw new Error('Could not resolve tsx CLI entry point.');
+  }
+}
+
 class OldCommitBridge {
   readonly worktreeDir: string;
   private child: ChildProcess;
   private nextId = 1;
+  private closed = false;
   private inflight = new Map<
     number,
     { resolve: (a: TurnAction) => void; reject: (e: unknown) => void }
@@ -65,11 +81,19 @@ class OldCommitBridge {
   constructor(worktreeDir: string) {
     this.worktreeDir = worktreeDir;
     const responderPath = path.join(worktreeDir, '.duel_responder.ts');
-    const tsxCli = path.resolve('node_modules/tsx/dist/cli.mjs');
+    const tsxCli = resolveTsxCliPath();
     this.child = spawn(process.execPath, [tsxCli, responderPath], {
       cwd: worktreeDir,
       stdio: ['pipe', 'pipe', 'inherit'],
     });
+
+    const failAll = (err: unknown) => {
+      if (this.inflight.size > 0) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        for (const [, p] of this.inflight) p.reject(error);
+        this.inflight.clear();
+      }
+    };
 
     const rl = readline.createInterface({ input: this.child.stdout!, crlfDelay: Infinity });
     rl.on('line', (line: string) => {
@@ -82,29 +106,47 @@ class OldCommitBridge {
           entry.resolve(msg.action);
         }
       } catch (err) {
-        for (const [, p] of this.inflight) p.reject(err);
-        this.inflight.clear();
+        failAll(err);
       }
     });
 
+    this.child.on('error', (err) => failAll(err));
+    this.child.stdin?.on('error', (err) => {
+      if (!this.closed) failAll(err);
+    });
     this.child.on('exit', (code) => {
-      if (this.inflight.size > 0) {
-        const err = new Error(`Old-commit responder exited unexpectedly (code=${String(code)})`);
-        for (const [, p] of this.inflight) p.reject(err);
-        this.inflight.clear();
+      if (!this.closed) {
+        failAll(new Error(`Old-commit responder exited unexpectedly (code=${String(code)})`));
       }
     });
   }
 
   chooseAction(view: PlayerView, backend: string, rngSeed: number): Promise<TurnAction> {
+    if (this.closed || !this.child.stdin || this.child.stdin.destroyed) {
+      return Promise.reject(new Error('OldCommitBridge is closed'));
+    }
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.inflight.set(id, { resolve, reject });
-      this.child.stdin!.write(JSON.stringify({ id, view, backend, rngSeed }) + '\n');
+      try {
+        this.child.stdin!.write(JSON.stringify({ id, view, backend, rngSeed }) + '\n', (err) => {
+          if (err) {
+            const entry = this.inflight.get(id);
+            if (entry) {
+              this.inflight.delete(id);
+              entry.reject(err);
+            }
+          }
+        });
+      } catch (err) {
+        this.inflight.delete(id);
+        reject(err);
+      }
     });
   }
 
   async close(): Promise<void> {
+    this.closed = true;
     if (this.child.exitCode !== null || this.child.killed) return;
     await new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
@@ -142,24 +184,11 @@ async function runSingleDuelGame(
   ws: ReturnType<typeof createForwardWorkspace>
 ): Promise<DuelMatchResult> {
   const seatCount = task.variant === '1v1' ? 2 : task.variant === '1v1v1' ? 3 : 4;
-  const newSeatIds = new Set<string>();
-  let gameSeed: number;
-  if (task.variant === '1v1') {
-    gameSeed = task.seed + Math.floor(g / 2) * 101;
-    newSeatIds.add(g % 2 === 1 ? 'p2' : 'p1');
-  } else if (task.variant === '2v2') {
-    gameSeed = task.seed + Math.floor(g / 2) * 101;
-    if (g % 2 === 1) {
-      newSeatIds.add('p2');
-      newSeatIds.add('p4');
-    } else {
-      newSeatIds.add('p1');
-      newSeatIds.add('p3');
-    }
-  } else {
-    gameSeed = task.seed + Math.floor(g / 3) * 101;
-    newSeatIds.add(`p${(g % 3) + 1}`);
-  }
+  const { seed: gameSeed, challengerIds: newSeatIds } = getSymmetricChallengerSeats(
+    task.variant,
+    g,
+    task.seed
+  );
 
   const state = createGame({
     variant: task.variant,
@@ -214,6 +243,7 @@ async function runSingleDuelGame(
   return {
     gameIndex: g,
     winner,
+    drawCredit: winner === 'draw' ? newSeatIds.size / seatCount : 0,
     turns: state.turnNumber,
     reasonLabel,
   };
