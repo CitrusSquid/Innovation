@@ -14,7 +14,8 @@
     "train:gui": "vite --port=3000 --host=127.0.0.1 --open /trainer.html",
     "bench:ai": "tsx scripts/benchmark-ai.ts",
     "compare:ai": "tsx scripts/compare-models.ts",
-    "audit:features": "tsx scripts/audit-td-features.ts"
+    "audit:features": "tsx scripts/audit-td-features.ts",
+    "rank:cards": "tsx scripts/rank-cards.ts"
   },
   "dependencies": {
     "lucide-react": "^0.546.0",

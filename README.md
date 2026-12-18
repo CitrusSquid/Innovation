@@ -43,3 +43,4 @@ npm run build    # Build PWA + single-file dist/index.html
 - Training is via the CLI (`npm run train:td`) or standalone `trainer.html` (`npm run train:gui`).
 - There is an inbuilt **AI Arena** under **About → AI**, where you can click on completed matches to visualize their final state.
 - Training a new 50k TD model takes ~3.5–7.5 hours per variant on a modern multi-core CPU (`npm run train:td` with `--workers`) and must be done separately for each game mode (`1v1`, `1v1v1`, `2v2`).
+- **Counterfactual Card Strength Ranking**: Evaluate individual card strength via paired-seed counterfactual self-play (`npm run rank:cards`), exporting an interactive standalone `.html` tier list and card inspector. See [CARD_RANKING_GUIDE.md](./CARD_RANKING_GUIDE.md).

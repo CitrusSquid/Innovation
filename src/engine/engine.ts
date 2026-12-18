@@ -644,28 +644,27 @@ function applyActionCore(state: GameState, action: TurnAction): GameState {
     state.pendingPrompts.shift();
 
     if (state.activeDogma) {
-      const step = state.activeDogma.steps[state.activeDogma.currentStepIndex];
-      state.activeDogma.selfExecuteDepth = step?.selfExecuteDepth ?? 0;
-      state.activeDogma.stepLogCursor = state.log.length;
-      state.activeDogma.promptRespondentId = top.playerId;
-      const outcome = resolveDogmaPromptAnswer(state, state.activeDogma, top, action);
-      if (state.activeDogma) {
-        delete state.activeDogma.promptRespondentId;
-      }
-      flushStepLogsToSelfExecute(state, state.activeDogma, step);
-      if (outcome === 'gameover' || (state.phase as string) === 'gameover') {
+      const ctx = state.activeDogma;
+      const step = ctx.steps[ctx.currentStepIndex];
+      ctx.selfExecuteDepth = step?.selfExecuteDepth ?? 0;
+      ctx.stepLogCursor = state.log.length;
+      ctx.promptRespondentId = top.playerId;
+      const outcome = resolveDogmaPromptAnswer(state, ctx, top, action);
+      delete ctx.promptRespondentId;
+      flushStepLogsToSelfExecute(state, ctx, step);
+      if (outcome === 'gameover' || (state.phase as string) === 'gameover' || !state.activeDogma) {
         state.activeDogma = null;
         return state;
       }
       if (outcome === 'dogma_complete') {
-        state.activeDogma.currentStepIndex = state.activeDogma.steps.length;
+        ctx.currentStepIndex = ctx.steps.length;
         advanceActiveDogma(state, action.playerId);
         return state;
       }
       if (outcome === 'awaiting_prompt') {
         return state;
       }
-      state.activeDogma.currentStepIndex += 1;
+      ctx.currentStepIndex += 1;
       advanceActiveDogma(state, action.playerId);
       return state;
     }
