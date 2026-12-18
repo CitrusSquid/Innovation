@@ -27,6 +27,7 @@ export type RankCardsWorkerTask =
       targetAges: Age[];
       maxCapturesPerMatchByAge: Partial<Record<Age, number>>;
       maxTurns: number;
+      temperature?: number;
       modelWeights?: TDVariantWeights;
     }
   | {
@@ -35,6 +36,7 @@ export type RankCardsWorkerTask =
       variant: GameVariant;
       aiBackend: CanonicalAIBackend;
       maxTurns: number;
+      temperature?: number;
       modelWeights?: TDVariantWeights;
       groups: Array<{
         snapshot: CounterfactualSnapshot;
@@ -107,6 +109,7 @@ if (parentPort) {
           targetAges: req.targetAges,
           maxCapturesPerMatchByAge: req.maxCapturesPerMatchByAge,
           maxTurns: req.maxTurns,
+          temperature: req.temperature,
           modelOverride,
           featureBuf,
           workspace,
@@ -132,6 +135,7 @@ if (parentPort) {
           runPairedCounterfactualRollout(group.snapshot, pair, {
             aiBackend: req.aiBackend,
             maxTurns: req.maxTurns,
+            temperature: req.temperature,
             modelOverride,
             featureBuf,
             workspace,

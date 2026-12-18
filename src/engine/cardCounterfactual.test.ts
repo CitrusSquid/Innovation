@@ -1,18 +1,35 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import {
+  appendCheckpointRecords,
+  getDefaultCheckpointPath,
+  initCheckpointFile,
+  loadCheckpointFile,
+  repairCheckpointTrailingLine,
+  validateCheckpointCompatibility,
+  type CheckpointConfig,
+} from '../../scripts/lib/cardRankingCheckpoint';
 import { renderCardRankingHtml } from '../../scripts/lib/cardRankingHtml';
 import { BASE_CARD_DATABASE } from '../data/cards/catalog';
 import {
   aggregateCounterfactualStats,
   buildPairedSwapStates,
+  buildTemperatureOverrides,
   createSetupSnapshot,
   harvestDrawSnapshotsFromMatch,
+  makeSeededRng,
   runPairedCounterfactualRollout,
   scheduleBalancedPairsForAge,
   type CounterfactualSnapshot,
   type PairedSwapOutcome,
 } from './cardCounterfactual';
 import { ALL_AGES, ALL_COLORS } from './constants';
+import { projectPlayerView } from './playerView';
+import { chooseActionWithOptionalModel } from './tdProfiles';
+import { getActiveTDModel } from './tdWeights';
 import type { CardInstance, GameState } from './types';
 
 function collectAllCards(state: GameState): Array<{ zone: string; card: CardInstance }> {
@@ -280,4 +297,219 @@ test('aggregateCounterfactualStats computes causal metrics, centered Elo, and re
   assert.ok(html.includes(age1Cards[0].name));
   assert.ok(html.includes('hover-popover'));
   assert.ok(html.includes('inspector-modal'));
+});
+
+test('scheduleBalancedPairsForAge supports incremental top-up without duplicating pairIds', () => {
+  const snaps: CounterfactualSnapshot[] = [0, 1, 2, 3].map((i) =>
+    createSetupSnapshot({
+      snapshotId: i + 1,
+      variant: '1v1',
+      aiBackend: 'heuristic',
+      seed: 8800 + i * 19,
+    })
+  );
+
+  const age1Count = BASE_CARD_DATABASE.filter((c) => c.age === 1).length;
+  const initial = scheduleBalancedPairsForAge({
+    age: 1,
+    snapshots: snaps,
+    pairsPerCard: 2,
+    seed: 9999,
+    startingPairId: 1,
+  });
+  assert.equal(initial.length, Math.ceil((age1Count * 2) / 2));
+
+  const extra = scheduleBalancedPairsForAge({
+    age: 1,
+    snapshots: snaps,
+    pairsPerCard: 4,
+    seed: 9999,
+    existingTasks: initial,
+  });
+  assert.equal(extra.length, Math.ceil((age1Count * 4) / 2) - initial.length);
+
+  const combined = [...initial, ...extra];
+  const ids = new Set(combined.map((t) => t.pairId));
+  assert.equal(ids.size, combined.length);
+
+  const counts = new Map<string, number>();
+  for (const t of combined) {
+    assert.notEqual(t.cardADefId, t.cardBDefId);
+    counts.set(t.cardADefId, (counts.get(t.cardADefId) ?? 0) + 1);
+    counts.set(t.cardBDefId, (counts.get(t.cardBDefId) ?? 0) + 1);
+  }
+  const vals = Array.from(counts.values());
+  assert.ok(Math.max(...vals) - Math.min(...vals) <= 2);
+
+  // Requesting the same or smaller target adds 0 tasks
+  const none = scheduleBalancedPairsForAge({
+    age: 1,
+    snapshots: snaps,
+    pairsPerCard: 4,
+    seed: 9999,
+    existingTasks: combined,
+  });
+  assert.equal(none.length, 0);
+});
+
+test('cardRankingCheckpoint round-trips records, deduplicates, recovers truncated trailing line, and validates compatibility', () => {
+  assert.equal(
+    getDefaultCheckpointPath('C:\\tmp\\card-rankings-1v1.html'),
+    'C:\\tmp\\card-rankings-1v1.ckpt.jsonl'
+  );
+  assert.equal(
+    getDefaultCheckpointPath('/tmp/out'),
+    '/tmp/out.ckpt.jsonl'
+  );
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inno-ckpt-'));
+  const ckptPath = path.join(tmpDir, 'test.ckpt.jsonl');
+
+  try {
+    const config: CheckpointConfig = {
+      variant: '1v1',
+      aiBackend: 'heuristic',
+      harvestAIBackend: 'heuristic',
+      ages: [1],
+      age1Source: 'setup',
+      pairs: 4,
+      snapshots: 2,
+      maxHarvestGames: 10,
+      maxTurns: 450,
+      seed: 1234,
+      weightsFingerprint: 'none',
+    };
+    initCheckpointFile(ckptPath, config);
+
+    const snap = createSetupSnapshot({
+      snapshotId: 1,
+      variant: '1v1',
+      aiBackend: 'heuristic',
+      seed: 1234,
+    });
+    const age1Cards = BASE_CARD_DATABASE.filter((c) => c.age === 1);
+    const out1: PairedSwapOutcome = {
+      pairId: 1,
+      age: 1,
+      source: 'setup',
+      cardADefId: age1Cards[0].id,
+      cardBDefId: age1Cards[1].id,
+      scoreA: 1,
+      scoreB: 0,
+      delta: 1,
+      meldedA: true,
+      meldedB: false,
+      dogmaUsesA: 1,
+      dogmaUsesB: 0,
+      turnsA: 20,
+      turnsB: 22,
+    };
+
+    appendCheckpointRecords(ckptPath, [
+      { type: 'snapshot', snapshot: snap },
+      { type: 'snapshot', snapshot: snap }, // duplicate snapshotId
+      { type: 'harvest_progress', harvestGamesPlayed: 5, elapsedMs: 1000 },
+      {
+        type: 'schedule',
+        evaluableAges: [1],
+        warnings: [],
+        tasks: [
+          {
+            pairId: 1,
+            age: 1,
+            snapshotId: 1,
+            cardADefId: age1Cards[0].id,
+            cardBDefId: age1Cards[1].id,
+            pairSeed: 99,
+          },
+        ],
+        pairsTarget: 4,
+      },
+      { type: 'outcomes', outcomes: [out1, out1], elapsedMs: 2500 },
+    ]);
+
+    // Append a simulated crash-truncated trailing JSONL line
+    fs.appendFileSync(ckptPath, '{"type":"outcomes","outcomes":[{"pairId":2', 'utf-8');
+
+    const loaded = loadCheckpointFile(ckptPath);
+    assert.equal(loaded.truncatedTrailingLine, true);
+    assert.equal(loaded.snapshots.length, 1);
+    assert.equal(loaded.harvestGamesPlayed, 5);
+    assert.equal(loaded.priorElapsedMs, 2500);
+    assert.equal(loaded.outcomes.length, 1);
+    assert.equal(loaded.schedule?.tasks.length, 1);
+
+    repairCheckpointTrailingLine(ckptPath);
+    const repaired = loadCheckpointFile(ckptPath);
+    assert.equal(repaired.truncatedTrailingLine, false);
+    assert.equal(repaired.outcomes.length, 1);
+
+    // Compatibility checks
+    assert.doesNotThrow(() =>
+      validateCheckpointCompatibility(config, { pairs: 8 })
+    );
+    assert.throws(() =>
+      validateCheckpointCompatibility(config, { pairs: 2 })
+    );
+    assert.throws(() =>
+      validateCheckpointCompatibility(config, { variant: '2v2' })
+    );
+    assert.throws(() =>
+      validateCheckpointCompatibility(config, { aiBackend: 'td_hard' })
+    );
+    assert.throws(() =>
+      validateCheckpointCompatibility(config, { seed: 9999 })
+    );
+    const tempConfig: CheckpointConfig = {
+      ...config,
+      aiBackend: 'td_hard',
+      harvestAIBackend: 'td_hard',
+      temperature: 0,
+      harvestTemperature: 0,
+    };
+    assert.doesNotThrow(() =>
+      validateCheckpointCompatibility(tempConfig, { temperature: 0, harvestTemperature: 0 })
+    );
+    assert.throws(() =>
+      validateCheckpointCompatibility(tempConfig, { temperature: 0.14 })
+    );
+    assert.throws(() =>
+      validateCheckpointCompatibility(config, { temperature: 0 })
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('buildTemperatureOverrides(0) makes td_hard greedy and deterministic across RNG seeds', () => {
+  assert.deepEqual(buildTemperatureOverrides(undefined), {});
+  assert.deepEqual(buildTemperatureOverrides(0), {
+    temperature: 0,
+    achieveTemperature: 0,
+    promptTemperature: 0,
+    epsilon: 0,
+  });
+  assert.deepEqual(buildTemperatureOverrides(0.25), { temperature: 0.25 });
+
+  const model = getActiveTDModel('1v1');
+  const snap = createSetupSnapshot({
+    snapshotId: 1,
+    variant: '1v1',
+    aiBackend: 'td_hard',
+    seed: 202612,
+  });
+  const view = projectPlayerView(snap.state, snap.focalPlayerId);
+  const overrides = buildTemperatureOverrides(0);
+
+  const baseline = chooseActionWithOptionalModel(view, 'td_hard', model, undefined, {
+    rng: makeSeededRng(1),
+    ...overrides,
+  });
+  for (const seed of [2, 42, 999, 123456, 777777]) {
+    const action = chooseActionWithOptionalModel(view, 'td_hard', model, undefined, {
+      rng: makeSeededRng(seed),
+      ...overrides,
+    });
+    assert.deepEqual(action, baseline);
+  }
 });

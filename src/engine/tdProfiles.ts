@@ -186,7 +186,16 @@ export function chooseActionWithOptionalModel(
   backend: AIBackend | undefined,
   model: TDFunnelModel | undefined,
   traceOut?: AIDecisionTrace,
-  extraOptions?: Pick<TDPlannerOptions, 'rng' | 'featureBuf' | 'workspace'>
+  extraOptions?: Pick<
+    TDPlannerOptions,
+    | 'rng'
+    | 'featureBuf'
+    | 'workspace'
+    | 'temperature'
+    | 'achieveTemperature'
+    | 'promptTemperature'
+    | 'epsilon'
+  >
 ): TurnAction {
   const profile = getAIDifficultyProfile(backend);
   if (!profile.isTD || !model) {

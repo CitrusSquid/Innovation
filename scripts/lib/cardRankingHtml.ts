@@ -987,15 +987,17 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
   }
 
   // Header & metadata
+  var rolloutAiLabel = report.aiBackend + (report.temperature !== undefined ? ' (temp=' + report.temperature + ')' : '');
+  var harvestAiLabel = report.harvestAIBackend + (report.harvestTemperature !== undefined ? ' (temp=' + report.harvestTemperature + ')' : '');
   document.getElementById('hero-subtitle').textContent =
     'Generated ' + new Date(report.generatedAt).toLocaleString() +
     ' · Variant: ' + report.variant +
-    ' · Rollout AI: ' + report.aiBackend +
-    (report.harvestAIBackend !== report.aiBackend ? ' (Harvest AI: ' + report.harvestAIBackend + ')' : '');
+    ' · Rollout AI: ' + rolloutAiLabel +
+    (report.harvestAIBackend !== report.aiBackend || report.harvestTemperature !== report.temperature ? ' (Harvest AI: ' + harvestAiLabel + ')' : '');
 
   var metaItems = [
     ['Variant', report.variant],
-    ['Rollout AI', report.aiBackend],
+    ['Rollout AI', rolloutAiLabel],
     ['Ages Evaluated', report.ageSummaries.length ? report.ageSummaries.map(function (a) { return a.age; }).join(', ') : 'None'],
     ['Age-1 Source', report.age1Source],
     ['Paired Trials', report.totalPairs.toLocaleString()],

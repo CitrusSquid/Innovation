@@ -35,6 +35,13 @@ Writes `card-rankings-1v1-td_hard.html` in the workspace root.
 npm run rank:cards -- --variant 1v1 --ai heuristic --ages 1-3 --pairs 12 --snapshots 20 --out card-rankings-smoke.html
 ```
 
+### Greedy Hard TD (`--ai td_hard --temp 0`, Best Speed-vs-Noise Sweet Spot)
+Keeps Hard TD's fast search depth while removing softmax jitter (`temperature: 0`, `achieveTemperature: 0`, `promptTemperature: 0`, `epsilon: 0`):
+```powershell
+npm run rank:cards -- --variant 1v1 --ai td_hard --temp 0 --ages 1-11 --pairs 120 --snapshots 100 --max-harvest-games 1200 --workers 24
+```
+Writes `card-rankings-1v1-td_hard-t0.html` (and `.ckpt.jsonl`) so it won't collide with standard `td_hard` runs.
+
 ### High-Precision `td_expert` Run with Fast Harvesting & JSON Export
 Uses `td_hard` (or `heuristic`) to harvest mid-game snapshots quickly, then evaluates every paired counterfactual branch with `td_expert`:
 ```powershell
@@ -60,7 +67,9 @@ npm run rank:cards -- --variant 2v2 --ai td_hard --ages 1-11 --pairs 40 --out ca
 | :--- | :--- | :--- |
 | `--variant <v>` | `1v1` | Game mode to simulate: `1v1`, `1v1v1`, or `2v2`. |
 | `--ai <tier>` | `td_hard` | AI tier used to play out both counterfactual branches (`heuristic`, `td_very_easy`, `td_easy`, `td_medium`, `td_hard`, `td_expert`). |
+| `--temp, --temperature <T>` | *(profile default)* | Override TD softmax temperature (`>= 0`). Setting `0` forces strictly greedy play (`temperature = achieveTemperature = promptTemperature = epsilon = 0`). |
 | `--harvest-ai <tier>` | *(same as `--ai`)* | Optional faster AI tier for Phase 1 mid-game snapshot harvesting (for example, `--harvest-ai heuristic` or `td_hard` when `--ai` is `td_expert`). |
+| `--harvest-temp <T>` | *(inherits `--temp` if same AI)* | Override TD softmax temperature for Phase 1 snapshot harvesting. |
 | `--ages <spec>` | `1-11` | Comma-separated ages or ranges to evaluate (e.g., `1-11`, `1-5`, `1,3,10`, or `all`). |
 | `--age1-source <mode>` | `setup` | How Age-1 snapshots are collected: `setup` (Turn-0 opening hands), `draw` (mid-game Age-1 draws), or `both` (50/50 split). |
 | `--pairs <N>` | `40` | Target number of paired counterfactual trials per card. Total pairs per Age is `ceil(cardCount * pairs / 2)`, each running 2 rollouts (Branch A and Branch B). |
@@ -70,9 +79,38 @@ npm run rank:cards -- --variant 2v2 --ai td_hard --ages 1-11 --pairs 40 --out ca
 | `--weights <path>` | *(bundled weights)* | Optional path to a custom TD weights JSON bundle (`TDModelBundle`). |
 | `--workers <W>` | `min(8, cpuCount - 1)` | Number of Node `worker_threads` used for parallel harvesting and rollouts (`1` runs in-process). |
 | `--seed <N>` | `202612` | Deterministic base seed for snapshot creation, pair scheduling, and paired rollout RNG streams. |
-| `--out <path>` | `card-rankings-<variant>-<ai>.html` | Output path for the standalone interactive HTML report. |
+| `--out <path>` | `card-rankings-<variant>-<ai>[-t<T>].html` | Output path for the standalone interactive HTML report (includes `-t<T>` when `--temp` is set). |
 | `--json-out <path>` | *(off)* | Optional path to also save the raw `CardRankingReportData` JSON on disk. |
+| `--checkpoint <path>` | `<out-base>.ckpt.jsonl` | Append-only JSONL checkpoint file saved continuously during Phase 1 and Phase 2. |
+| `--resume [path]` | *(uses `--checkpoint`)* | Resume an interrupted or completed run from an existing checkpoint. Omitted run flags inherit from the checkpoint; higher `--pairs` tops up incrementally. |
+| `--fresh` | *(off)* | Discard any existing checkpoint at `--checkpoint` and start fresh. |
+| `--no-checkpoint` | *(off)* | Disable checkpoint writing completely. |
+| `--save-html-every <sec>` | `60` | Refresh the live intermediate `.html` report every `N` seconds during Phase 2 (`0` disables intermediate writes). |
 | `--help`, `-h` | — | Print CLI usage summary and exit. |
+
+---
+
+## 3.1. Checkpointing, Pausing & Resuming Long Runs
+
+By default, every `npm run rank:cards` run writes an append-only JSONL checkpoint alongside the HTML report (`<out-base>.ckpt.jsonl`) and refreshes a live partial `.html` report every 60 seconds during Phase 2 so you can inspect results while the run is still executing.
+
+- **Overwrite protection:** Starting a new run when the target `.ckpt.jsonl` already exists fails safely instead of wiping progress. Pass `--resume` to continue or `--fresh` to overwrite.
+- **Graceful pause (`Ctrl+C`):** Pressing `Ctrl+C` once finishes the active worker batch, flushes all completed outcomes to the checkpoint, writes the current partial `.html` report, and prints the exact `--resume` command. (Press `Ctrl+C` a second time to force-exit immediately.)
+- **Crash recovery:** If a machine crashes or power cuts mid-write, loading the checkpoint automatically ignores and repairs a truncated trailing JSONL line.
+
+### Common Resume & Top-Up Commands
+```powershell
+# Resume an interrupted run (automatically inherits variant, AI, ages, seed, etc.)
+npm run rank:cards -- --resume card-rankings-1v1-td_expert.ckpt.jsonl --workers 24
+
+# Top up a completed run from 40 pairs/card to 80 pairs/card without re-running old pairs
+npm run rank:cards -- --resume card-rankings-1v1-td_expert.ckpt.jsonl --pairs 80 --workers 24
+
+# Discard an existing checkpoint and start clean
+npm run rank:cards -- --fresh --out card-rankings-1v1-td_hard.html
+```
+
+*(Changing `--workers`, `--out`, `--json-out`, `--save-html-every`, `--max-turns`, or increasing `--pairs` is allowed on `--resume`. Changing `--variant`, `--ai`, `--harvest-ai`, `--ages`, `--age1-source`, `--seed`, TD weights, or lowering `--pairs` is rejected to protect data integrity.)*
 
 ---
 
@@ -109,7 +147,8 @@ The generated `.html` file has zero external dependencies (no Vite server, React
 
 ## 6. Practical Tips & Caveats
 
-- **Choosing `--pairs` vs. Runtime:** Each `--pairs N` runs `N` rollouts *per card* (e.g., `40` pairs/card across all `115` base cards is `~2,300` pairs = `4,600` rollouts). A 95% CI scales as $1/\sqrt{N}$: doubling `--pairs` from `40` to `160` halves the confidence interval width. Increase `--workers` to match your CPU cores for near-linear speedup.
+- **Choosing `--pairs` vs. Runtime:** Each `--pairs N` runs `N` rollouts *per card* (e.g., `40` pairs/card across all `115` base cards is `~2,300` pairs = `4,600` rollouts). A 95% CI scales as $1/\sqrt{N}$: quadrupling `--pairs` from `40` to `160` halves the confidence interval width. Increase `--workers` to match your CPU cores for near-linear speedup.
+- **Greedy Hard TD (`--ai td_hard --temp 0`) vs. Expert TD:** Running `td_hard --temp 0` captures the zero-softmax-jitter variance reduction of `td_expert` at `td_hard`'s ~4×–8× faster speed, letting you run many more pairs/card for tighter 95% CIs. You can also pass `--harvest-temp 0.14` to keep mild board diversity during Phase 1 harvesting while keeping Phase 2 counterfactual rollouts strictly greedy (`temp=0`). `td_expert` still adds wider Action-2 combo beam search (`5` vs `2` + draw-expand) and 2-action opponent counterplay (`4` worlds vs `1`), which mainly affects complex multi-action combo cards and defensive traps.
 - **Rare Late-Game Ages (Ages 9–11):** Because fast `1v1` matches often end on achievements before players draw from Age 10 or 11, Phase 1 may hit `--max-harvest-games` before reaching `--snapshots` for Age 10/11 (a warning banner is added to the report and pairs reuse available snapshots). Raise `--max-harvest-games` (e.g., `--max-harvest-games 1200`) if you need broader snapshot diversity in Ages 10–11.
 - **Variant-Specific & Policy-Specific Results:** Card rankings depend on both the game mode (`2v2` boosts sharing cards; `1v1` boosts demands) and the `--ai` tier used during rollouts. Compare `td_hard` / `td_expert` against `heuristic` when checking whether a card's strength comes from strong bot play or opponent misplays.
 
@@ -121,4 +160,5 @@ The generated `.html` file has zero external dependencies (no Vite server, React
 - [src/engine/cardCounterfactual.test.ts](src/engine/cardCounterfactual.test.ts) — Unit tests for swap conservation, setup prompt syncing, draw harvesting, determinism, Elo centering, and HTML generation.
 - [scripts/rank-cards.ts](scripts/rank-cards.ts) — CLI entrypoint and multi-worker orchestrator.
 - [scripts/rank-cards-worker.ts](scripts/rank-cards-worker.ts) — Worker-thread handler for parallel snapshot harvesting and paired rollouts.
+- [scripts/lib/cardRankingCheckpoint.ts](scripts/lib/cardRankingCheckpoint.ts) — Append-only JSONL checkpointing, truncated-line recovery, compatibility checks, and crash-safe atomic HTML writes.
 - [scripts/lib/cardRankingHtml.ts](scripts/lib/cardRankingHtml.ts) — Self-contained interactive HTML/CSS/SVG report renderer.

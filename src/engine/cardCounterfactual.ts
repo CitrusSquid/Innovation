@@ -114,6 +114,8 @@ export interface CardRankingReportData {
   variant: GameVariant;
   aiBackend: CanonicalAIBackend;
   harvestAIBackend: CanonicalAIBackend;
+  temperature?: number;
+  harvestTemperature?: number;
   age1Source: Age1SourceMode;
   ages: Age[];
   pairsPerCardTarget: number;
@@ -135,6 +137,7 @@ export interface HarvestMatchOptions {
   targetAges: readonly Age[];
   maxCapturesPerMatchByAge: Partial<Record<Age, number>>;
   maxTurns?: number;
+  temperature?: number;
   modelOverride?: TDFunnelModel;
   featureBuf?: Float32Array;
   workspace?: TDForwardWorkspace;
@@ -143,9 +146,28 @@ export interface HarvestMatchOptions {
 export interface RolloutOptions {
   aiBackend: CanonicalAIBackend;
   maxTurns?: number;
+  temperature?: number;
   modelOverride?: TDFunnelModel;
   featureBuf?: Float32Array;
   workspace?: TDForwardWorkspace;
+}
+
+export function buildTemperatureOverrides(temperature?: number): {
+  temperature?: number;
+  achieveTemperature?: number;
+  promptTemperature?: number;
+  epsilon?: number;
+} {
+  if (temperature === undefined) return {};
+  if (temperature === 0) {
+    return {
+      temperature: 0,
+      achieveTemperature: 0,
+      promptTemperature: 0,
+      epsilon: 0,
+    };
+  }
+  return { temperature };
 }
 
 export function makeSeededRng(seed: number): () => number {
@@ -276,7 +298,12 @@ export function harvestDrawSnapshotsFromMatch(
       actor.aiBackend,
       opts.modelOverride,
       undefined,
-      { rng, featureBuf: featBuf, workspace: ws }
+      {
+        rng,
+        featureBuf: featBuf,
+        workspace: ws,
+        ...buildTemperatureOverrides(opts.temperature),
+      }
     );
 
     if (
@@ -509,7 +536,12 @@ function rolloutSingleBranch(
       actor.aiBackend,
       opts.modelOverride,
       undefined,
-      { rng, featureBuf: featBuf, workspace: ws }
+      {
+        rng,
+        featureBuf: featBuf,
+        workspace: ws,
+        ...buildTemperatureOverrides(opts.temperature),
+      }
     );
 
     if (action.playerId === focalPlayerId) {
@@ -618,6 +650,8 @@ function shuffleIndices(length: number, rng: () => number): number[] {
 /**
  * Schedules balanced within-Age counterfactual pairs across snapshots so every
  * card and card-pair receives uniform coverage without self-pairing.
+ * When `existingTasks` is supplied, pre-seeds usage counts and returns only the
+ * additional pairs needed to reach `pairsPerCard`.
  */
 export function scheduleBalancedPairsForAge(opts: {
   age: Age;
@@ -625,12 +659,18 @@ export function scheduleBalancedPairsForAge(opts: {
   pairsPerCard: number;
   seed: number;
   startingPairId?: number;
+  existingTasks?: ReadonlyArray<PairedSwapTask>;
 }): PairedSwapTask[] {
   const { age, snapshots, pairsPerCard, seed } = opts;
   if (snapshots.length === 0) return [];
 
   const ageCards = BASE_CARD_DATABASE.filter((c) => c.age === age);
-  const totalPairs = Math.ceil((ageCards.length * pairsPerCard) / 2);
+  const existingTasks = opts.existingTasks ?? [];
+  const existingAgeTasks = existingTasks.filter((t) => t.age === age);
+  const targetTotalPairs = Math.ceil((ageCards.length * pairsPerCard) / 2);
+  const additionalPairs = Math.max(0, targetTotalPairs - existingAgeTasks.length);
+  if (additionalPairs === 0) return [];
+
   const rng = makeSeededRng(seed);
 
   const cardUseCount = new Map<string, number>();
@@ -639,12 +679,29 @@ export function scheduleBalancedPairsForAge(opts: {
   }
   const pairUseCount = new Map<string, number>();
 
+  for (const t of existingAgeTasks) {
+    cardUseCount.set(t.cardADefId, (cardUseCount.get(t.cardADefId) ?? 0) + 1);
+    cardUseCount.set(t.cardBDefId, (cardUseCount.get(t.cardBDefId) ?? 0) + 1);
+    const pairKey =
+      t.cardADefId < t.cardBDefId
+        ? `${t.cardADefId}|${t.cardBDefId}`
+        : `${t.cardBDefId}|${t.cardADefId}`;
+    pairUseCount.set(pairKey, (pairUseCount.get(pairKey) ?? 0) + 1);
+  }
+
+  let maxExistingPairId = -1;
+  for (const t of existingTasks) {
+    if (t.pairId > maxExistingPairId) {
+      maxExistingPairId = t.pairId;
+    }
+  }
+
   let snapOrder = shuffleIndices(snapshots.length, rng);
   let snapCursor = 0;
-  let nextPairId = opts.startingPairId ?? 0;
+  let nextPairId = opts.startingPairId ?? maxExistingPairId + 1;
   const tasks: PairedSwapTask[] = [];
 
-  for (let p = 0; p < totalPairs; p++) {
+  for (let p = 0; p < additionalPairs; p++) {
     if (snapCursor >= snapOrder.length) {
       snapOrder = shuffleIndices(snapshots.length, rng);
       snapCursor = 0;
@@ -828,6 +885,8 @@ export function aggregateCounterfactualStats(opts: {
   variant: GameVariant;
   aiBackend: CanonicalAIBackend;
   harvestAIBackend: CanonicalAIBackend;
+  temperature?: number;
+  harvestTemperature?: number;
   age1Source: Age1SourceMode;
   ages: Age[];
   pairsPerCardTarget: number;
@@ -1026,6 +1085,10 @@ export function aggregateCounterfactualStats(opts: {
     variant: opts.variant,
     aiBackend: opts.aiBackend,
     harvestAIBackend: opts.harvestAIBackend,
+    ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
+    ...(opts.harvestTemperature !== undefined
+      ? { harvestTemperature: opts.harvestTemperature }
+      : {}),
     age1Source: opts.age1Source,
     ages: opts.ages,
     pairsPerCardTarget: opts.pairsPerCardTarget,
