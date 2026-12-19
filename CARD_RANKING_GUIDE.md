@@ -97,6 +97,7 @@ By default, every `npm run rank:cards` run writes an append-only JSONL checkpoin
 - **Overwrite protection:** Starting a new run when the target `.ckpt.jsonl` already exists fails safely instead of wiping progress. Pass `--resume` to continue or `--fresh` to overwrite.
 - **Graceful pause (`Ctrl+C`):** Pressing `Ctrl+C` once finishes the active worker batch, flushes all completed outcomes to the checkpoint, writes the current partial `.html` report, and prints the exact `--resume` command. (Press `Ctrl+C` a second time to force-exit immediately.)
 - **Crash recovery:** If a machine crashes or power cuts mid-write, loading the checkpoint automatically ignores and repairs a truncated trailing JSONL line.
+- **Live refresh & regenerating deleted `.html` files:** During Phase 2, the `.html` report updates automatically every 60 seconds (`--save-html-every <sec>`), so press `F5` in your browser anytime to see the latest numbers. If the `.html` file is ever deleted, run `npm run rank:cards -- --resume <file.ckpt.jsonl>` to regenerate it from the saved checkpoint (~1 second when already complete). Keep `.ckpt.jsonl` files as your raw data.
 
 ### Common Resume & Top-Up Commands
 ```powershell
@@ -110,6 +111,23 @@ npm run rank:cards -- --resume card-rankings-1v1-td_expert.ckpt.jsonl --pairs 80
 npm run rank:cards -- --fresh --out card-rankings-1v1-td_hard.html
 ```
 
+### Merging `1v1`, `1v1v1`, and `2v2` into One HTML File
+Whenever `--out` points to an existing `.html` report, `rank:cards` automatically preserves other variant tabs and merges the new variant into the same file (give each variant its **own** `--checkpoint` file):
+
+```powershell
+# Option A — Run sequentially into one shared HTML file
+npm run rank:cards -- --resume card-rankings-1v1-td_hard-t0.ckpt.jsonl --out card-rankings.html
+npm run rank:cards -- --variant 1v1v1 --ai td_hard --temp 0 --pairs 480 --snapshots 100 --max-harvest-games 1200 --workers 24 --checkpoint card-rankings-1v1v1-td_hard-t0.ckpt.jsonl --out card-rankings.html
+npm run rank:cards -- --variant 2v2 --ai td_hard --temp 0 --pairs 480 --snapshots 100 --max-harvest-games 1200 --workers 24 --checkpoint card-rankings-2v2-td_hard-t0.ckpt.jsonl --out card-rankings.html
+
+# Option B — Run each variant into its own file, then merge completed checkpoints (~1s each)
+npm run rank:cards -- --resume card-rankings-1v1-td_hard-t0.ckpt.jsonl --out card-rankings.html
+npm run rank:cards -- --resume card-rankings-1v1v1-td_hard-t0.ckpt.jsonl --out card-rankings.html
+npm run rank:cards -- --resume card-rankings-2v2-td_hard-t0.ckpt.jsonl --out card-rankings.html
+```
+
+*(Do not run two `rank:cards` processes concurrently targeting the exact same `--out` `.html` file; write to separate files and merge afterwards with Option B.)*
+
 *(Changing `--workers`, `--out`, `--json-out`, `--save-html-every`, `--max-turns`, or increasing `--pairs` is allowed on `--resume`. Changing `--variant`, `--ai`, `--harvest-ai`, `--ages`, `--age1-source`, `--seed`, TD weights, or lowering `--pairs` is rejected to protect data integrity.)*
 
 ---
@@ -118,7 +136,7 @@ npm run rank:cards -- --fresh --out card-rankings-1v1-td_hard.html
 
 | Metric | Meaning |
 | :--- | :--- |
-| **Causal $\Delta\text{WR}$ ($\pm 95\%$ CI)** | Mean paired win-score difference $\text{score}(\text{Card}) - \text{score}(\text{Opponent Card}) \in [-1, +1]$ across all trials where this card was swapped in, with $1.96 \times \text{SE}$ confidence interval. Highlighted green when the lower CI bound $> 0$ and rose when the upper CI bound $< 0$. |
+| **Causal $\Delta\text{WR}$ ($\pm 95\%$ CI)** | Mean paired win-score difference $\text{score}(\text{Card}) - \text{score}(\text{Opponent Card}) \in [-1, +1]$ **on receiving this card into your hand** (via opening deal in Age 1 setup, or deck draw in Ages 2–11) — **whether or not the AI melds or activates it** — compared against another random same-Age card in the exact same board state, with $1.96 \times \text{SE}$ confidence interval. Highlighted green when lower CI $> 0$ and rose when upper CI $< 0$. |
 | **$z$-Score** | Standardized effect size ($\text{Causal }\Delta\text{WR} / \text{SE}$). |
 | **Within-Age Elo** | Regularized Bradley-Terry rating fitted independently within each Age from paired outcomes (with a small symmetric prior of `0.5` against a dummy `1.0` reference), centered at **`1500.0`** per Age. |
 | **Flips (`+W / -L / =T`)** | Count of paired trials where replacing the rival card flipped a loss into a win (`+W`), flipped a win into a loss (`-L`), or produced identical branch outcomes (`=T`). |
@@ -133,15 +151,17 @@ npm run rank:cards -- --fresh --out card-rankings-1v1-td_hard.html
 
 The generated `.html` file has zero external dependencies (no Vite server, React runtime, or network calls) and opens directly via `file://` in any modern desktop or mobile browser.
 
-- **Three Views:**
-  - **By Age** — Collapsible per-Age sections showing snapshot counts, decisive flip rate, average snapshot turn, and ranked tables.
-  - **Global Leaderboard** — All evaluated cards in one sortable table.
-  - **Visual Card Grid** — Full color-coded Innovation 4E card tiles ranked with causal $\Delta\text{WR}$ chips.
-- **Filtering & Sorting:** Filter by Age pills, Color pills (`Red`, `Yellow`, `Green`, `Blue`, `Purple`), or free-text search (matches card name, card ID, icons, and ability text), and sort by any metric column.
+- **Clean Card-First Header (All Drawers Closed by Default):**
+  - Equal-width **Variant Tabs:** **`1v1`** | **`1v1v1`** | **`2v2`** (loaded indicator dots; empty tabs show the exact command to generate & merge that variant into the same `.html` file).
+  - Equal-width **Info Drawers** (closed by default so only cards and controls show on load): **`Guide & Method`** (detailed methodology, feature descriptions, and metric/$\Delta\text{WR}$ interpretation), **`Run Info`** (evergreen settings — no dates, training time, or elapsed timers — plus **`Download JSON`**), and **`Warnings`** (shows a count when warnings exist).
+- **Equal-Width Controls & Three Views:**
+  - **`By Age`** — Collapsible per-Age sections showing snapshot counts, decisive flip rate, average snapshot turn, and ranked tables.
+  - **`Global`** — All evaluated cards in one sortable leaderboard.
+  - **`Card Grid`** — Full color-coded Innovation 4E card tiles ranked with causal $\Delta\text{WR}$ chips.
+- **Filtering & Sorting:** Equal-width Age pills (`All`, `1`–`11`), equal-width shape-only Color pills (`All` + the 5 colored Innovation shapes with hover `title`/`aria-label` tooltips), and free-text search (matches card name, card ID, icons, and ability text), plus sortable metric columns.
 - **Card Inspection (Mouse-Over, Click, & Tap):**
   - **Desktop Hover (`pointerType === 'mouse'`):** Moving the pointer over any row, tile, or card button displays a floating Innovation 4E card popover (with icons, `DEMAND` tags, formatted `[age]` / `{{icon}}` text, and key causal stats).
   - **Click / Tap:** Opens a pinned **Card Inspector** modal with the full card mockup, diverging 95% CI bar, all causal KPIs, and **Biggest Causal Flips Won / Lost** plus the full within-Age head-to-head list—where clicking or tapping any opponent card jumps directly to inspecting that opponent.
-- **Raw Data Export:** Click **Download JSON** in the report header at any time to save the embedded dataset locally.
 
 ---
 

@@ -1,4 +1,11 @@
 import type { CardRankingReportData } from '../../src/engine/cardCounterfactual';
+import type { GameVariant } from '../../src/engine/types';
+
+export interface MultiVariantCardRankingData {
+  schema: 'multi_variant_v1';
+  defaultVariant: GameVariant;
+  variants: Partial<Record<GameVariant, CardRankingReportData>>;
+}
 
 function serializeJsonSafelyForHtml(data: unknown): string {
   return JSON.stringify(data)
@@ -17,9 +24,71 @@ function escapeHtmlText(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-export function renderCardRankingHtml(report: CardRankingReportData): string {
-  const embeddedJson = serializeJsonSafelyForHtml(report);
-  const titleText = `Innovation 4E — Counterfactual Card Rankings (${report.variant}, ${report.aiBackend})`;
+function normalizeToBundle(
+  input: CardRankingReportData | MultiVariantCardRankingData
+): MultiVariantCardRankingData {
+  if ('schema' in input) {
+    return input;
+  }
+  return {
+    schema: 'multi_variant_v1',
+    defaultVariant: input.variant,
+    variants: {
+      [input.variant]: input,
+    },
+  };
+}
+
+/**
+ * Extracts and normalizes the embedded report payload from a generated HTML file.
+ * Supports both legacy single-variant reports and `multi_variant_v1` bundles.
+ */
+export function extractEmbeddedReportBundle(
+  html: string
+): MultiVariantCardRankingData | null {
+  const startMarker = '<script id="card-ranking-data" type="application/json">';
+  const startIdx = html.indexOf(startMarker);
+  if (startIdx === -1) return null;
+  const jsonStart = startIdx + startMarker.length;
+  const endIdx = html.indexOf('</script>', jsonStart);
+  if (endIdx === -1) return null;
+
+  try {
+    const parsed = JSON.parse(html.slice(jsonStart, endIdx)) as unknown;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const obj = parsed as Record<string, unknown>;
+    if (obj.schema === 'multi_variant_v1' && obj.variants && typeof obj.variants === 'object') {
+      const variants = obj.variants as Partial<Record<GameVariant, CardRankingReportData>>;
+      const rawDefault = obj.defaultVariant as GameVariant | undefined;
+      const fallbackVariant = (['1v1', '1v1v1', '2v2'] as GameVariant[]).find(
+        (v) => Boolean(variants[v])
+      );
+      if (!fallbackVariant) return null;
+      return {
+        schema: 'multi_variant_v1',
+        defaultVariant: rawDefault && variants[rawDefault] ? rawDefault : fallbackVariant,
+        variants,
+      };
+    }
+    if (typeof obj.variant === 'string' && Array.isArray(obj.allCards)) {
+      const single = parsed as CardRankingReportData;
+      return normalizeToBundle(single);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function renderCardRankingHtml(
+  input: CardRankingReportData | MultiVariantCardRankingData
+): string {
+  const bundle = normalizeToBundle(input);
+  const embeddedJson = serializeJsonSafelyForHtml(bundle);
+  const activeReport = bundle.variants[bundle.defaultVariant];
+  const titleText = activeReport
+    ? `Innovation 4E — Card Power Rankings (${activeReport.variant}, ${activeReport.aiBackend})`
+    : 'Innovation 4E — Card Power Rankings';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -43,6 +112,9 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
     --neg-bg: rgba(251, 113, 133, 0.14);
     --neutral: #94a3b8;
     --neutral-bg: rgba(148, 163, 184, 0.14);
+    --warn: #fbbf24;
+    --warn-bg: rgba(245, 158, 11, 0.11);
+    --warn-border: rgba(245, 158, 11, 0.42);
     --shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
   }
   * { box-sizing: border-box; }
@@ -59,48 +131,224 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
     font: inherit;
     color: inherit;
   }
+  code {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 5px;
+    padding: 1px 5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.82em;
+    color: #fde68a;
+  }
   .wrap {
     max-width: 1360px;
     margin: 0 auto;
-    padding: 20px 18px 64px;
+    padding: 16px 18px 64px;
   }
+
+  /* Compact top header */
   .hero {
     background: linear-gradient(135deg, #19212c 0%, #141920 100%);
     border: 1px solid var(--border);
-    border-radius: 16px;
-    padding: 20px 22px;
+    border-radius: 14px;
+    padding: 14px 16px;
     box-shadow: var(--shadow);
-    margin-bottom: 16px;
+    margin-bottom: 12px;
   }
-  .hero-top {
+  .hero-bar {
     display: flex;
     flex-wrap: wrap;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
-    gap: 14px;
+    gap: 12px;
   }
   .hero h1 {
     margin: 0;
-    font-size: 1.45rem;
+    font-size: 1.25rem;
     letter-spacing: -0.01em;
     color: #f8fafc;
   }
-  .hero-sub {
-    margin: 4px 0 0;
-    color: var(--muted);
-    font-size: 0.9rem;
-  }
-  .hero-actions {
+  .hero-controls {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    align-items: center;
+    gap: 10px;
   }
+
+  /* Equal-width segmented groups */
+  .eq-grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .eq-grid-6 {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .eq-grid-ages {
+    display: grid;
+    grid-template-columns: repeat(var(--age-cols, 12), minmax(0, 1fr));
+    gap: 5px;
+  }
+  .seg-wrap {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 3px;
+  }
+  .variant-tabs {
+    min-width: 240px;
+  }
+  .drawer-tabs {
+    min-width: 318px;
+  }
+  .view-tabs {
+    min-width: 282px;
+  }
+
+  .seg-btn {
+    border: none;
+    background: transparent;
+    padding: 6px 8px;
+    border-radius: 7px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--muted);
+    cursor: pointer;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    transition: background 0.12s, color 0.12s, box-shadow 0.12s;
+  }
+  .seg-btn:hover {
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.05);
+  }
+  .seg-btn.active {
+    background: var(--bg-soft);
+    color: #fff;
+    box-shadow: inset 0 0 0 1px rgba(229, 178, 72, 0.7);
+  }
+  .seg-btn.has-warn {
+    color: #fde68a;
+  }
+  .seg-btn.has-warn.active {
+    box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.75);
+  }
+  .variant-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: #475569;
+  }
+  .variant-dot.loaded {
+    background: var(--pos);
+  }
+
+  /* Collapsible top drawers (closed by default) */
+  .drawer-panel {
+    margin-top: 12px;
+    padding: 14px 16px;
+    background: rgba(15, 19, 24, 0.72);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: none;
+  }
+  .drawer-panel.open {
+    display: block;
+  }
+  .drawer-panel h2 {
+    margin: 0 0 10px;
+    font-size: 0.96rem;
+    color: #fbd379;
+    letter-spacing: 0.01em;
+  }
+  .guide-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 14px;
+  }
+  .guide-card {
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 12px 14px;
+    font-size: 0.85rem;
+    color: #d6dde6;
+  }
+  .guide-card h3 {
+    margin: 0 0 8px;
+    font-size: 0.86rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #fbd379;
+  }
+  .guide-card p {
+    margin: 0 0 8px;
+    color: #cbd5e1;
+  }
+  .guide-card p:last-child {
+    margin-bottom: 0;
+  }
+  .guide-card ul {
+    margin: 0;
+    padding-left: 17px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .guide-card li {
+    color: #cbd5e1;
+  }
+  .guide-card strong {
+    color: #f8fafc;
+  }
+
+  .meta-top-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .meta-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+    gap: 9px;
+  }
+  .meta-card {
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 11px;
+  }
+  .meta-label {
+    font-size: 0.71rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+  }
+  .meta-val {
+    font-size: 0.96rem;
+    font-weight: 700;
+    margin-top: 2px;
+    color: #f8fafc;
+  }
+
   .btn {
     background: var(--bg-soft);
     border: 1px solid var(--border);
     border-radius: 9px;
     padding: 7px 12px;
-    font-size: 0.84rem;
+    font-size: 0.83rem;
     font-weight: 600;
     cursor: pointer;
     transition: background 0.14s, border-color 0.14s, transform 0.08s;
@@ -118,59 +366,22 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
   .btn-accent:hover {
     background: rgba(229, 178, 72, 0.24);
   }
-  .meta-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
-    gap: 10px;
-    margin-top: 16px;
-  }
-  .meta-card {
-    background: rgba(15, 19, 24, 0.55);
-    border: 1px solid var(--border);
+
+  .warnings-box {
+    background: var(--warn-bg);
+    border: 1px solid var(--warn-border);
     border-radius: 10px;
-    padding: 9px 12px;
-  }
-  .meta-label {
-    font-size: 0.72rem;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--muted);
-  }
-  .meta-val {
-    font-size: 1rem;
-    font-weight: 700;
-    margin-top: 2px;
-    color: #f8fafc;
-  }
-  .method-box {
-    margin-top: 12px;
-    border-top: 1px solid var(--border);
-    padding-top: 10px;
-    font-size: 0.86rem;
-    color: #cbd5e1;
-  }
-  .method-box summary {
-    cursor: pointer;
-    font-weight: 600;
-    color: #fbd379;
-    user-select: none;
-  }
-  .method-box p {
-    margin: 8px 0 0;
-    color: var(--muted);
-  }
-  .warnings {
-    background: rgba(245, 158, 11, 0.11);
-    border: 1px solid rgba(245, 158, 11, 0.42);
-    border-radius: 12px;
     padding: 10px 14px;
-    margin-bottom: 14px;
     font-size: 0.86rem;
     color: #fde68a;
   }
-  .warnings ul {
+  .warnings-box ul {
     margin: 4px 0 0 18px;
     padding: 0;
+  }
+  .warnings-empty {
+    font-size: 0.86rem;
+    color: var(--muted);
   }
 
   /* Controls toolbar */
@@ -178,11 +389,11 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
     background: var(--bg-elev);
     border: 1px solid var(--border);
     border-radius: 14px;
-    padding: 12px 14px;
-    margin-bottom: 16px;
+    padding: 11px 14px;
+    margin-bottom: 14px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 9px;
     position: sticky;
     top: 8px;
     z-index: 20;
@@ -195,29 +406,6 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
     align-items: center;
     gap: 10px;
   }
-  .tabs {
-    display: inline-flex;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 3px;
-    gap: 3px;
-  }
-  .tab-btn {
-    border: none;
-    background: transparent;
-    padding: 6px 12px;
-    border-radius: 7px;
-    font-size: 0.84rem;
-    font-weight: 600;
-    color: var(--muted);
-    cursor: pointer;
-  }
-  .tab-btn.active {
-    background: var(--bg-soft);
-    color: #fff;
-    box-shadow: inset 0 0 0 1px #425066;
-  }
   .search-input {
     flex: 1 1 220px;
     min-width: 180px;
@@ -225,7 +413,7 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
     border: 1px solid var(--border);
     border-radius: 9px;
     padding: 7px 11px;
-    font-size: 0.88rem;
+    font-size: 0.86rem;
     outline: none;
   }
   .search-input:focus {
@@ -236,34 +424,54 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
     border: 1px solid var(--border);
     border-radius: 9px;
     padding: 7px 10px;
-    font-size: 0.84rem;
+    font-size: 0.83rem;
     cursor: pointer;
+    min-width: 175px;
   }
-  .filter-group {
+  .filter-bar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .filter-section {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .filter-section.ages-section {
+    flex: 1 1 430px;
+  }
+  .filter-section.colors-section {
+    flex: 0 0 262px;
   }
   .filter-label {
-    font-size: 0.76rem;
+    font-size: 0.74rem;
     color: var(--muted);
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    margin-right: 2px;
+    flex-shrink: 0;
+  }
+  .eq-grid-ages,
+  .eq-grid-6 {
+    width: 100%;
   }
   .pill {
     border: 1px solid var(--border);
     background: var(--bg);
     color: var(--muted);
-    border-radius: 999px;
-    padding: 4px 10px;
-    font-size: 0.79rem;
-    font-weight: 600;
+    border-radius: 9px;
+    height: 30px;
+    padding: 0 6px;
+    font-size: 0.8rem;
+    font-weight: 700;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    justify-content: center;
+    white-space: nowrap;
     transition: all 0.12s;
   }
   .pill:hover {
@@ -275,10 +483,41 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
     border-color: var(--accent);
     color: #fff;
   }
-  .hint-line {
-    font-size: 0.78rem;
+  .pill.color-pill {
+    padding: 0;
+  }
+
+  /* Empty variant state */
+  .empty-variant {
+    background: var(--bg-elev);
+    border: 1px dashed #425066;
+    border-radius: 14px;
+    padding: 40px 24px;
+    text-align: center;
+  }
+  .empty-variant h2 {
+    margin: 0 0 8px;
+    font-size: 1.15rem;
+    color: #f8fafc;
+  }
+  .empty-variant p {
+    margin: 0 auto 14px;
+    max-width: 620px;
     color: var(--muted);
-    margin-left: auto;
+    font-size: 0.9rem;
+  }
+  .empty-cmd {
+    display: inline-block;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 10px 14px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.82rem;
+    color: #fde68a;
+    max-width: 100%;
+    overflow-x: auto;
+    white-space: nowrap;
   }
 
   /* Age section & tables */
@@ -609,7 +848,7 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
     border-top: 1px solid rgba(255,255,255,0.18);
   }
 
-  /* Hover tooltip (desktop mouse only) */
+  /* Hover popover (desktop mouse only) */
   .hover-popover {
     position: fixed;
     z-index: 90;
@@ -692,11 +931,6 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
     gap: 18px;
     align-items: start;
   }
-  @media (max-width: 780px) {
-    .modal-body-grid { grid-template-columns: 1fr; }
-    .toolbar { position: static; }
-    .hint-line { margin-left: 0; }
-  }
   .kpi-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(122px, 1fr));
@@ -724,9 +958,6 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 12px;
-  }
-  @media (max-width: 600px) {
-    .h2h-cols { grid-template-columns: 1fr; }
   }
   .h2h-box {
     background: var(--bg);
@@ -772,59 +1003,121 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
     border: 1px solid var(--border);
     border-radius: 14px;
   }
+
+  @media (max-width: 780px) {
+    .hero-controls { width: 100%; }
+    .variant-tabs, .drawer-tabs, .view-tabs { width: 100%; min-width: 0; }
+    .filter-section.ages-section { flex: 1 1 100%; }
+    .filter-section.colors-section { flex: 1 1 100%; }
+    .eq-grid-ages { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    .modal-body-grid { grid-template-columns: 1fr; }
+    .toolbar { position: static; }
+  }
+  @media (max-width: 600px) {
+    .h2h-cols { grid-template-columns: 1fr; }
+  }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header class="hero">
-    <div class="hero-top">
-      <div>
-        <h1>Innovation 4E — Counterfactual Card Power Rankings</h1>
-        <p class="hero-sub" id="hero-subtitle"></p>
-      </div>
-      <div class="hero-actions">
-        <button type="button" class="btn btn-accent" id="btn-download-json">Download JSON</button>
+    <div class="hero-bar">
+      <h1>Innovation 4E — Card Power Rankings</h1>
+      <div class="hero-controls">
+        <div class="seg-wrap eq-grid-3 variant-tabs" role="tablist" aria-label="Game mode" id="variant-tabs">
+          <button type="button" class="seg-btn" data-variant="1v1"><span class="variant-dot" data-vdot="1v1"></span>1v1</button>
+          <button type="button" class="seg-btn" data-variant="1v1v1"><span class="variant-dot" data-vdot="1v1v1"></span>1v1v1</button>
+          <button type="button" class="seg-btn" data-variant="2v2"><span class="variant-dot" data-vdot="2v2"></span>2v2</button>
+        </div>
+        <div class="seg-wrap eq-grid-3 drawer-tabs" aria-label="Info panels" id="drawer-tabs">
+          <button type="button" class="seg-btn" data-drawer="guide">Guide &amp; Method</button>
+          <button type="button" class="seg-btn" data-drawer="settings">Run Info</button>
+          <button type="button" class="seg-btn" data-drawer="warnings" id="btn-drawer-warnings">Warnings</button>
+        </div>
       </div>
     </div>
-    <div class="meta-grid" id="meta-grid"></div>
-    <details class="method-box">
-      <summary>Methodology: Paired-Seed Counterfactual Swaps (Pure Method 3)</summary>
-      <p>
-        Each trial clones a real mid-game pre-draw (or Age-1 opening setup) snapshot and plays two identical-RNG
-        branches: <strong>Branch A</strong> swaps Card A into the focal draw/setup slot, and <strong>Branch B</strong>
-        swaps Card B into that exact slot while leaving every other deck, hand, board, and achievement position identical.
-        <strong>Causal &Delta;WR</strong> is the mean paired outcome difference (<em>score(A) &minus; score(B)</em>) across all trials,
-        eliminating tempo and "already-winning" selection bias. <strong>Within-Age Elo</strong> fits a regularized Bradley-Terry
-        model within each Age centered at 1500.0.
-      </p>
-    </details>
+
+    <section class="drawer-panel" id="drawer-guide" aria-label="Methodology and interpretation guide">
+      <h2>Methodology, Features &amp; How to Read These Rankings</h2>
+      <div class="guide-grid">
+        <div class="guide-card">
+          <h3>Methodology: Paired-Seed Counterfactual Swaps</h3>
+          <p>
+            Naive self-play stats (such as &ldquo;win rate when melded&rdquo; or &ldquo;win rate when drawn&rdquo;) are distorted by selection bias:
+            players meld situational cards only when they are already good, and only draw high Ages when ahead in tempo.
+          </p>
+          <ul>
+            <li><strong>Phase 1 — Snapshot Bank:</strong> For <strong>Age 1</strong>, Turn-0 opening hands are captured before the simultaneous setup meld. For <strong>Ages 2&ndash;11</strong>, real self-play games are sampled right before a player draws from an untouched supply deck. A tracker prunes any card that ever left its deck (even if later returned) so swaps only touch unseen cards.</li>
+            <li><strong>Phase 2 — Symmetric A/B Swaps:</strong> Each trial clones a snapshot into <strong>Branch A</strong> and <strong>Branch B</strong>. Card A is swapped into the focal slot in Branch A, and Card B in Branch B, moving displaced cards symmetrically so all 115 cards remain conserved in identical positions elsewhere.</li>
+            <li><strong>Common Random Numbers:</strong> Both branches are played to completion by the same AI using the <strong>exact same RNG seed</strong>, cancelling out future luck. Pairing is balanced within each Age so rare cards receive the same sample count as common ones.</li>
+          </ul>
+        </div>
+        <div class="guide-card">
+          <h3>Views &amp; Features</h3>
+          <ul>
+            <li><strong>By Age:</strong> Separates cards by Age (1&ndash;11) with per-Age snapshot counts, decisive flip rates, and average turn number. This is the fairest view because Age-1 cards influence far more turns than Age-10 finishers.</li>
+            <li><strong>Global:</strong> Combines every evaluated card across all Ages into a single sortable leaderboard.</li>
+            <li><strong>Card Grid:</strong> Visual gallery of authentic Innovation 4E cards colored by suit with Age rank, global rank, and Causal &Delta;WR badges.</li>
+            <li><strong>Filters &amp; Card Inspector:</strong> Filter by Age, suit color shape, or search text (matches card name, ID, icons, or ability text). Click or tap any card to pin its full inspector, 95% confidence band, and interactive within-Age head-to-head matchups (click any opponent card to jump straight to it).</li>
+            <li><strong>Mode Tabs (1v1 / 1v1v1 / 2v2):</strong> Switch between game variants stored inside this report file. Empty tabs show the exact command to generate and merge that variant into this same HTML.</li>
+          </ul>
+        </div>
+        <div class="guide-card">
+          <h3>Interpretation &amp; What &Delta;WR Means</h3>
+          <ul>
+            <li><strong>Causal &Delta;WR (On Draw / Opening Deal):</strong> The average change in win probability <strong>when you receive this card into your hand</strong> (from the opening deal in Age 1 setup, or from drawing it in Ages 2&ndash;11) &mdash; <strong>whether or not the AI melds or activates it</strong> &mdash; compared directly against receiving another random card of the same Age in the exact same board state. For example, <code>+10.0%</code> means drawing/being dealt this card raises your win chance by 10 percentage points over an average same-Age replacement.</li>
+            <li><strong>&plusmn;95% CI &amp; Colors:</strong> 95% confidence band around Causal &Delta;WR. Green means the lower bound is above <code>0%</code> (reliably strong); rose means the upper bound is below <code>0%</code> (reliably weak); slate overlaps <code>0%</code> (needs more pairs to be conclusive).</li>
+            <li><strong>Age Elo:</strong> Regularized Bradley-Terry rating fitted within that Age (centered at <code>1500</code>), adjusting for which rivals each card faced.</li>
+            <li><strong>Flips (+W / &minus;L / =T):</strong> Paired branch outcomes: <code>+W</code> flipped a loss into a win, <code>&minus;L</code> flipped a win into a loss, <code>=T</code> produced the same outcome in both branches.</li>
+            <li><strong>Raw WR:</strong> Unpaired win rate across this card&rsquo;s branches (affected by mid-game board state, which Causal &Delta;WR cancels out).</li>
+            <li><strong>Meld % &amp; Dogmas:</strong> How often the AI melded the card after receiving it, and average Dogma activations per branch &mdash; separates core engines from situational cards or scoring fodder.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="drawer-panel" id="drawer-settings" aria-label="Run settings">
+      <div class="meta-top-row">
+        <h2 style="margin:0;">Run Settings</h2>
+        <button type="button" class="btn btn-accent" id="btn-download-json">Download JSON</button>
+      </div>
+      <div class="meta-grid" id="meta-grid"></div>
+    </section>
+
+    <section class="drawer-panel" id="drawer-warnings" aria-label="Warnings">
+      <h2>Warnings</h2>
+      <div id="warnings-container"></div>
+    </section>
   </header>
 
-  <div id="warnings-container"></div>
-
-  <section class="toolbar">
+  <section class="toolbar" id="toolbar">
     <div class="toolbar-row">
-      <div class="tabs" role="tablist">
-        <button type="button" class="tab-btn active" data-tab="by-age">By Age</button>
-        <button type="button" class="tab-btn" data-tab="global">Global Leaderboard</button>
-        <button type="button" class="tab-btn" data-tab="grid">Visual Card Grid</button>
+      <div class="seg-wrap eq-grid-3 view-tabs" role="tablist" aria-label="View mode">
+        <button type="button" class="seg-btn active" data-tab="by-age">By Age</button>
+        <button type="button" class="seg-btn" data-tab="global">Global</button>
+        <button type="button" class="seg-btn" data-tab="grid">Card Grid</button>
       </div>
       <input type="search" id="search-input" class="search-input" placeholder="Search card name, ability text, or icon..." />
       <select id="sort-select" class="sort-select" aria-label="Sort cards">
         <option value="causalDeltaWR">Sort: Causal &Delta;WR</option>
-        <option value="btElo">Sort: Within-Age Elo</option>
+        <option value="btElo">Sort: Age Elo</option>
         <option value="decisiveWR">Sort: Decisive Flip WR</option>
-        <option value="rawBranchWR">Sort: Raw Branch WR</option>
+        <option value="rawBranchWR">Sort: Raw WR</option>
         <option value="meldRate">Sort: Meld Rate</option>
         <option value="avgDogmaUses">Sort: Avg Dogmas</option>
         <option value="age">Sort: Age</option>
         <option value="name">Sort: Card Name</option>
       </select>
     </div>
-    <div class="toolbar-row">
-      <div class="filter-group" id="age-filters"></div>
-      <div class="filter-group" id="color-filters"></div>
-      <span class="hint-line">Hover card to preview &middot; Click or tap to pin &amp; inspect</span>
+    <div class="filter-bar">
+      <div class="filter-section ages-section">
+        <span class="filter-label">Age</span>
+        <div class="eq-grid-ages" id="age-filters"></div>
+      </div>
+      <div class="filter-section colors-section">
+        <span class="filter-label">Color</span>
+        <div class="eq-grid-6" id="color-filters"></div>
+      </div>
     </div>
   </section>
 
@@ -848,7 +1141,15 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
 (function () {
   'use strict';
 
-  var report = JSON.parse(document.getElementById('card-ranking-data').textContent);
+  var ALL_VARIANTS = ['1v1', '1v1v1', '2v2'];
+  var rawPayload = JSON.parse(document.getElementById('card-ranking-data').textContent);
+  var bundle = (rawPayload && rawPayload.schema === 'multi_variant_v1')
+    ? rawPayload
+    : {
+        schema: 'multi_variant_v1',
+        defaultVariant: rawPayload.variant,
+        variants: (function () { var m = {}; m[rawPayload.variant] = rawPayload; return m; })()
+      };
 
   var COLOR_THEMES = {
     red:    { bg: '#8E2920', header: '#6B1C15', border: '#C95A4E', badgeText: '#6B1C15', label: 'Red' },
@@ -882,7 +1183,7 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
   }
 
   function colorShapeSvg(color, size) {
-    var s = size || 13;
+    var s = size || 14;
     var t = COLOR_THEMES[color] || COLOR_THEMES.red;
     var h = '<svg width="' + s + '" height="' + s + '" viewBox="0 0 16 16" aria-hidden="true">';
     if (color === 'red') return h + '<polygon points="5,1 11,1 15,5 15,11 11,15 5,15 1,11 1,5" fill="' + t.bg + '" stroke="#F5EFE2" stroke-width="1.2"/></svg>';
@@ -944,21 +1245,11 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
     '</div>';
   }
 
-  var cardById = {};
-  report.allCards.forEach(function (c) { cardById[c.def.id] = c; });
-
   function fmtSignedPct(v) {
     var pct = (v * 100).toFixed(1);
     return (v >= 0 ? '+' : '') + pct + '%';
   }
   function fmtPct(v) { return (v * 100).toFixed(1) + '%'; }
-  function fmtDuration(ms) {
-    if (ms < 1000) return ms + ' ms';
-    var sec = ms / 1000;
-    if (sec < 60) return sec.toFixed(1) + 's';
-    var min = Math.floor(sec / 60);
-    return min + 'm ' + (sec % 60).toFixed(0) + 's';
-  }
   function decisiveWinRate(c) {
     var dec = c.decisiveWins + c.decisiveLosses;
     return dec > 0 ? c.decisiveWins / dec : 0.5;
@@ -986,50 +1277,10 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
     '</div>';
   }
 
-  // Header & metadata
-  var rolloutAiLabel = report.aiBackend + (report.temperature !== undefined ? ' (temp=' + report.temperature + ')' : '');
-  var harvestAiLabel = report.harvestAIBackend + (report.harvestTemperature !== undefined ? ' (temp=' + report.harvestTemperature + ')' : '');
-  document.getElementById('hero-subtitle').textContent =
-    'Generated ' + new Date(report.generatedAt).toLocaleString() +
-    ' · Variant: ' + report.variant +
-    ' · Rollout AI: ' + rolloutAiLabel +
-    (report.harvestAIBackend !== report.aiBackend || report.harvestTemperature !== report.temperature ? ' (Harvest AI: ' + harvestAiLabel + ')' : '');
-
-  var metaItems = [
-    ['Variant', report.variant],
-    ['Rollout AI', rolloutAiLabel],
-    ['Ages Evaluated', report.ageSummaries.length ? report.ageSummaries.map(function (a) { return a.age; }).join(', ') : 'None'],
-    ['Age-1 Source', report.age1Source],
-    ['Paired Trials', report.totalPairs.toLocaleString()],
-    ['Total Rollouts', report.totalRollouts.toLocaleString()],
-    ['Harvest Games', report.harvestGamesPlayed.toLocaleString()],
-    ['Elapsed', fmtDuration(report.elapsedMs)]
-  ];
-  document.getElementById('meta-grid').innerHTML = metaItems.map(function (pair) {
-    return '<div class="meta-card"><div class="meta-label">' + esc(pair[0]) + '</div><div class="meta-val">' + esc(pair[1]) + '</div></div>';
-  }).join('');
-
-  if (report.warnings && report.warnings.length > 0) {
-    document.getElementById('warnings-container').innerHTML =
-      '<div class="warnings"><strong>Notes &amp; Warnings</strong><ul>' +
-      report.warnings.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') +
-      '</ul></div>';
-  }
-
-  document.getElementById('btn-download-json').addEventListener('click', function () {
-    var blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json;charset=utf-8' });
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement('a');
-    a.href = url;
-    a.download = 'card-rankings-' + report.variant + '-' + report.aiBackend + '.json';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-  });
-
-  // App state
+  // App state (all drawers closed by default so only cards + toolbar show on load)
   var state = {
+    variant: bundle.defaultVariant || '1v1',
+    openDrawer: null,
     tab: 'by-age',
     ageFilter: 'all',
     colorFilter: 'all',
@@ -1039,24 +1290,122 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
     collapsedAges: {}
   };
 
-  // Build age & color filters
-  var ageFiltersEl = document.getElementById('age-filters');
-  var evalAges = report.ageSummaries.map(function (s) { return s.age; });
-  ageFiltersEl.innerHTML = '<span class="filter-label">Age:</span>' +
-    '<button type="button" class="pill active" data-age="all">All</button>' +
-    evalAges.map(function (a) {
-      return '<button type="button" class="pill" data-age="' + a + '">' + a + '</button>';
-    }).join('');
+  var cardById = {};
 
-  var colorFiltersEl = document.getElementById('color-filters');
-  colorFiltersEl.innerHTML = '<span class="filter-label">Color:</span>' +
-    '<button type="button" class="pill active" data-color="all">All</button>' +
-    ['red', 'yellow', 'green', 'blue', 'purple'].map(function (col) {
-      return '<button type="button" class="pill" data-color="' + col + '">' +
-        '<span class="color-dot" style="background:' + COLOR_THEMES[col].bg + ';"></span>' +
-        COLOR_THEMES[col].label +
-      '</button>';
-    }).join('');
+  function getActiveReport() {
+    return bundle.variants[state.variant] || null;
+  }
+
+  function rebuildCardIndex(report) {
+    cardById = {};
+    if (!report) return;
+    report.allCards.forEach(function (c) { cardById[c.def.id] = c; });
+  }
+
+  function updateVariantTabs() {
+    ALL_VARIANTS.forEach(function (v) {
+      var btn = document.querySelector('[data-variant="' + v + '"]');
+      var dot = document.querySelector('[data-vdot="' + v + '"]');
+      if (btn) btn.classList.toggle('active', state.variant === v);
+      if (dot) dot.classList.toggle('loaded', Boolean(bundle.variants[v]));
+    });
+  }
+
+  function updateDrawers(report) {
+    var warnCount = report && report.warnings ? report.warnings.length : 0;
+    var warnBtn = document.getElementById('btn-drawer-warnings');
+    warnBtn.textContent = warnCount > 0 ? 'Warnings (' + warnCount + ')' : 'Warnings';
+    warnBtn.classList.toggle('has-warn', warnCount > 0);
+
+    ['guide', 'settings', 'warnings'].forEach(function (name) {
+      var panel = document.getElementById('drawer-' + name);
+      var btn = document.querySelector('[data-drawer="' + name + '"]');
+      var isOpen = state.openDrawer === name;
+      if (panel) panel.classList.toggle('open', isOpen);
+      if (btn) btn.classList.toggle('active', isOpen);
+    });
+
+    // Run Info (no dates, no elapsed time, no training timestamps)
+    var metaGrid = document.getElementById('meta-grid');
+    var downloadBtn = document.getElementById('btn-download-json');
+    if (!report) {
+      metaGrid.innerHTML = '<div class="meta-card"><div class="meta-label">Status</div><div class="meta-val">No data loaded for ' + esc(state.variant) + '</div></div>';
+      downloadBtn.disabled = true;
+      downloadBtn.style.opacity = '0.5';
+    } else {
+      downloadBtn.disabled = false;
+      downloadBtn.style.opacity = '';
+      var rolloutAiLabel = report.aiBackend + (report.temperature !== undefined ? ' (temp=' + report.temperature + ')' : '');
+      var harvestAiLabel = report.harvestAIBackend + (report.harvestTemperature !== undefined ? ' (temp=' + report.harvestTemperature + ')' : '');
+      var metaItems = [
+        ['Variant', report.variant],
+        ['Rollout AI', rolloutAiLabel],
+        ['Harvest AI', harvestAiLabel],
+        ['Ages Evaluated', report.ageSummaries.length ? report.ageSummaries.map(function (a) { return a.age; }).join(', ') : 'None'],
+        ['Age-1 Source', report.age1Source],
+        ['Pairs / Card', String(report.pairsPerCardTarget)],
+        ['Paired Trials', report.totalPairs.toLocaleString()],
+        ['Total Rollouts', report.totalRollouts.toLocaleString()],
+        ['Harvest Games', report.harvestGamesPlayed.toLocaleString()],
+        ['Base Seed', String(report.baseSeed)]
+      ];
+      metaGrid.innerHTML = metaItems.map(function (pair) {
+        return '<div class="meta-card"><div class="meta-label">' + esc(pair[0]) + '</div><div class="meta-val">' + esc(pair[1]) + '</div></div>';
+      }).join('');
+    }
+
+    // Warnings panel
+    var warningsContainer = document.getElementById('warnings-container');
+    if (report && report.warnings && report.warnings.length > 0) {
+      warningsContainer.innerHTML =
+        '<div class="warnings-box"><ul>' +
+        report.warnings.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') +
+        '</ul></div>';
+    } else if (report) {
+      warningsContainer.innerHTML = '<div class="warnings-empty">No warnings for ' + esc(report.variant) + '.</div>';
+    } else {
+      warningsContainer.innerHTML = '<div class="warnings-empty">No data loaded for ' + esc(state.variant) + '.</div>';
+    }
+  }
+
+  function renderFilterPills(report) {
+    var ageFiltersEl = document.getElementById('age-filters');
+    var evalAges = report ? report.ageSummaries.map(function (s) { return s.age; }) : [];
+    if (state.ageFilter !== 'all' && evalAges.indexOf(Number(state.ageFilter)) === -1) {
+      state.ageFilter = 'all';
+    }
+    var ageCols = Math.max(1, evalAges.length + 1);
+    ageFiltersEl.style.setProperty('--age-cols', String(ageCols));
+    ageFiltersEl.innerHTML =
+      '<button type="button" class="pill' + (state.ageFilter === 'all' ? ' active' : '') + '" data-age="all">All</button>' +
+      evalAges.map(function (a) {
+        return '<button type="button" class="pill' + (String(a) === state.ageFilter ? ' active' : '') + '" data-age="' + a + '">' + a + '</button>';
+      }).join('');
+
+    var colorFiltersEl = document.getElementById('color-filters');
+    colorFiltersEl.innerHTML =
+      '<button type="button" class="pill' + (state.colorFilter === 'all' ? ' active' : '') + '" data-color="all" title="All colors" aria-label="All colors">All</button>' +
+      ['red', 'yellow', 'green', 'blue', 'purple'].map(function (col) {
+        var label = COLOR_THEMES[col].label;
+        return '<button type="button" class="pill color-pill' + (state.colorFilter === col ? ' active' : '') + '" data-color="' + col + '" title="' + label + '" aria-label="' + label + '">' +
+          colorShapeSvg(col, 16) +
+        '</button>';
+      }).join('');
+  }
+
+  document.getElementById('btn-download-json').addEventListener('click', function () {
+    var report = getActiveReport();
+    if (!report) return;
+    var blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'card-rankings-' + report.variant + '-' + report.aiBackend + (report.temperature !== undefined ? '-t' + String(report.temperature).replace(/\./g, '_') : '') + '.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  });
 
   function matchesFilter(c) {
     if (state.ageFilter !== 'all' && String(c.def.age) !== state.ageFilter) return false;
@@ -1141,14 +1490,41 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
   }
 
   function renderMain() {
+    var report = getActiveReport();
+    rebuildCardIndex(report);
+    updateVariantTabs();
+    updateDrawers(report);
+    renderFilterPills(report);
+
+    var toolbar = document.getElementById('toolbar');
     var main = document.getElementById('main-content');
+
+    if (!report) {
+      toolbar.style.display = 'none';
+      var ref = bundle.variants[bundle.defaultVariant];
+      var aiFlag = ref ? ref.aiBackend : 'td_hard';
+      var tempFlag = ref && ref.temperature !== undefined ? ' --temp ' + ref.temperature : '';
+      var pairsFlag = ref ? ref.pairsPerCardTarget : 120;
+      var snapsFlag = ref ? ref.snapshotsPerAgeTarget : 100;
+      var outName = 'card-rankings-' + (ref ? ref.variant : '1v1') + '-' + aiFlag + (ref && ref.temperature !== undefined ? '-t' + String(ref.temperature).replace(/\./g, '_') : '') + '.html';
+      var cmd = 'npm run rank:cards -- --variant ' + state.variant + ' --ai ' + aiFlag + tempFlag + ' --pairs ' + pairsFlag + ' --snapshots ' + snapsFlag + ' --out ' + outName + ' --checkpoint card-rankings-' + state.variant + '-' + aiFlag + '.ckpt.jsonl';
+      main.innerHTML =
+        '<div class="empty-variant">' +
+          '<h2>No ' + esc(state.variant) + ' data in this report yet</h2>' +
+          '<p>Generate ' + esc(state.variant) + ' rankings and merge them straight into this same HTML file as a new tab by pointing <code>--out</code> at this file (with a separate <code>--checkpoint</code>):</p>' +
+          '<div class="empty-cmd">' + esc(cmd) + '</div>' +
+        '</div>';
+      return;
+    }
+
+    toolbar.style.display = '';
     if (state.tab === 'by-age') {
       var sections = report.ageSummaries.filter(function (s) {
         return state.ageFilter === 'all' || String(s.age) === state.ageFilter;
       }).map(function (summary) {
         var filtered = sortCards(summary.cards.filter(matchesFilter));
         if (filtered.length === 0) return '';
-        var collapsed = Boolean(state.collapsedAges[summary.age]);
+        var collapsed = Boolean(state.collapsedAges[state.variant + ':' + summary.age]);
         return '<section class="age-section">' +
           '<div class="age-header" data-toggle-age="' + summary.age + '">' +
             '<div class="age-title">' +
@@ -1230,7 +1606,7 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
       popover.innerHTML = renderInnoCard(c.def, false) +
         '<div class="hover-stats-strip">' +
           '<div>Causal &Delta;WR<strong>' + fmtSignedPct(c.causalDeltaWR) + ' &plusmn; ' + fmtPct(c.ci95) + '</strong></div>' +
-          '<div>Within-Age Elo<strong>' + c.btElo.toFixed(0) + ' (#' + c.ageRank + ')</strong></div>' +
+          '<div>Age Elo<strong>' + c.btElo.toFixed(0) + ' (#' + c.ageRank + ')</strong></div>' +
           '<div>Flips / Meld<strong>+' + c.decisiveWins + '/-' + c.decisiveLosses + ' &middot; ' + fmtPct(c.meldRate) + '</strong></div>' +
         '</div>';
     }
@@ -1294,13 +1670,13 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
 
     var decWR = decisiveWinRate(c);
     var kpis = [
-      ['Causal &Delta;WR', fmtSignedPct(c.causalDeltaWR) + ' &plusmn; ' + fmtPct(c.ci95)],
-      ['Within-Age Elo', c.btElo.toFixed(1)],
-      ['Age / Overall Rank', '#' + c.ageRank + ' / #' + c.overallRank],
+      ['Causal &Delta;WR (on draw)', fmtSignedPct(c.causalDeltaWR) + ' &plusmn; ' + fmtPct(c.ci95)],
+      ['Age Elo', c.btElo.toFixed(1)],
+      ['Age / Global Rank', '#' + c.ageRank + ' / #' + c.overallRank],
       ['z-Score', c.zScore.toFixed(2)],
       ['Paired Trials', String(c.pairs)],
       ['Decisive Flips', '+' + c.decisiveWins + ' / -' + c.decisiveLosses + ' / =' + c.ties + ' (' + fmtPct(decWR) + ')'],
-      ['Raw Branch WR', fmtPct(c.rawBranchWR)],
+      ['Raw WR', fmtPct(c.rawBranchWR)],
       ['Meld Rate', fmtPct(c.meldRate)],
       ['Avg Dogmas / Branch', c.avgDogmaUses.toFixed(2)]
     ];
@@ -1347,11 +1723,28 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
     if (e.key === 'Escape' && modal.classList.contains('open')) closeInspector();
   });
 
-  // Delegated clicks for cards, tabs, filters, sorting, and age collapse
+  // Delegated clicks for cards, variant tabs, drawers, view tabs, filters, sorting, and age collapse
   document.addEventListener('click', function (e) {
     var cardEl = e.target && e.target.closest ? e.target.closest('[data-card-id]') : null;
     if (cardEl) {
       openInspector(cardEl.getAttribute('data-card-id'));
+      return;
+    }
+
+    var variantEl = e.target && e.target.closest ? e.target.closest('[data-variant]') : null;
+    if (variantEl) {
+      state.variant = variantEl.getAttribute('data-variant');
+      hidePopover();
+      closeInspector();
+      renderMain();
+      return;
+    }
+
+    var drawerEl = e.target && e.target.closest ? e.target.closest('[data-drawer]') : null;
+    if (drawerEl) {
+      var name = drawerEl.getAttribute('data-drawer');
+      state.openDrawer = state.openDrawer === name ? null : name;
+      updateDrawers(getActiveReport());
       return;
     }
 
@@ -1368,9 +1761,6 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
     var ageFilterEl = e.target && e.target.closest ? e.target.closest('[data-age]') : null;
     if (ageFilterEl) {
       state.ageFilter = ageFilterEl.getAttribute('data-age');
-      ageFiltersEl.querySelectorAll('[data-age]').forEach(function (b) {
-        b.classList.toggle('active', b === ageFilterEl);
-      });
       renderMain();
       return;
     }
@@ -1378,9 +1768,6 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
     var colorFilterEl = e.target && e.target.closest ? e.target.closest('[data-color]') : null;
     if (colorFilterEl) {
       state.colorFilter = colorFilterEl.getAttribute('data-color');
-      colorFiltersEl.querySelectorAll('[data-color]').forEach(function (b) {
-        b.classList.toggle('active', b === colorFilterEl);
-      });
       renderMain();
       return;
     }
@@ -1403,7 +1790,7 @@ export function renderCardRankingHtml(report: CardRankingReportData): string {
 
     var toggleAgeEl = e.target && e.target.closest ? e.target.closest('[data-toggle-age]') : null;
     if (toggleAgeEl) {
-      var ageNum = toggleAgeEl.getAttribute('data-toggle-age');
+      var ageNum = state.variant + ':' + toggleAgeEl.getAttribute('data-toggle-age');
       state.collapsedAges[ageNum] = !state.collapsedAges[ageNum];
       renderMain();
     }

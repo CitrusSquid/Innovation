@@ -12,7 +12,10 @@ import {
   validateCheckpointCompatibility,
   type CheckpointConfig,
 } from '../../scripts/lib/cardRankingCheckpoint';
-import { renderCardRankingHtml } from '../../scripts/lib/cardRankingHtml';
+import {
+  extractEmbeddedReportBundle,
+  renderCardRankingHtml,
+} from '../../scripts/lib/cardRankingHtml';
 import { BASE_CARD_DATABASE } from '../data/cards/catalog';
 import {
   aggregateCounterfactualStats,
@@ -297,6 +300,40 @@ test('aggregateCounterfactualStats computes causal metrics, centered Elo, and re
   assert.ok(html.includes(age1Cards[0].name));
   assert.ok(html.includes('hover-popover'));
   assert.ok(html.includes('inspector-modal'));
+  assert.ok(html.includes('Guide &amp; Method'));
+  assert.ok(html.includes('Run Info'));
+  assert.ok(html.includes('>Warnings<'));
+  assert.ok(html.includes('data-variant="1v1"'));
+  assert.ok(html.includes('data-variant="1v1v1"'));
+  assert.ok(html.includes('data-variant="2v2"'));
+  assert.ok(html.includes('when you receive this card into your hand'));
+  assert.ok(!html.includes('Hover card to preview'));
+  assert.ok(!html.includes('Notes &amp; Warnings'));
+  assert.ok(!html.includes("['Elapsed'"));
+
+  const extractedSingle = extractEmbeddedReportBundle(html);
+  assert.ok(extractedSingle);
+  assert.equal(extractedSingle.defaultVariant, '1v1');
+  assert.equal(extractedSingle.variants['1v1']?.totalPairs, 3);
+
+  const multiHtml = renderCardRankingHtml({
+    schema: 'multi_variant_v1',
+    defaultVariant: '2v2',
+    variants: {
+      '1v1': report,
+      '2v2': { ...report, variant: '2v2' },
+    },
+  });
+  const extractedMulti = extractEmbeddedReportBundle(multiHtml);
+  assert.ok(extractedMulti);
+  assert.equal(extractedMulti.defaultVariant, '2v2');
+  assert.ok(extractedMulti.variants['1v1']);
+  assert.ok(extractedMulti.variants['2v2']);
+
+  const jsStart = multiHtml.indexOf('<script>');
+  const jsEnd = multiHtml.indexOf('</script>', jsStart);
+  assert.ok(jsStart > -1 && jsEnd > jsStart);
+  assert.doesNotThrow(() => new Function(multiHtml.slice(jsStart + 8, jsEnd)));
 });
 
 test('scheduleBalancedPairsForAge supports incremental top-up without duplicating pairIds', () => {

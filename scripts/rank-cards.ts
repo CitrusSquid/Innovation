@@ -42,7 +42,10 @@ import {
   type CheckpointRecord,
   type LoadedCheckpoint,
 } from './lib/cardRankingCheckpoint';
-import { renderCardRankingHtml } from './lib/cardRankingHtml';
+import {
+  extractEmbeddedReportBundle,
+  renderCardRankingHtml,
+} from './lib/cardRankingHtml';
 import {
   parseFiniteFloat,
   parseNonNegativeInt,
@@ -445,7 +448,27 @@ function writeReportOutputs(opts: {
     outcomes: opts.outcomes,
   });
 
-  const html = renderCardRankingHtml(report);
+  let renderInput: Parameters<typeof renderCardRankingHtml>[0] = report;
+  if (fs.existsSync(opts.outPath)) {
+    try {
+      const existingHtml = fs.readFileSync(opts.outPath, 'utf-8');
+      const existingBundle = extractEmbeddedReportBundle(existingHtml);
+      if (existingBundle) {
+        renderInput = {
+          schema: 'multi_variant_v1',
+          defaultVariant: report.variant,
+          variants: {
+            ...existingBundle.variants,
+            [report.variant]: report,
+          },
+        };
+      }
+    } catch {
+      // Fall back to writing the fresh report alone
+    }
+  }
+
+  const html = renderCardRankingHtml(renderInput);
   writeFileAtomic(opts.outPath, html);
 
   if (opts.writeJson && opts.jsonOutPath) {
